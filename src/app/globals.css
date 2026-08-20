@@ -1,0 +1,59 @@
+:root {
+  color-scheme: light;
+  font-family: Arial, Helvetica, sans-serif;
+  background: #f5f7fb;
+  color: #172033;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.health-page {
+  display: grid;
+  min-height: 100vh;
+  align-content: center;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 48px 24px;
+}
+
+.eyebrow {
+  margin: 0 0 16px;
+  color: #57637a;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+h1 {
+  max-width: 620px;
+  margin: 0;
+  font-size: clamp(36px, 7vw, 64px);
+  line-height: 0.98;
+  letter-spacing: -0.05em;
+}
+
+.lede {
+  max-width: 560px;
+  margin: 24px 0 32px;
+  color: #57637a;
+  font-size: 18px;
+  line-height: 1.6;
+}
+
+.health-link {
+  width: fit-content;
+  color: #1f5eff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.health-link:hover {
+  text-decoration: underline;
+}
