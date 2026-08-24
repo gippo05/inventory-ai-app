@@ -4,6 +4,7 @@ import type { Sql } from "postgres";
 
 import { asActorId, asBusinessId, asLocationId, asMembershipId, type ActorId, type BusinessId, type LocationId, type MembershipId } from "../../../shared/primitives/identifiers";
 import type { TransactionContext } from "../../../shared/primitives/transaction";
+import { postgresErrorCode } from "../../../shared/infrastructure/database/postgres-error";
 import type { OrganizationBootstrapRepository, OrganizationBootstrapRepositoryFactory } from "../application/commands/bootstrap-business";
 import type { AuthoritativeLocation, AuthoritativeMembership } from "../application/execution-context";
 import {
@@ -129,7 +130,7 @@ export class DrizzleOrganizationRepository implements OrganizationBootstrapRepos
       return membership;
     } catch (error) {
       if (error instanceof MembershipRepositoryError) throw error;
-      const code = this.postgresCode(error);
+      const code = postgresErrorCode(error);
       if (code === "23505") throw new MembershipRepositoryError("CONFLICT");
       if (code === "23503") throw new MembershipRepositoryError("TARGET_USER_NOT_FOUND");
       throw new MembershipRepositoryError("UNKNOWN");
@@ -168,12 +169,6 @@ export class DrizzleOrganizationRepository implements OrganizationBootstrapRepos
       role: row.role,
       isActive: row.isActive,
     };
-  }
-
-  private postgresCode(error: unknown): string | undefined {
-    return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
-      ? error.code
-      : undefined;
   }
 
   private get db(): OrganizationDatabase {

@@ -5,6 +5,7 @@ import type { Sql } from "postgres";
 import type { BusinessId } from "../../../shared/primitives/identifiers";
 import { Money } from "../../../shared/primitives/money";
 import type { TransactionContext } from "../../../shared/primitives/transaction";
+import { postgresErrorCode } from "../../../shared/infrastructure/database/postgres-error";
 import {
   CatalogRepositoryError,
   type BundleComponentView,
@@ -322,9 +323,7 @@ function mapImage(row: typeof productImages.$inferSelect): ProductImageView {
 
 function mapDatabaseError(error: unknown): never {
   if (error instanceof CatalogRepositoryError) throw error;
-  const code = typeof error === "object" && error !== null && "code" in error
-    ? String((error as { code: unknown }).code)
-    : "";
+  const code = postgresErrorCode(error) ?? "";
   if (code === "23505") throw new CatalogRepositoryError("CONFLICT");
   if (code === "23503") throw new CatalogRepositoryError("INVALID_REFERENCE");
   if (code === "23514" || code === "22P02") throw new CatalogRepositoryError("INVALID_STATE");

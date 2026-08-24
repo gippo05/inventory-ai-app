@@ -120,8 +120,13 @@ export function AppShell({
       <aside className="desktop-sidebar">
         <Brand compact={collapsed} />
         <Navigation role={actor.roleLabel} compact={collapsed} />
-        <Button className="collapse-button" onPress={() => setCollapsed((current) => !current)} aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}>
-          <Icon name="collapse" />
+        <Button
+          className="collapse-button"
+          onPress={() => setCollapsed((current) => !current)}
+          aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
+          aria-pressed={collapsed}
+        >
+          <Icon name={collapsed ? "chevron" : "collapse"} />
           <span>{collapsed ? "Expand" : "Collapse"}</span>
         </Button>
       </aside>

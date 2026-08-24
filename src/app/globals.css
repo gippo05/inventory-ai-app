@@ -84,7 +84,7 @@ button[disabled] { cursor: not-allowed; opacity: .58; }
 .component-row label { display: grid; gap: 5px; }
 .component-row select, .component-row input { width: 100%; min-height: 36px; padding: 7px 9px; color: var(--ink); background: #fff; border: 1px solid var(--line-strong); border-radius: 7px; }
 
-.app-shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
+.app-shell { display: grid; width: 100%; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
 .app-shell.is-collapsed { grid-template-columns: 76px minmax(0, 1fr); }
 
 .desktop-sidebar {
@@ -168,7 +168,9 @@ button[disabled] { cursor: not-allowed; opacity: .58; }
   border-radius: 7px;
   cursor: pointer;
 }
+.collapse-button svg { flex: 0 0 18px; width: 18px; height: 18px; }
 .collapse-button:hover { color: #fff; background: #1d2939; }
+.collapse-button:focus-visible { color: #fff; background: #1d2939; }
 
 .app-shell.is-collapsed .brand-copy,
 .app-shell.is-collapsed .navigation-label,

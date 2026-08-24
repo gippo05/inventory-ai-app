@@ -218,6 +218,47 @@ test.describe("authoritative Catalog workspace", () => {
     await expect(mobileNav.getByText("Team", { exact: true })).toHaveCount(0);
   });
 
+  test("collapses and expands the desktop sidebar with keyboard-accessible controls", async ({ page }) => {
+    const workspace = `/?businessId=${businessId}&locationId=${locationId}`;
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await signIn(page, email, password, workspace);
+
+    const shell = page.locator(".app-shell");
+    const sidebar = page.locator(".desktop-sidebar");
+    const contentArea = page.locator(".shell-main");
+    const collapseButton = page.locator(".collapse-button");
+    await expect(collapseButton).toHaveAccessibleName("Collapse navigation");
+    await expect(collapseButton).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator(".navigation-link.is-active")).toBeVisible();
+
+    const expandedSidebarWidth = await sidebar.evaluate((element) => element.getBoundingClientRect().width);
+    const expandedContentWidth = await contentArea.evaluate((element) => element.getBoundingClientRect().width);
+
+    await collapseButton.press("Enter");
+    await expect(shell).toHaveClass(/is-collapsed/);
+    await expect(collapseButton).toHaveAccessibleName("Expand navigation");
+    await expect(collapseButton).toHaveAttribute("aria-pressed", "true");
+    await expect(collapseButton).toBeFocused();
+    await expect(page.locator(".navigation-link.is-active")).toBeVisible();
+    await expect(page.locator(".app-shell.is-collapsed .navigation-link span").first()).not.toBeVisible();
+
+    const collapsedSidebarWidth = await sidebar.evaluate((element) => element.getBoundingClientRect().width);
+    const collapsedContentWidth = await contentArea.evaluate((element) => element.getBoundingClientRect().width);
+    expect(collapsedSidebarWidth).toBeLessThan(expandedSidebarWidth);
+    expect(collapsedContentWidth).toBeGreaterThan(expandedContentWidth);
+
+    await collapseButton.press("Enter");
+    await expect(shell).not.toHaveClass(/is-collapsed/);
+    await expect(collapseButton).toHaveAccessibleName("Collapse navigation");
+    await expect(collapseButton).toHaveAttribute("aria-pressed", "false");
+
+    await page.setViewportSize({ width: 980, height: 900 });
+    await expect(sidebar).not.toBeVisible();
+    await expect(page.getByRole("button", { name: "Open navigation" })).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(sidebar).toBeVisible();
+  });
+
   test("fails closed for forged Business selection and an inactive Location", async ({ page }) => {
     const workspace = `/?businessId=${businessId}&locationId=${locationId}`;
     await signIn(page, email, password, workspace);
