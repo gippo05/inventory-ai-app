@@ -99,6 +99,8 @@ export function createCatalogWorkspaceViewModel(input: {
     actor: { displayName: input.actorDisplayName, roleLabel: role, initials: initials(input.actorDisplayName) },
     actions: catalogActionsForRole(role),
     items,
+    businessId: input.context.businessId,
+    locationId: input.context.locationId,
   };
 }
 

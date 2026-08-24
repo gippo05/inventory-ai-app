@@ -44,6 +44,8 @@ export interface CatalogWorkspaceViewModel {
   readonly actions: CatalogActionVisibilityViewModel;
   readonly items: readonly CatalogItemListViewModel[];
   readonly errorMessage?: string;
+  readonly businessId?: string;
+  readonly locationId?: string;
 }
 
 export interface CatalogMutationState {

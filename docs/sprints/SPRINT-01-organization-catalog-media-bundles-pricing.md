@@ -5,7 +5,7 @@ Freeze date: **2026-08-20**
 
 ## Goal
 
-Business/Location/Membership + RLS, Auth/ExecutionContext/permissions, Product/ProductImage, virtual Bundle/BundleComponent, default/store pricing, R2, Catalog UI.
+Business/Location/Membership + RLS, Auth/ExecutionContext/permissions, Product/ProductImage, virtual Bundle/BundleComponent, current Retail/Technician pricing and history, R2, Catalog UI.
 
 ## Completion rule
 

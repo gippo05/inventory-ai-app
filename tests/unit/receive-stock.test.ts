@@ -1,0 +1,253 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  InventoryPosition,
+  InventoryRepositoryError,
+  ReceiveStock,
+  ReceiveStockError,
+  type AppendOutboxEventInput,
+  type IdempotencyClaim,
+  type InventoryPositionRecord,
+  type InventoryRepository,
+  type ReceiveStockCommand,
+  type ReceiveStockEventPayload,
+  type ReceiveStockOutcome,
+} from "../../src/modules/inventory";
+import { asProductId } from "../../src/modules/catalog";
+import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
+import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
+import type { TransactionContext, TransactionManager } from "../../src/shared/primitives/transaction";
+import type { CatalogRepository, CatalogRepositoryFactory, ProductView } from "../../src/modules/catalog";
+
+const quantity = (value: number | string): bigint => BigInt(value);
+const actorId = asActorId("00000000-0000-4000-8000-000000000001");
+const businessId = asBusinessId("00000000-0000-4000-8000-000000000002");
+const locationId = asLocationId("00000000-0000-4000-8000-000000000003");
+const membershipId = asMembershipId("00000000-0000-4000-8000-000000000004");
+const productId = asProductId("00000000-0000-4000-8000-000000000005");
+const positionId = "00000000-0000-4000-8000-000000000006" as never;
+const movementId = "00000000-0000-4000-8000-000000000007" as never;
+
+const context: ExecutionContext = {
+  actorId,
+  businessId,
+  locationId,
+  membershipId,
+  role: "MANAGER",
+};
+
+const product: ProductView = {
+  id: productId,
+  businessId,
+  sku: "SKU-1",
+  name: "Product 1",
+  category: "General",
+  status: "ACTIVE",
+  currentCost: null,
+  currentDefaultPrice: null,
+  archivedAt: null,
+  images: [],
+};
+
+class FakeInventoryRepository implements InventoryRepository {
+  position: InventoryPositionRecord = {
+    id: positionId,
+    state: {
+      businessId,
+      productId,
+      locationId,
+      onHandQuantity: quantity(0),
+      reservedQuantity: quantity(0),
+    },
+  };
+  committed: { fingerprint: string; outcome: ReceiveStockOutcome } | null = null;
+  saved: InventoryPositionRecord | null = null;
+  movementCalls = 0;
+  outboxCalls = 0;
+  completeCalls = 0;
+  failOutbox = false;
+
+  async claimIdempotency(input: {
+    requestFingerprint: string;
+  }): Promise<IdempotencyClaim> {
+    if (this.committed) {
+      if (this.committed.fingerprint !== input.requestFingerprint) {
+        throw new InventoryRepositoryError("IDEMPOTENCY_CONFLICT");
+      }
+      return {
+        kind: "COMMITTED",
+        record: {
+          id: "idempotency-record",
+          requestFingerprint: this.committed.fingerprint,
+          outcome: this.committed.outcome,
+        },
+      };
+    }
+    return { kind: "CLAIMED", recordId: "idempotency-record" };
+  }
+
+  async completeIdempotency(_recordId: string, outcome: ReceiveStockOutcome): Promise<void> {
+    this.completeCalls += 1;
+    this.committed = { fingerprint: canonicalFingerprint(outcome), outcome };
+  }
+
+  async lockOrCreatePosition(): Promise<InventoryPositionRecord> {
+    return this.position;
+  }
+
+  async savePosition(position: InventoryPositionRecord): Promise<void> {
+    this.saved = position;
+    this.position = position;
+  }
+
+  async appendStockMovement(): Promise<typeof movementId> {
+    this.movementCalls += 1;
+    return movementId;
+  }
+
+  async appendOutboxEvent(input: AppendOutboxEventInput): Promise<void> {
+    if (this.failOutbox) throw new InventoryRepositoryError("PERSISTENCE_FAILED");
+    this.outboxCalls += 1;
+    expect((input.payload as ReceiveStockEventPayload).stockMovementId).toBe(movementId);
+  }
+}
+
+class FakeTransactions implements TransactionManager {
+  calls = 0;
+  async withinTransaction<T>(work: (context: TransactionContext) => Promise<T>): Promise<T> {
+    return work({ kind: "transaction", driver: {}, query: async () => [] });
+  }
+  async withinActorTransaction<T>(scopedActor: typeof actorId, work: (context: TransactionContext) => Promise<T>): Promise<T> {
+    this.calls += 1;
+    expect(scopedActor).toBe(actorId);
+    return work({ kind: "transaction", driver: {}, query: async () => [] });
+  }
+}
+
+function repositories(inventory: FakeInventoryRepository): {
+  inventory: { forTransaction: () => InventoryRepository };
+  catalog: CatalogRepositoryFactory;
+} {
+  const catalog: CatalogRepository = {
+    getProduct: async () => product,
+  } as unknown as CatalogRepository;
+  return {
+    inventory: { forTransaction: () => inventory },
+    catalog: { forTransaction: () => catalog },
+  };
+}
+
+function command(overrides: Partial<ReceiveStockCommand> = {}): ReceiveStockCommand {
+  return {
+    businessId,
+    locationId,
+    productId,
+    quantity: quantity(10),
+    idempotencyKey: "receive-1",
+    ...overrides,
+  };
+}
+
+function canonicalFingerprint(outcome: ReceiveStockOutcome): string {
+  return JSON.stringify({
+    businessId: outcome.businessId,
+    locationId: outcome.locationId,
+    productId: outcome.productId,
+    quantity: outcome.receivedQuantity,
+    operationNamespace: outcome.operationNamespace,
+  });
+}
+
+function service(
+  inventory: FakeInventoryRepository,
+  executionContext: ExecutionContext | null = context,
+) {
+  const transactions = new FakeTransactions();
+  const deps = repositories(inventory);
+  return {
+    service: new ReceiveStock(
+      { getExecutionContext: async () => executionContext },
+      transactions,
+      deps.inventory,
+      deps.catalog,
+    ),
+    transactions,
+  };
+}
+
+describe("ReceiveStock", () => {
+  it("authorizes, receives physical stock, and pairs movement/outbox/idempotency effects", async () => {
+    const inventory = new FakeInventoryRepository();
+    const { service: receiveStock, transactions } = service(inventory);
+
+    const result = await receiveStock.execute(command());
+
+    expect(result).toMatchObject({
+      businessId,
+      locationId,
+      productId,
+      inventoryPositionId: positionId,
+      stockMovementId: movementId,
+      receivedQuantity: quantity(10),
+      onHandQuantity: quantity(10),
+      reservedQuantity: quantity(0),
+      availableQuantity: quantity(10),
+    });
+    expect(transactions.calls).toBe(1);
+    expect(inventory.saved?.state).toMatchObject({ onHandQuantity: quantity(10), reservedQuantity: quantity(0) });
+    expect(inventory.movementCalls).toBe(1);
+    expect(inventory.outboxCalls).toBe(1);
+    expect(inventory.completeCalls).toBe(1);
+  });
+
+  it("returns the original committed outcome for the same key and canonical command", async () => {
+    const inventory = new FakeInventoryRepository();
+    const { service: receiveStock } = service(inventory);
+    const first = await receiveStock.execute(command());
+    const second = await receiveStock.execute(command());
+
+    expect(second).toEqual(first);
+    expect(inventory.movementCalls).toBe(1);
+    expect(inventory.outboxCalls).toBe(1);
+    expect(inventory.completeCalls).toBe(1);
+  });
+
+  it("rejects reuse of a key for a different canonical command", async () => {
+    const inventory = new FakeInventoryRepository();
+    const { service: receiveStock } = service(inventory);
+    await receiveStock.execute(command());
+
+    await expect(receiveStock.execute(command({ quantity: quantity(11) }))).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CONFLICT",
+    });
+    expect(inventory.movementCalls).toBe(1);
+  });
+
+  it("authorizes before consulting idempotency for a Cashier", async () => {
+    const inventory = new FakeInventoryRepository();
+    const cashierContext = { ...context, role: "CASHIER" as const };
+    const { service: receiveStock, transactions } = service(inventory, cashierContext);
+
+    await expect(receiveStock.execute(command())).rejects.toEqual(new ReceiveStockError("NOT_AUTHORIZED"));
+    expect(transactions.calls).toBe(0);
+    expect(inventory.movementCalls).toBe(0);
+  });
+
+  it("does not report success when the outbox write fails", async () => {
+    const inventory = new FakeInventoryRepository();
+    inventory.failOutbox = true;
+    const { service: receiveStock } = service(inventory);
+
+    await expect(receiveStock.execute(command())).rejects.toMatchObject({ code: "PERSISTENCE_FAILED" });
+    expect(inventory.completeCalls).toBe(0);
+  });
+
+  it("rejects invalid quantity and blank idempotency keys before opening a transaction", async () => {
+    const inventory = new FakeInventoryRepository();
+    const { service: receiveStock, transactions } = service(inventory);
+
+    await expect(receiveStock.execute(command({ quantity: quantity(0) }))).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(receiveStock.execute(command({ idempotencyKey: " " }))).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    expect(transactions.calls).toBe(0);
+  });
+});

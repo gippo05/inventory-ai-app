@@ -6,7 +6,7 @@ Business, BusinessMembership, Location.
 ## Catalog
 Product; ProductImage; Bundle; BundleComponent.
 
-Product owns internal SKU, name/category/status, current cost, and default/physical-store price. Product does not own inventory quantity.
+Product owns internal SKU, name/category/status, current acquisition/capital cost, and current RETAIL and TECHNICIAN physical selling prices. Product does not own inventory quantity.
 
 Bundle is a virtual sellable composed of Product quantities; its available count is derived from component Available inventory.
 
@@ -22,7 +22,7 @@ Order, OrderItem, Payment/Settlement, MarketplaceFeeLine.
 
 Order is channel-neutral: Physical Store, Wholesale, Shopee, Lazada, TikTok Shop.
 
-OrderItem snapshots internal target, quantity, listed/base price, discounts, net amount, cost basis, and provider line IDs when applicable.
+OrderItem snapshots internal target, quantity, selected price tier and configured/applied tier base price for internal physical sales, separate discounts, final unit/line amount, cost basis, and provider line IDs when applicable.
 
 ## Marketplace
 MarketplaceConnection binds Business to an authorized provider shop/account.

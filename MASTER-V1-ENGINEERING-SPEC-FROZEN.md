@@ -15,7 +15,7 @@ V1 is an **intelligent inventory and commerce management system with built-in PO
 
 It enables a business to:
 
-- manage products, bundles/packages, images, cost, and store pricing;
+- manage products, bundles/packages, images, acquisition cost, and internal Retail/Technician pricing;
 - maintain trustworthy physical inventory with immutable stock history;
 - distinguish `On Hand`, `Reserved`, and `Available` stock;
 - process in-store/POS and wholesale sales;
@@ -27,7 +27,7 @@ It enables a business to:
 - require a human Sellable/Unsellable inspection decision before a returned unit can re-enter sellable inventory;
 - support virtual bundles/packages whose stock availability is derived from component inventory;
 - support manual/wholesale discounts and immutable order-line pricing snapshots;
-- display observed marketplace listed prices separately from physical-store pricing;
+- display observed marketplace listed prices separately from internal Retail and Technician pricing;
 - reconcile gross order value, discounts, fee/adjustment lines when provider data is available, and net settlement;
 - view operational dashboards, inventory risk, sales/channel performance, returns, settlement, and mapping exceptions;
 - receive AI explanations grounded in deterministic business data.
@@ -48,15 +48,15 @@ POS is one commerce channel/workflow, not the center of the architecture.
 
 ## Owner
 
-Organization-level authority plus full operational authority. May manage business settings, Managers/Cashiers, catalog, pricing, stock, bundles, marketplace connections/mappings, sales, refunds/returns, analytics, and AI insights.
+Organization-level authority plus full operational authority. May manage business settings, Managers/Cashiers, catalog, pricing, stock, bundles, marketplace connections/mappings, sales, refunds/returns, analytics, and AI insights. May see acquisition cost, Retail price, and Technician price.
 
 ## Manager
 
-Broad operational authority. May manage products/pricing, receive/adjust stock, manage Cashiers, process sales, review marketplace mappings, decide returned-item sellability, approve refunds, and view analytics/AI. Cannot transfer ownership or change ownership/security-sensitive organization settings.
+Broad operational authority. May manage products/pricing, receive/adjust stock, manage Cashiers, process sales, review marketplace mappings, decide returned-item sellability, approve refunds, and view analytics/AI. May see acquisition cost, Retail price, and Technician price. Cannot transfer ownership or change ownership/security-sensitive organization settings.
 
 ## Cashier
 
-Narrow POS role. May process permitted sales, view permitted transaction history, void unfinished carts, and request refunds. Cannot adjust inventory, change pricing, administer marketplace connections/mappings, or approve own refund requests.
+Narrow POS role. May process permitted sales, view permitted transaction history, void unfinished carts, and request refunds. Through a read-only operational inventory projection, may view Product name, SKU, image where available, Retail price, Technician price, On Hand, Reserved, Available, and Location label. Acquisition cost, margin/profit, StockMovement history, and StockReservation source/history/details remain hidden. Cashier cannot adjust inventory, change Catalog pricing, administer marketplace connections/mappings, or approve own refund requests.
 
 Authorization remains enforced server-side through centralized permissions resolved from trusted membership context. UI visibility is convenience, not security.
 
@@ -133,8 +133,9 @@ Owns:
 - internal ID;
 - seller/internal SKU;
 - name/category/status;
-- current cost;
-- current physical-store/default price;
+- current acquisition/capital cost;
+- current RETAIL selling price;
+- current TECHNICIAN selling price;
 - archive state.
 
 Product does **not** own stock quantity.
@@ -145,7 +146,7 @@ A virtual sellable package/kit made from component Products.
 
 `BundleComponent` stores Product + required quantity. V1 bundles do not own independent physical stock. Bundle availability is derived from component `Available` quantities.
 
-A bundle may have its own physical-store/default listed price and may be mapped to marketplace listings.
+A bundle may have its own current RETAIL and TECHNICIAN selling prices and may be mapped to marketplace listings.
 
 ### ProductImage
 
@@ -209,10 +210,12 @@ Immutable historical snapshot of:
 - internal target (`PRODUCT` or `BUNDLE`);
 - product/bundle name/SKU snapshots;
 - quantity;
-- listed/base price snapshot;
+- selected price tier snapshot for internal physical sales (`RETAIL` or `TECHNICIAN`) where applicable;
+- configured/applied tier base price snapshot;
+- listed/base price snapshot for marketplace lines where applicable;
 - seller/manual discount snapshot;
 - provider/platform discount snapshot when supplied;
-- net line amount;
+- final unit price and net line amount;
 - unit cost snapshot or deterministic COGS basis;
 - external provider line identifiers where applicable.
 
@@ -467,9 +470,18 @@ Provider webhook request handling should acknowledge quickly after safe receipt/
 
 # 14. Pricing and Discount Rules
 
-## Internal/physical price
+## Current internal physical selling prices
 
-Product/Bundle may own a current default/physical-store price.
+Catalog owns the current internal physical selling-price definitions for each Product/Bundle:
+
+- **RETAIL** — the normal/default physical-store customer selling price;
+- **TECHNICIAN** — a separately configured selling price intended for technicians/trade customers.
+
+Technician is independently configured. It is not derived from Retail by a fixed percentage and is not a generic manual discount. Acquisition/capital/unit cost is a business cost, not a selling-price tier.
+
+Owner and Manager may see acquisition cost, Retail, and Technician prices and may manage approved Catalog pricing. Cashier may see Retail and Technician prices in read-only operational projections, but acquisition cost and margin/profit remain hidden.
+
+Changes to Retail and Technician definitions must remain historically traceable. Historical reporting never depends on today's price/cost.
 
 ## Marketplace listed price
 
@@ -477,7 +489,7 @@ Provider-owned observed data. Stored/displayed with provider, listing identity, 
 
 ## Order pricing
 
-Every OrderItem snapshots the price/discount facts actually used for that transaction. Marketplace adapters map available provider financial fields without inventing values.
+During a permitted physical sale, Cashier may explicitly select Retail or Technician; no Manager approval is required merely to select Technician in V1. Every completed OrderItem snapshots the price/discount facts actually used, including selected price tier, configured/applied tier base price, separate manual discount if any, and final unit/line amount. A Technician sale is not represented as a Retail price reduced by a manual discount. Marketplace adapters map available provider financial fields without inventing values. Wholesale remains a separate Commerce channel/workflow and is not silently equivalent to Technician pricing.
 
 ## Fee rates
 

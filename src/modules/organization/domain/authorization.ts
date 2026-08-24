@@ -54,6 +54,7 @@ const managerCapabilities: ReadonlySet<Capability> = new Set([
 const cashierCapabilities: ReadonlySet<Capability> = new Set([
   Capability.READ_BUSINESS,
   Capability.READ_CATALOG,
+  Capability.READ_INVENTORY,
   Capability.PROCESS_SALES,
   Capability.VIEW_TRANSACTION_HISTORY,
   Capability.VOID_UNFINISHED_CARTS,

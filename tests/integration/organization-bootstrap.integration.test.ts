@@ -194,16 +194,28 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
              count(*) filter (where not (
                (kind = 'schema' and object_name = 'public' and privilege_type = 'USAGE')
                or (kind = 'type' and object_name in (
-                 'public.business_membership_role',
-                 'public.catalog_item_status',
-                 'public.catalog_price_kind'
+                  'public.business_membership_role',
+                  'public.catalog_item_status',
+                  'public.catalog_price_kind',
+                  'public.stock_movement_type',
+                  'public.stock_reservation_status'
                ) and privilege_type = 'USAGE')
                or (kind = 'table' and object_name in (
                  'public.businesses',
                  'public.locations',
                  'public.bundle_components',
-                 'public.product_images'
-               ) and privilege_type in ('SELECT', 'INSERT', 'UPDATE', 'DELETE'))
+                  'public.product_images'
+                ) and privilege_type in ('SELECT', 'INSERT', 'UPDATE', 'DELETE'))
+                or (kind = 'table' and object_name = 'public.inventory_positions'
+                  and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
+                or (kind = 'table' and object_name = 'public.stock_movements'
+                  and privilege_type in ('SELECT', 'INSERT'))
+                or (kind = 'table' and object_name = 'public.idempotency_records'
+                  and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
+                or (kind = 'table' and object_name = 'public.outbox_events'
+                  and privilege_type in ('SELECT', 'INSERT'))
+                or (kind = 'table' and object_name = 'public.stock_reservations'
+                  and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
                or (kind = 'table' and object_name = 'public.business_memberships'
                  and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
                or (kind = 'table' and object_name in (
@@ -220,7 +232,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
              ))::int as unexpected
       from direct_grants
     `;
-    expect(directAcl).toEqual([{ total: 34, unexpected: 0 }]);
+    expect(directAcl).toEqual([{ total: 49, unexpected: 0 }]);
 
     const dependencyAllowList = await database().sql`
       select count(*)::int as total,
@@ -230,9 +242,11 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                and (
                  (dependency.classid = 'pg_namespace'::regclass and dependency.objid = 'public'::regnamespace)
                  or (dependency.classid = 'pg_type'::regclass and dependency.objid in (
-                   'public.business_membership_role'::regtype,
-                   'public.catalog_item_status'::regtype,
-                   'public.catalog_price_kind'::regtype
+                    'public.business_membership_role'::regtype,
+                    'public.catalog_item_status'::regtype,
+                    'public.catalog_price_kind'::regtype,
+                    'public.stock_movement_type'::regtype,
+                    'public.stock_reservation_status'::regtype
                  ))
                  or (dependency.classid = 'pg_class'::regclass and dependency.objid in (
                    'public.businesses'::regclass,
@@ -241,8 +255,13 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                    'public.products'::regclass,
                    'public.bundles'::regclass,
                    'public.bundle_components'::regclass,
-                   'public.product_images'::regclass,
-                   'public.catalog_price_history'::regclass
+                    'public.product_images'::regclass,
+                    'public.catalog_price_history'::regclass,
+                    'public.inventory_positions'::regclass,
+                    'public.stock_movements'::regclass,
+                    'public.idempotency_records'::regclass,
+                    'public.outbox_events'::regclass,
+                    'public.stock_reservations'::regclass
                  ))
                  or (dependency.classid = 'pg_proc'::regclass and dependency.objid in (
                    'public.current_user_has_active_membership(uuid)'::regprocedure,
@@ -258,7 +277,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
         and dependency.deptype in ('o', 'a')
         and role_info.rolname = 'inventory_app'
     `;
-    expect(dependencyAllowList).toEqual([{ total: 16, unexpected: 0 }]);
+    expect(dependencyAllowList).toEqual([{ total: 23, unexpected: 0 }]);
 
     const policyRoles = await database().sql`
       select count(*)::int as covered

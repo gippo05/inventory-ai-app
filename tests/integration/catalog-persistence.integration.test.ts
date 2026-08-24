@@ -251,7 +251,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
     expect(authenticatedMutationPrivileges).toEqual([
       { table_name: "bundle_components", can_select: true, can_insert: false, can_update: false, can_delete: false },
       { table_name: "bundles", can_select: true, can_insert: false, can_update: false, can_delete: false },
-      { table_name: "products", can_select: true, can_insert: false, can_update: false, can_delete: false },
+      { table_name: "products", can_select: false, can_insert: false, can_update: false, can_delete: false },
     ]);
 
     const mutationPolicyRoles = await database().sql`
@@ -343,9 +343,8 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       group by b.name
     `;
     expect(unchanged).toEqual([{ name: "ACL Bundle", component_count: 1 }]);
-    const readable = await asAuthenticatedActor(ownerActor, (client) =>
-      client.unsafe("select id from public.products where id = $1::uuid", [productId]));
-    expect(readable).toEqual([{ id: productId }]);
+    await expect(asAuthenticatedActor(ownerActor, (client) =>
+      client.unsafe("select id from public.products where id = $1::uuid", [productId]))).rejects.toThrow(/permission denied/i);
   });
 
   it("enforces OWNER/MANAGER mutation, CASHIER read-only, and foreign-tenant denial", async () => {
@@ -360,17 +359,14 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       [foreignProduct, foreignBusiness],
     ).then(() => undefined));
 
-    const cashierVisible = await asAuthenticatedActor(cashierActor, (client) =>
-      client.unsafe("select id from public.products order by id"));
-    expect(cashierVisible.map((row) => row.id)).toEqual(expect.arrayContaining([ownerProduct, managerProduct]));
-    expect(cashierVisible.map((row) => row.id)).not.toContain(foreignProduct);
+    await expect(asAuthenticatedActor(cashierActor, (client) =>
+      client.unsafe("select id from public.products order by id"))).rejects.toThrow(/permission denied/i);
     await expect(
       asAuthenticatedActor(cashierActor, (client) => insertProduct(client, randomUUID(), "CASHIER-DENIED")),
     ).rejects.toThrow(/permission denied/i);
 
-    const ownerForeign = await asAuthenticatedActor(ownerActor, (client) =>
-      client.unsafe("select id from public.products where id = $1::uuid", [foreignProduct]));
-    expect(ownerForeign).toHaveLength(0);
+    await expect(asAuthenticatedActor(ownerActor, (client) =>
+      client.unsafe("select id from public.products where id = $1::uuid", [foreignProduct]))).rejects.toThrow(/permission denied/i);
     await asInventoryActor(ownerActor, async (client) => {
       const rows = await client.unsafe(
         "update public.products set name = 'forged' where id = $1::uuid returning id",

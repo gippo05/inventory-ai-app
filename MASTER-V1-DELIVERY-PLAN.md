@@ -10,7 +10,7 @@ Freeze date: **2026-08-20**
 | Sprint | Theme | Primary Outcome | Indicative Focus Days |
 |---|---|---|---:|
 | 0 | Foundation & Local Platform | Reproducible local system with architecture/test/CI guardrails | 4-5 |
-| 1 | Organization, Catalog, Media, Bundles & Pricing | Tenant context, products, virtual bundles, store pricing, R2 images | 8-11 |
+| 1 | Organization, Catalog, Media, Bundles & Pricing | Tenant context, products, virtual bundles, Retail/Technician pricing, R2 images | 8-11 |
 | 2 | Inventory Core & Reservations | On Hand/Reserved/Available, immutable physical movements, safe reservation | 8-10 |
 | 3 | Commerce Core: POS, Wholesale & Order Pricing | Transaction-safe physical/wholesale orders, discounts, historical snapshots | 9-12 |
 | 4 | Refunds, Returns & Inspection | Audited financial refund and physical-return inspection semantics | 6-8 |
@@ -155,6 +155,14 @@ Choose provider-specific scheduled backfill/reconciliation intervals based on qu
 ## DG-012 Frontend component implementation stack
 Before the first production UI implementation task, approve the concrete component/table/chart primitives while preserving the frozen UI information architecture and design system.
 
+## DG-013 Business operating/base currency
+Before authoritative Sales implementation, decide whether Business requires one operating/base currency and where that configuration is owned. Sprint 1 monetary values retain explicit currency codes but do not add Business currency configuration, currency conversion, or FX behavior.
+
+## DG-014 Technician Pricing
+**Resolved/Approved on 2026-08-24 by the architecture owner.** V1 internal physical selling-price tiers are **RETAIL** and **TECHNICIAN**. Catalog owns the current independently configured definitions for Products/Bundles; acquisition/capital/unit cost is separate from selling-price tiers. Technician is not a fixed Retail formula and is not a generic manual discount. Changes to both prices remain historically traceable.
+
+Owner/Manager may see acquisition cost, Retail, and Technician prices and may manage approved Catalog pricing. Cashier may see Retail and Technician prices through a read-only operational projection, but not acquisition cost or margin/profit. During a permitted physical sale in Sprint 3, Cashier may explicitly select either tier without Manager approval merely for that selection. Completed OrderItems snapshot the selected tier, configured/applied tier base price, separate manual discount, and final amount. Wholesale remains a separate Commerce workflow, and marketplace listed prices remain provider-owned observed/read-only data separate from both internal tiers.
+
 ---
 
 # Sprint 0 - Foundation & Local Platform
@@ -167,7 +175,7 @@ Exit: fresh clone boots, DB rebuilds from migrations/seeds, required gates green
 
 # Sprint 1 - Organization, Catalog, Media, Bundles & Pricing
 
-Goal: trusted tenant/permissions plus products, virtual bundles, default/store price, and R2 media.
+Goal: trusted tenant/permissions plus products, virtual bundles, current Retail/Technician price definitions, and R2 media.
 
 Key tasks:
 
@@ -175,7 +183,7 @@ Key tasks:
 - Supabase Auth + ExecutionContext + centralized permissions;
 - Product/ProductImage schema and domain rules;
 - Bundle/BundleComponent schema and virtual availability rules;
-- default/store pricing and historical pricing query support;
+- Retail/Technician pricing and historical pricing query support;
 - R2 ObjectStorage adapter and upload pipeline;
 - Catalog commands/queries/UI;
 - tenant isolation gate.
@@ -201,17 +209,22 @@ Key tasks:
 
 Exit: no direct quantity edits; no negative Available; duplicate reservation/shipment cannot double-affect stock.
 
+DG-014 does not change Sprint 2 inventory semantics or authorize Technician pricing implementation in Sprint 2.
+
 # Sprint 3 - Commerce Core: POS, Wholesale & Order Pricing
 
-Goal: unified internal Order model with physical/wholesale workflows and immutable pricing/discount snapshots.
+Goal: unified internal Order model with physical/wholesale workflows and immutable Retail/Technician pricing and discount snapshots.
 
 Key tasks:
 
 - Order/OrderItem/Payment schema;
 - SalesChannel model;
+- current Catalog Retail/Technician definitions available to Commerce, with Catalog pricing evolution as necessary before or with Commerce/POS;
 - physical POS cart + CompletePhysicalSale;
+- explicit Retail/Technician selection for permitted physical sales; selecting Technician does not require Manager approval in V1;
 - wholesale order workflow;
-- manual/line discount rules;
+- manual/line discount rules remain separate from price-tier selection;
+- OrderItem snapshots selected tier, configured/applied tier base price, separate manual discount, and final unit/line amounts;
 - bundle sale expansion;
 - order history/detail;
 - concurrency/idempotency gate;

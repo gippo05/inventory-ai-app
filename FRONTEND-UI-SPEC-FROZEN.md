@@ -242,8 +242,9 @@ Table columns should include at minimum:
 Selecting a row opens quick detail with:
 
 - Product identity/image/SKU;
-- Cost;
-- Physical Store price;
+- Acquisition cost (Owner/Manager only; hidden from Cashier);
+- Retail price;
+- Technician price;
 - observed Shopee/Lazada/TikTok prices with last-sync time and read-only lock semantics;
 - On Hand/Reserved/Available;
 - recent stock movements/reservations;
@@ -271,7 +272,11 @@ Product detail tabs/sections:
 
 Pricing behavior:
 
-- physical/default store price may be editable by authorized role;
+- Catalog owns current internal Retail and Technician prices;
+- Retail is the normal/default physical-store customer price;
+- Technician is independently configured for technicians/trade customers, is not a fixed Retail formula, and is not a generic manual discount;
+- Retail and Technician prices may be edited by authorized Owner/Manager roles;
+- Cashier may see both selling prices but cannot manage pricing; acquisition cost and margin/profit remain hidden;
 - marketplace prices display as **Observed / Managed on marketplace** and are read-only;
 - order history uses immutable transaction snapshots.
 
@@ -280,7 +285,7 @@ Bundle UI:
 - explicit bundle badge;
 - component list + quantities;
 - derived available bundle count;
-- bundle store price;
+- bundle Retail and Technician prices;
 - mapped marketplace listings.
 
 ---
@@ -418,9 +423,11 @@ Permanent confirmed mapping is provider-ID based. Fuzzy/name-only matching never
 POS remains a focused fast workflow, not the main application shell.
 
 - product/SKU search;
-- image/name/price/available stock;
+- image/name/Retail price/Technician price/available stock;
+- explicit Retail or Technician price-tier selection for permitted physical sales (planned for Sprint 3; no implementation in this amendment);
+- Technician selection does not require Manager approval merely for that selection in V1;
 - cart with quantity;
-- optional authorized line/order discount;
+- optional authorized line/order manual discount, kept separate from price-tier selection;
 - payment method;
 - complete sale;
 - clear stock/auth/system error mapping.
@@ -466,15 +473,15 @@ UI should:
 
 ## Owner
 
-All main navigation + Team/Settings + marketplace connection/security-sensitive controls.
+All main navigation + Team/Settings + marketplace connection/security-sensitive controls. Owner retains the full operational Inventory view, may see acquisition cost, Retail price, and Technician price, and may manage approved Catalog pricing.
 
 ## Manager
 
-Dashboard, Orders, Returns, POS, Products, Inventory, Marketplaces/mapping, Analytics, AI, permitted Team operations. Security/ownership controls excluded.
+Dashboard, Orders, Returns, POS, Products, Inventory, Marketplaces/mapping, Analytics, AI, permitted Team operations. Security/ownership controls excluded. Manager retains the full operational Inventory view, may see acquisition cost, Retail price, and Technician price, and may manage approved Catalog pricing.
 
 ## Cashier
 
-Primarily POS, permitted Orders/history, refund request flow, and limited product/stock lookup. No marketplace administration, pricing management, inventory adjustment, or sensitive analytics unless explicitly permitted.
+Primarily POS, permitted Orders/history, refund request flow, and limited read-only product/stock lookup. Cashier may see Product name, SKU, image where available, Retail price, Technician price, On Hand, Reserved, Available, and Location label. Cashier cannot see acquisition cost or margin/profit, manage pricing, view StockMovement/StockReservation audit details, receive or adjust stock, administer marketplaces, or arbitrarily mutate inventory.
 
 Backend permissions remain authoritative.
 

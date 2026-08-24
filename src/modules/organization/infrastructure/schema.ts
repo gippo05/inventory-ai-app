@@ -22,6 +22,7 @@ export const locations = pgTable("locations", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => ({
   businessIdIdx: index("locations_business_id_idx").on(table.businessId),
+  idBusinessKey: unique("locations_id_business_key").on(table.id, table.businessId),
   oneActivePerBusiness: uniqueIndex("locations_one_active_per_business").on(table.businessId).where(sql`is_active`),
 }));
 

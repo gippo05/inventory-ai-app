@@ -329,7 +329,12 @@ export function CatalogWorkspace({
   const componentProducts = viewModel.items.filter((item) => item.kind === "PRODUCT" && item.status !== "ARCHIVED");
 
   return (
-    <AppShell actor={viewModel.actor} businessName={viewModel.businessName}>
+    <AppShell
+      actor={viewModel.actor}
+      businessName={viewModel.businessName}
+      selection={viewModel.businessId && viewModel.locationId ? { businessId: viewModel.businessId, locationId: viewModel.locationId } : undefined}
+      activePath="catalog"
+    >
       <header className="page-heading">
         <div>
           <p className="page-eyebrow">Catalog</p>

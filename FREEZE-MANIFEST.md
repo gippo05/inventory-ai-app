@@ -6,6 +6,13 @@ Architecture authority: **Human architecture owner**
 
 This manifest freezes the product, backend architecture, delivery baseline, and frontend UI/UX baseline for V1 implementation.
 
+## Amendment history
+
+- Original V1 baseline freeze: **2026-08-20**
+- Approved post-freeze amendment: **2026-08-24 — DG-014 Technician Pricing**
+
+DG-014 amends the frozen pricing policy only. It does not retroactively change the original 2026-08-20 baseline or authorize implementation in Sprint 2.
+
 ## Frozen backend baseline
 
 The authoritative backend baseline consists of:
@@ -28,9 +35,15 @@ Key frozen additions in this revision:
 - Marketplace settlement is separate from inventory movement.
 - Marketplace returns never restock automatically. Physical receipt is tracked, then a human decides Sellable vs Unsellable.
 - V1 supports virtual bundles/packages and explicit discount snapshots.
-- Pricing is channel-aware. Store price is internal; marketplace listed prices are observed/read from provider data. Fixed platform fee percentages are never hard-coded.
+- Catalog owns the current internal physical selling-price definitions: **RETAIL** and **TECHNICIAN**. Acquisition/capital cost is separate from selling-price tiers, and Technician is independently configured rather than a fixed formula or generic discount.
+- Retail is the normal/default physical-store customer price. Technician is a separately configured price for technicians/trade customers. Changes to both internal prices remain historically traceable.
+- Owner/Manager may see acquisition cost, Retail, and Technician prices and may manage approved Catalog pricing. Cashier may see Retail and Technician prices in read-only operational projections, but not acquisition cost or margin/profit.
+- Cashier may explicitly select Retail or Technician during a permitted physical sale in Sprint 3; completed OrderItems snapshot the selected tier, applied base price, separate manual discount, and final amount.
+- Pricing is channel-aware. Marketplace listed prices are provider-owned observed/read-only data and remain separate from internal Retail and Technician prices. Fixed platform fee percentages are never hard-coded.
 - Marketplace listing mapping uses provider-issued durable identifiers after confirmation; seller SKU is a preferred bootstrap/match signal, not the sole permanent identity.
 - Marketplace credentials are high-value production secrets protected using application-level authenticated encryption with an external KMS/key-management boundary.
+
+Sprint boundary: Sprint 2 inventory semantics remain unchanged. Catalog pricing evolution and physical-sale tier selection belong to Sprint 3 Commerce/POS implementation.
 
 ## Frozen frontend baseline
 

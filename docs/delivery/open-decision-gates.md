@@ -38,4 +38,20 @@ Choose provider-specific scheduled backfill/reconciliation intervals based on qu
 **Resolved for Sprint 1 on 2026-08-20 — Option A approved:** React Aria Components for accessible interaction primitives, TanStack Table for enterprise tabular behavior, Recharts for future decision-supporting charts, and authored CSS for the frozen visual system. The choice does not make client-side visibility authoritative and does not require a chart where the current screen has no honest metric to visualize.
 
 ## DG-013 Business operating/base currency
+
 Before authoritative Sales implementation, decide whether Business requires one operating/base currency and where that configuration is owned. Sprint 1 monetary values retain explicit currency codes but do not add Business currency configuration, currency conversion, or FX behavior.
+
+## DG-014 Technician Pricing
+
+**Resolved/Approved on 2026-08-24 by the architecture owner.** V1 internal physical selling-price tiers initially include:
+
+- **RETAIL** — the normal/default physical-store customer selling price;
+- **TECHNICIAN** — a separately configured selling price intended for technicians/trade customers.
+
+Catalog owns the current internal Product/Bundle selling-price definitions. Acquisition/capital/unit cost is not a selling-price tier. Technician is independently configured, is not derived from Retail by a fixed percentage, and is not a generic manual discount. Changes to Retail and Technician remain historically traceable.
+
+Owner and Manager may see acquisition cost, Retail, and Technician prices and may manage approved Catalog pricing. Cashier may see Product name, SKU, image where available, Retail price, Technician price, On Hand, Reserved, Available, and Location label through a read-only operational projection. Cashier may not see acquisition cost, margin/profit, StockMovement audit/history, or StockReservation source/history/details, and may not mutate inventory.
+
+During a permitted physical sale in Sprint 3, Cashier may explicitly select Retail or Technician without Manager approval merely for selecting Technician. The completed OrderItem snapshots the selected price tier, configured/applied tier base price, separate manual discount if any, and final unit/line amount. Wholesale remains a separate Commerce channel/workflow; Technician is not automatically Wholesale. Marketplace listed prices remain provider-owned, observed/read-only, and separate from both internal tiers.
+
+This amendment does not change Sprint 2 inventory semantics, introduce a Business-wide base currency, add Technician customer/CRM requirements, or authorize pricing implementation in Sprint 2.

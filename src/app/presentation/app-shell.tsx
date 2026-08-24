@@ -57,7 +57,17 @@ const navigation: readonly NavigationGroup[] = [
   },
 ];
 
-function Navigation({ role, compact = false }: { readonly role: ShellRole; readonly compact?: boolean }) {
+function Navigation({
+  role,
+  compact = false,
+  selection,
+  activePath = "catalog",
+}: {
+  readonly role: ShellRole;
+  readonly compact?: boolean;
+  readonly selection?: { readonly businessId: string; readonly locationId: string };
+  readonly activePath?: "catalog" | "inventory";
+}) {
   return (
     <nav className="shell-navigation" aria-label="Primary navigation">
       {navigation.map((group) => {
@@ -68,9 +78,13 @@ function Navigation({ role, compact = false }: { readonly role: ShellRole; reado
             <p className="navigation-label">{group.label}</p>
             {items.map((item) => {
               const contents = <><Icon name={item.icon} /><span>{item.label}</span></>;
-              const className = `navigation-link${item.active ? " is-active" : ""}`;
-              return item.active ? (
-                <Link key={item.label} className={className} href="/" aria-current="page" title={compact ? item.label : undefined}>
+              const href = item.label === "Inventory" && selection
+                ? `/inventory?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`
+                : item.label === "Products" ? "/" : undefined;
+              const isActive = item.label === "Products" ? activePath === "catalog" : item.label === "Inventory" ? activePath === "inventory" : false;
+              const className = `navigation-link${isActive ? " is-active" : ""}`;
+              return href ? (
+                <Link key={item.label} className={className} href={href} aria-current={isActive ? "page" : undefined} title={compact ? item.label : undefined}>
                   {contents}
                 </Link>
               ) : (
@@ -106,10 +120,14 @@ function Brand({ compact = false }: { readonly compact?: boolean }) {
 export function AppShell({
   actor,
   businessName,
+  selection,
+  activePath = "catalog",
   children,
 }: {
   readonly actor: CatalogActorViewModel;
   readonly businessName: string;
+  readonly selection?: { readonly businessId: string; readonly locationId: string };
+  readonly activePath?: "catalog" | "inventory";
   readonly children: ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -119,7 +137,7 @@ export function AppShell({
     <div className={`app-shell${collapsed ? " is-collapsed" : ""}`}>
       <aside className="desktop-sidebar">
         <Brand compact={collapsed} />
-        <Navigation role={actor.roleLabel} compact={collapsed} />
+        <Navigation role={actor.roleLabel} compact={collapsed} selection={selection} activePath={activePath} />
         <Button
           className="collapse-button"
           onPress={() => setCollapsed((current) => !current)}
@@ -142,7 +160,7 @@ export function AppShell({
                       <Brand />
                       <Button className="icon-button" aria-label="Close navigation" onPress={() => { close(); setMobileNavigationOpen(false); }}><Icon name="x" /></Button>
                     </div>
-                    <Navigation role={actor.roleLabel} />
+                    <Navigation role={actor.roleLabel} selection={selection} activePath={activePath} />
                   </>
                 )}
               </Dialog>
