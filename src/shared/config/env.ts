@@ -25,10 +25,20 @@ export function getBrowserConfig() {
   } as const;
 }
 
+/** Server-side Supabase Auth verification requires only the publishable key.
+ * Privileged service credentials are deliberately excluded from request auth. */
+export function getServerAuthConfig() {
+  return {
+    supabaseUrl: required("SUPABASE_URL"),
+    supabasePublishableKey: required("SUPABASE_PUBLISHABLE_KEY"),
+  } as const;
+}
+
 export function getServerConfig() {
   const environment = getAppEnvironment();
   const config = {
     environment,
+    appDatabaseUrl: required("APP_DATABASE_URL"),
     databaseUrl: required("DATABASE_URL"),
     supabaseUrl: required("SUPABASE_URL"),
     supabasePublishableKey: required("SUPABASE_PUBLISHABLE_KEY"),

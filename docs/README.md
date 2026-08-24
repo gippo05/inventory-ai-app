@@ -27,6 +27,8 @@ See `delivery/sprint-roadmap.md`, `timeline.md`, `open-decision-gates.md`, `defi
 
 The root `FREEZE-MANIFEST.md` explains authority and change control.
 
-## Local development
+## Local development and security
 
-Sprint 0 setup, daily workflow, validation, and troubleshooting are documented in [`local-development.md`](local-development.md).
+Setup, daily workflow, Catalog E2E validation, and troubleshooting are documented in [`local-development.md`](local-development.md).
+
+The Sprint 1 production dependency findings and required human disposition are documented in [`security/sprint-1-dependency-security-decision-report.md`](security/sprint-1-dependency-security-decision-report.md).

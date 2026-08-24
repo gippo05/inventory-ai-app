@@ -59,6 +59,13 @@ export function collectArchitectureViolations(root = process.cwd()): Architectur
       violations.push({ file: normalizedFile, message: "shared code imports a business module" });
     }
 
+    if (
+      normalizedFile.startsWith("src/modules/catalog/application/")
+      && imports.some((specifier) => specifier.startsWith("@aws-sdk/") || specifier.toLowerCase().includes("cloudflare"))
+    ) {
+      violations.push({ file: normalizedFile, message: "Catalog application code must keep storage-provider SDKs in Infrastructure" });
+    }
+
     if (normalizedFile.startsWith("src/modules/ai-insights/") && marketplaceMutationForbidden.test(contents)) {
       violations.push({ file: normalizedFile, message: "AI Insights exposes a mutation capability" });
     }
@@ -76,6 +83,9 @@ export function collectArchitectureViolations(root = process.cwd()): Architectur
       const resolvedTarget = resolveImport(file, specifier, root);
       const resolvedTargetModule = resolvedTarget ? moduleForPath(resolvedTarget) : undefined;
       const resolvedTargetPath = resolvedTarget ? relative(root, resolvedTarget).replaceAll("\\", "/") : "";
+      if (normalizedFile.startsWith("src/app/") && resolvedTargetPath.startsWith("src/shared/infrastructure/database/")) {
+        violations.push({ file: normalizedFile, message: "app code must not import shared database infrastructure directly" });
+      }
       if (normalizedFile.includes("/domain/") && (resolvedTargetPath.includes("/infrastructure/") || resolvedTargetPath.startsWith("src/app/"))) {
         violations.push({ file: normalizedFile, message: `domain code depends on an outer-layer implementation: ${specifier}` });
       }

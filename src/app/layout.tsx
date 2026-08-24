@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Inventory Platform",
-  description: "Sprint 0 local platform health screen",
+  title: "Products | Commerce Operations",
+  description: "Products and bundles catalog workspace",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

@@ -1,7 +1,11 @@
 import { expect, test } from "@playwright/test";
 
-test("local bootstrap health screen is reachable", async ({ page }) => {
+test("local application and health endpoint are reachable", async ({ page, request }) => {
+  const health = await request.get("/api/health");
+  expect(health.ok()).toBe(true);
+  await expect(health.json()).resolves.toMatchObject({ status: "ok" });
+
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: /inventory platform is ready/i })).toBeVisible();
-  await expect(page.getByRole("link", { name: /check application health/i })).toHaveAttribute("href", "/api/health");
+  await expect(page.getByRole("heading", { name: "Products & bundles" })).toBeVisible();
+  await expect(page.locator("section[role='alert']")).toContainText("valid Business and Location");
 });

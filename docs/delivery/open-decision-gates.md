@@ -34,4 +34,8 @@ Decide whether exact unique seller-SKU matches are bulk-confirmable or always in
 Choose provider-specific scheduled backfill/reconciliation intervals based on quotas and webhook guarantees.
 
 ## DG-012 Frontend component implementation stack
-Before the first production UI implementation task, approve the concrete component/table/chart primitives while preserving the frozen UI information architecture and design system.
+
+**Resolved for Sprint 1 on 2026-08-20 — Option A approved:** React Aria Components for accessible interaction primitives, TanStack Table for enterprise tabular behavior, Recharts for future decision-supporting charts, and authored CSS for the frozen visual system. The choice does not make client-side visibility authoritative and does not require a chart where the current screen has no honest metric to visualize.
+
+## DG-013 Business operating/base currency
+Before authoritative Sales implementation, decide whether Business requires one operating/base currency and where that configuration is owned. Sprint 1 monetary values retain explicit currency codes but do not add Business currency configuration, currency conversion, or FX behavior.

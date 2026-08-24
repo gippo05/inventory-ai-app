@@ -1,0 +1,365 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import {
+  CatalogCommandService,
+  CatalogQueryService,
+  DrizzleCatalogRepositoryFactory,
+  type CatalogExecutionContextProvider,
+} from "../../src/modules/catalog";
+import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
+import {
+  asActorId,
+  asBusinessId,
+  asLocationId,
+  asMembershipId,
+} from "../../src/shared/primitives/identifiers";
+import { Money } from "../../src/shared/primitives/money";
+import {
+  createDatabaseConnection,
+  createVerifiedRuntimeDatabaseConnection,
+  type DatabaseConnection,
+} from "../../src/shared/infrastructure/database/client";
+import { DrizzleTransactionManager } from "../../src/shared/infrastructure/database/transaction-manager";
+import type { TransactionSql } from "postgres";
+
+describe("Catalog command/query repository integration", () => {
+  let admin: DatabaseConnection | undefined;
+  let runtime: DatabaseConnection | undefined;
+  let runtimeRoleName = "";
+  const ownerActor = asActorId(randomUUID());
+  const managerActor = asActorId(randomUUID());
+  const cashierActor = asActorId(randomUUID());
+  const inactiveActor = asActorId(randomUUID());
+  const foreignActor = asActorId(randomUUID());
+  const businessId = asBusinessId(randomUUID());
+  const foreignBusinessId = asBusinessId(randomUUID());
+
+  function database(): DatabaseConnection {
+    if (!admin) throw new Error("Admin database is not initialized");
+    return admin;
+  }
+
+  function runtimeDatabase(): DatabaseConnection {
+    if (!runtime) throw new Error("Runtime database is not initialized");
+    return runtime;
+  }
+
+  function executionContext(
+    actorId: typeof ownerActor,
+    role: ExecutionContext["role"],
+    selectedBusinessId = businessId,
+  ): ExecutionContext {
+    return {
+      actorId,
+      businessId: selectedBusinessId,
+      locationId: asLocationId(randomUUID()),
+      membershipId: asMembershipId(randomUUID()),
+      role,
+    };
+  }
+
+  function contextProvider(context: ExecutionContext): CatalogExecutionContextProvider {
+    return { getExecutionContext: async () => context };
+  }
+
+  function services(context: ExecutionContext) {
+    const transactions = new DrizzleTransactionManager(runtimeDatabase());
+    const repositories = new DrizzleCatalogRepositoryFactory();
+    return {
+      commands: new CatalogCommandService(contextProvider(context), transactions, repositories),
+      queries: new CatalogQueryService(contextProvider(context), transactions, repositories),
+    };
+  }
+
+  async function asRuntimeActor<T>(
+    actorId: typeof ownerActor,
+    work: (client: TransactionSql) => Promise<T>,
+  ): Promise<T> {
+    return runtimeDatabase().sql.begin(async (client) => {
+      await client.unsafe("set local role inventory_app");
+      await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
+      return work(client);
+    }) as Promise<T>;
+  }
+
+  async function asAuthenticatedActor<T>(
+    actorId: typeof ownerActor,
+    work: (client: TransactionSql) => Promise<T>,
+  ): Promise<T> {
+    return database().sql.begin(async (client) => {
+      await client.unsafe("set local role authenticated");
+      await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
+      return work(client);
+    }) as Promise<T>;
+  }
+
+  beforeAll(async () => {
+    admin = createDatabaseConnection(undefined, { max: 2 });
+    try {
+      const shape = await admin.sql`
+        select to_regclass('public.products') as products,
+               to_regclass('public.bundles') as bundles,
+               to_regclass('public.catalog_price_history') as history
+      `;
+      if (Object.values(shape[0] ?? {}).some((value) => !value)) {
+        throw new Error("Sprint 1 Catalog migration is not applied");
+      }
+      for (const [actor, label] of [
+        [ownerActor, "owner"],
+        [managerActor, "manager"],
+        [cashierActor, "cashier"],
+        [inactiveActor, "inactive"],
+        [foreignActor, "foreign"],
+      ]) {
+        await admin.sql`
+          insert into auth.users (
+            id, aud, role, email, email_confirmed_at, created_at, updated_at,
+            raw_app_meta_data, raw_user_meta_data
+          ) values (
+            ${actor}::uuid, 'authenticated', 'authenticated',
+            ${`catalog-ops-${label}-${actor}@example.test`}, now(), now(), now(),
+            '{}'::jsonb, '{}'::jsonb
+          )
+        `;
+      }
+      await admin.sql`
+        insert into public.businesses (id, name, created_by)
+        values
+          (${businessId}::uuid, 'Catalog Commands', ${ownerActor}::uuid),
+          (${foreignBusinessId}::uuid, 'Foreign Catalog Commands', ${foreignActor}::uuid)
+      `;
+      for (const [owner, ownerBusiness] of [
+        [ownerActor, businessId],
+        [foreignActor, foreignBusinessId],
+      ]) {
+        await admin.sql.begin(async (client) => {
+          await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [owner]);
+          await client.unsafe(
+            `insert into public.business_memberships (business_id, user_id, role, is_active)
+             values ($1::uuid, $2::uuid, 'OWNER', true)`,
+            [ownerBusiness, owner],
+          );
+        });
+      }
+      await admin.sql`
+        insert into public.business_memberships (business_id, user_id, role, is_active)
+        values
+          (${businessId}::uuid, ${managerActor}::uuid, 'MANAGER', true),
+          (${businessId}::uuid, ${cashierActor}::uuid, 'CASHIER', true),
+          (${businessId}::uuid, ${inactiveActor}::uuid, 'CASHIER', false)
+      `;
+
+      runtimeRoleName = `catalog_runtime_${randomUUID().replaceAll("-", "")}`;
+      const password = randomUUID();
+      await admin.sql.unsafe(
+        `create role ${runtimeRoleName} login nosuperuser nocreatedb nocreaterole noinherit noreplication nobypassrls password '${password}'`,
+      );
+      await admin.sql.unsafe(`grant inventory_app to ${runtimeRoleName} with inherit false, set true`);
+      runtime = await createVerifiedRuntimeDatabaseConnection(
+        `postgresql://${runtimeRoleName}:${password}@127.0.0.1:54322/postgres`,
+        { max: 2 },
+      );
+    } catch (error) {
+      await runtime?.close();
+      runtime = undefined;
+      if (admin) {
+        await admin.sql`delete from public.businesses where id in (${businessId}::uuid, ${foreignBusinessId}::uuid)`;
+        await admin.sql`delete from auth.users where id in (
+          ${ownerActor}::uuid, ${managerActor}::uuid, ${cashierActor}::uuid,
+          ${inactiveActor}::uuid, ${foreignActor}::uuid
+        )`;
+        if (runtimeRoleName) await admin.sql.unsafe(`drop role ${runtimeRoleName}`);
+        await admin.close();
+        admin = undefined;
+      }
+      throw error;
+    }
+  });
+
+  afterAll(async () => {
+    await runtime?.close();
+    runtime = undefined;
+    if (!admin) return;
+    await admin.sql`delete from public.product_images where business_id in (${businessId}::uuid, ${foreignBusinessId}::uuid)`;
+    await admin.sql`delete from public.businesses where id in (${businessId}::uuid, ${foreignBusinessId}::uuid)`;
+    await admin.sql`delete from auth.users where id in (
+      ${ownerActor}::uuid, ${managerActor}::uuid, ${cashierActor}::uuid,
+      ${inactiveActor}::uuid, ${foreignActor}::uuid
+    )`;
+    if (runtimeRoleName) await admin.sql.unsafe(`drop role ${runtimeRoleName}`);
+    await admin.close();
+    admin = undefined;
+  });
+
+  it("creates, updates, queries, and archives Product with ordered price history", async () => {
+    const owner = services(executionContext(ownerActor, "OWNER"));
+    const created = await owner.commands.createProduct({
+      businessId,
+      sku: " OPS   PRODUCT ",
+      name: "Operations Product",
+      category: "General",
+      currentCost: Money.fromMinorUnits(BigInt(100), "PHP"),
+      currentDefaultPrice: Money.fromMinorUnits(BigInt(200), "PHP"),
+    });
+    expect(created.sku).toBe(" OPS   PRODUCT ");
+    expect(created.currentDefaultPrice?.minorUnits).toBe(BigInt(200));
+
+    const imageIds = [randomUUID(), randomUUID()];
+    await asRuntimeActor(ownerActor, async (client) => {
+      for (const position of [1, 0]) {
+        const imageId = imageIds[position] as string;
+        await client.unsafe(
+          `insert into public.product_images (
+            id, business_id, product_id, object_key, content_type,
+            byte_length, width, height, sha256, sort_order, is_primary
+          ) values ($1::uuid, $2::uuid, $3::uuid, $4, 'image/webp',
+            128, 100, 100, repeat('b', 64), $5, $6)`,
+          [
+            imageId,
+            businessId,
+            created.id,
+            `business/${businessId}/catalog/products/${created.id}/images/${imageId}.webp`,
+            position,
+            position === 0,
+          ],
+        );
+      }
+    });
+    const withImages = await owner.queries.getProduct(businessId, created.id);
+    expect(withImages?.images.map((image) => image.sortOrder)).toEqual([0, 1]);
+    expect(withImages?.images.map((image) => image.id)).toEqual([
+      imageIds[0], imageIds[1],
+    ]);
+
+    const updated = await owner.commands.updateProduct({
+      businessId,
+      productId: created.id,
+      name: "Updated Product",
+      currentDefaultPrice: Money.fromMinorUnits(BigInt(250), "PHP"),
+    });
+    expect(updated.name).toBe("Updated Product");
+    const history = await owner.queries.priceHistory(businessId, { kind: "PRODUCT", id: created.id });
+    expect(history.map((entry) => [entry.priceKind, entry.money?.minorUnits])).toEqual([
+      ["PRODUCT_COST", BigInt(100)],
+      ["PRODUCT_DEFAULT_PRICE", BigInt(200)],
+      ["PRODUCT_DEFAULT_PRICE", BigInt(250)],
+    ]);
+    expect(history.map((entry) => entry.revision)).toEqual([...history.map((entry) => entry.revision)].sort((a, b) => a < b ? -1 : 1));
+
+    const archived = await owner.commands.archiveProduct(businessId, created.id);
+    expect(archived).toMatchObject({ status: "INACTIVE" });
+    expect(archived.archivedAt).toBeInstanceOf(Date);
+    await expect(owner.commands.updateProduct({ businessId, productId: created.id, name: "Cannot revive" }))
+      .rejects.toMatchObject({ code: "INVALID_STATE" });
+    await expect(asAuthenticatedActor(ownerActor, (client) => client.unsafe(
+      "update public.products set status = 'ACTIVE', archived_at = null where id = $1::uuid",
+      [created.id],
+    ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+    await expect(asRuntimeActor(ownerActor, (client) => client.unsafe(
+      "update public.products set status = 'ACTIVE', archived_at = null where id = $1::uuid",
+      [created.id],
+    ).then(() => undefined))).rejects.toThrow(/Archived Catalog item is immutable/i);
+    const unchangedArchive = await database().sql`
+      select status, archived_at, name from public.products where id = ${created.id}::uuid
+    `;
+    expect(unchangedArchive[0]).toMatchObject({ status: "INACTIVE", name: "Updated Product" });
+    expect(unchangedArchive[0]?.archived_at).toBeTruthy();
+  });
+
+  it("allows Manager bundle mutation and rolls back failed component replacement", async () => {
+    const manager = services(executionContext(managerActor, "MANAGER"));
+    const foreign = services(executionContext(foreignActor, "OWNER", foreignBusinessId));
+    const first = await manager.commands.createProduct({ businessId, sku: "COMP-A", name: "A", category: "General" });
+    const second = await manager.commands.createProduct({ businessId, sku: "COMP-B", name: "B", category: "General" });
+    const created = await manager.commands.createBundle({
+      businessId,
+      sku: "BUNDLE-OPS",
+      name: "Operations Bundle",
+      currentDefaultPrice: Money.fromMinorUnits(BigInt(500), "PHP"),
+      components: [{ productId: first.id, requiredQuantity: BigInt(2) }],
+    });
+    expect(created.components).toEqual([{ productId: first.id, requiredQuantity: BigInt(2) }]);
+    const foreignProduct = await foreign.commands.createProduct({
+      businessId: foreignBusinessId,
+      sku: `FOREIGN-COMPONENT-${randomUUID()}`,
+      name: "Foreign Component",
+      category: "General",
+    });
+
+    await manager.commands.replaceBundleComponents(businessId, created.id, [
+      { productId: first.id, requiredQuantity: BigInt(1) },
+      { productId: second.id, requiredQuantity: BigInt(3) },
+    ]);
+    const replaced = await manager.queries.getBundle(businessId, created.id);
+    expect(replaced?.components).toHaveLength(2);
+
+    await expect(manager.commands.replaceBundleComponents(businessId, created.id, [
+      { productId: first.id, requiredQuantity: BigInt(7) },
+      { productId: foreignProduct.id, requiredQuantity: BigInt(1) },
+    ])).rejects.toMatchObject({ code: "INVALID_REFERENCE" });
+    const afterRollback = await manager.queries.getBundle(businessId, created.id);
+    expect(afterRollback?.components).toEqual(replaced?.components);
+
+    await manager.commands.updateBundle({
+      businessId,
+      bundleId: created.id,
+      currentDefaultPrice: null,
+    });
+    const bundleHistory = await manager.queries.priceHistory(businessId, { kind: "BUNDLE", id: created.id });
+    expect(bundleHistory.map((entry) => entry.money?.minorUnits ?? null)).toEqual([BigInt(500), null]);
+    expect(bundleHistory.map((entry) => entry.revision)).toEqual(
+      [...bundleHistory.map((entry) => entry.revision)].sort((a, b) => a < b ? -1 : 1),
+    );
+
+    const archived = await manager.commands.archiveBundle(businessId, created.id);
+    expect(archived.status).toBe("INACTIVE");
+    expect(archived.archivedAt).toBeInstanceOf(Date);
+    await expect(manager.commands.updateBundle({ businessId, bundleId: created.id, name: "Cannot mutate" }))
+      .rejects.toMatchObject({ code: "INVALID_STATE" });
+    await expect(asRuntimeActor(managerActor, (client) => client.unsafe(
+      "update public.bundles set name = 'Direct mutation' where id = $1::uuid",
+      [created.id],
+    ).then(() => undefined))).rejects.toThrow(/Archived Catalog item is immutable/i);
+    const unchangedBundle = await database().sql`
+      select status, archived_at, name from public.bundles where id = ${created.id}::uuid
+    `;
+    expect(unchangedBundle[0]).toMatchObject({ status: "INACTIVE", name: "Operations Bundle" });
+    expect(unchangedBundle[0]?.archived_at).toBeTruthy();
+  });
+
+  it("allows CASHIER reads but rejects CASHIER writes before persistence", async () => {
+    const cashier = services(executionContext(cashierActor, "CASHIER"));
+    await expect(cashier.queries.listProducts(businessId)).resolves.toEqual(expect.any(Array));
+    await expect(cashier.commands.createProduct({ businessId, sku: "DENIED", name: "Denied", category: "General" }))
+      .rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    const denied = await database().sql`
+      select count(*)::int as count from public.products
+      where business_id = ${businessId}::uuid and sku_normalized = 'denied'
+    `;
+    expect(denied).toEqual([{ count: 0 }]);
+  });
+
+  it("keeps RLS authoritative for stale inactive and forged foreign contexts", async () => {
+    const inactive = services(executionContext(inactiveActor, "OWNER"));
+    await expect(inactive.commands.createProduct({ businessId, sku: "INACTIVE", name: "Inactive", category: "General" }))
+      .rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await expect(inactive.queries.listProducts(businessId)).resolves.toEqual([]);
+
+    const forgedForeign = services(executionContext(foreignActor, "OWNER"));
+    await expect(forgedForeign.commands.createProduct({ businessId, sku: "FOREIGN", name: "Foreign", category: "General" }))
+      .rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await expect(forgedForeign.queries.listBundles(businessId)).resolves.toEqual([]);
+  });
+
+  it("rejects a command Business that differs from the trusted ExecutionContext", async () => {
+    const owner = services(executionContext(ownerActor, "OWNER"));
+    await expect(owner.commands.createProduct({
+      businessId: foreignBusinessId,
+      sku: "FORGED-BUSINESS",
+      name: "Forged",
+      category: "General",
+    })).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await expect(owner.queries.listProducts(foreignBusinessId)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+  });
+});

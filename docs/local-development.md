@@ -1,6 +1,6 @@
-# Sprint 0 local development
+# Local development
 
-This guide covers the reproducible local platform only. Product modules and production integrations are intentionally not implemented in Sprint 0.
+This guide covers the reproducible local platform and the Sprint 1 Organization/Catalog foundation. Inventory, Sales, Marketplace workflows, production upload-route composition, and generalized media-orphan reconciliation remain deferred.
 
 ## Prerequisites
 
@@ -40,6 +40,12 @@ npm run functions:serve     # local Supabase Edge Functions
 
 The authoritative migration history is `supabase/migrations/`. Drizzle describes the persistence shape and provides typed access; `drizzle-kit push` is deliberately not configured.
 
+## Runtime database role
+
+`DATABASE_URL` is reserved for local migration and test-fixture administration. Request/runtime code must use `APP_DATABASE_URL`, which is provisioned outside the repository for a dedicated `NOINHERIT` login role with no owned application-database objects, no direct table or column privileges on any application table, and no other role memberships. The deployment owner grants exactly `GRANT inventory_app TO runtime_login WITH INHERIT FALSE, SET TRUE;`; the login then uses `SET ROLE inventory_app` inside each actor-scoped transaction. `inventory_app` is an authorization role with `NOLOGIN`, `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOINHERIT`, `NOREPLICATION`, and `NOBYPASSRLS`, so no password or login role is created by a migration. Never place a real credential in `.env.example`, source, or tests.
+
+Verify the membership using `pg_auth_members`: the runtime login must have exactly one row, for `inventory_app`, with `admin_option = false`, `inherit_option = false`, and `set_option = true`.
+
 ## Reset gate
 
 The repository previously used a globally installed Supabase CLI 2.75.0. During `db reset`, that CLI restarted Storage and immediately probed through Kong while the Storage upstream was still unavailable; Kong logged `connection refused` and returned 502. The migration and seed had already applied, but the CLI exited non-zero.
@@ -66,12 +72,22 @@ npm run build
 npm run validate           # all required local gates in CI order
 ```
 
-The E2E harness is scaffolded with Playwright:
+The Playwright E2E harness exercises the authenticated, authoritative Catalog screen against local Supabase/PostgreSQL:
 
 ```powershell
 npx playwright install chromium
 npm run test:e2e
 ```
+
+`npm run test:e2e` obtains local-only Supabase values from `supabase status`, provisions a temporary external `NOINHERIT` runtime login that may only `SET ROLE inventory_app`, runs the suite, and removes the login in a `finally` cleanup. It does not store the generated password, use production credentials, or contact Cloudflare R2.
+
+The Catalog route requires verified Supabase Auth plus `businessId` and `locationId` UUID query parameters. The server treats those parameters only as a requested selection: it re-resolves the actor's active membership and active Location inside an actor-scoped transaction before any query or mutation. Owners and Managers receive Catalog management controls; backend capabilities remain authoritative even when controls are hidden.
+
+The first Sprint 1 UI uses the approved DG-012 Option A foundation: React Aria Components, TanStack Table, and authored CSS. Recharts is installed for later frozen screens that require decision-supporting charts; the Catalog page does not add decorative or fabricated charts.
+
+## Dependency security gate
+
+The current production dependency audit has four High effect/package nodes. They have not been silently fixed or accepted. Review [`security/sprint-1-dependency-security-decision-report.md`](security/sprint-1-dependency-security-decision-report.md) before production release; major or pre-1.0 compatibility upgrades require the documented regression scope and explicit approval.
 
 ## Environment separation
 

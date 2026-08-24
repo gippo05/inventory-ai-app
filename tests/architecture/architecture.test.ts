@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -43,6 +43,36 @@ describe("frozen architecture", () => {
 
     expect(collectArchitectureViolations(root).map((violation) => violation.message)).toContain(
       "module consumers must use the public index.ts surface: ../../inventory/domain/position",
+    );
+  });
+
+  it("detects app code importing shared database infrastructure directly", () => {
+    const root = mkdtempSync(join(tmpdir(), "inventory-architecture-"));
+    temporaryRoots.push(root);
+    const routeDirectory = join(root, "src", "app", "api", "organization");
+    const databaseDirectory = join(root, "src", "shared", "infrastructure", "database");
+    mkdirSync(routeDirectory, { recursive: true });
+    mkdirSync(databaseDirectory, { recursive: true });
+    writeFileSync(join(databaseDirectory, "client.ts"), "export const client = true;\n");
+    writeFileSync(join(routeDirectory, "route.ts"), 'import { client } from "../../../shared/infrastructure/database/client";\nvoid client;\n');
+
+    expect(collectArchitectureViolations(root).map((violation) => violation.message)).toContain(
+      "app code must not import shared database infrastructure directly",
+    );
+  });
+
+  it("keeps Catalog ProductId module-owned and provider SDKs out of Catalog application", () => {
+    const identifiers = readFileSync(join(process.cwd(), "src", "shared", "primitives", "identifiers.ts"), "utf8");
+    expect(identifiers).not.toMatch(/\bProductId\b/);
+
+    const root = mkdtempSync(join(tmpdir(), "inventory-architecture-"));
+    temporaryRoots.push(root);
+    const applicationDirectory = join(root, "src", "modules", "catalog", "application", "ports");
+    mkdirSync(applicationDirectory, { recursive: true });
+    writeFileSync(join(applicationDirectory, "storage.ts"), 'import { S3Client } from "@aws-sdk/client-s3";\nvoid S3Client;\n');
+
+    expect(collectArchitectureViolations(root).map((violation) => violation.message)).toContain(
+      "Catalog application code must keep storage-provider SDKs in Infrastructure",
     );
   });
 });
