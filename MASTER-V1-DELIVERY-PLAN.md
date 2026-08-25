@@ -12,7 +12,7 @@ Freeze date: **2026-08-20**
 | 0 | Foundation & Local Platform | Reproducible local system with architecture/test/CI guardrails | 4-5 |
 | 1 | Organization, Catalog, Media, Bundles & Pricing | Tenant context, products, virtual bundles, Retail/Technician pricing, R2 images | 8-11 |
 | 2 | Inventory Core & Reservations | On Hand/Reserved/Available, immutable physical movements, safe reservation | 8-10 |
-| 3 | Commerce Core: POS, Wholesale & Order Pricing | Transaction-safe physical/wholesale orders, discounts, historical snapshots | 9-12 |
+| 3 | Commerce Core: POS, Wholesale & Order Pricing | Transaction-safe channel-scoped orders, derived payment balances, line-level discounts, negotiated Wholesale pricing, minimal fulfillment lifecycle, and historical snapshots | 9-12 |
 | 4 | Refunds, Returns & Inspection | Audited financial refund and physical-return inspection semantics | 6-8 |
 | 5 | Analytics & Restock Intelligence | Deterministic operational/channel dashboard and forecasting | 7-10 |
 | 6 | AI Insights | Grounded Cloudflare Workers AI explanations over deterministic facts | 5-7 |
@@ -126,7 +126,7 @@ Manual SKU vs generated fallback; barcode V1 vs deferred.
 **Locked marketplace mapping direction:** seller SKU may generate high-confidence mapping suggestions, but permanent mapping uses provider-issued IDs + MarketplaceConnection.
 
 ## DG-003 Physical/wholesale payment methods
-Exact initial payment-method set.
+**Resolved/Approved on 2026-08-25 by the architecture owner.** PaymentMethod records how money was actually received: `CASH`, `GCASH`, `MAYA`, `BANK_TRANSFER`, or `CARD`. PaymentTerms/SettlementMode records when payment is expected: `PAY_NOW`, `COD`, or `CREDIT_AR`. COD and CREDIT_AR are not PaymentMethods and do not create fake Payments; later collection records actual money received through a supported method. Optional external/reference identifiers are allowed. Provider integrations and sensitive card data are out of scope.
 
 ## DG-004 Refund approval credential policy
 PIN/auth method, hashing, failed attempts, cooldown; must resolve to real approver identity.
@@ -156,12 +156,33 @@ Choose provider-specific scheduled backfill/reconciliation intervals based on qu
 Before the first production UI implementation task, approve the concrete component/table/chart primitives while preserving the frozen UI information architecture and design system.
 
 ## DG-013 Business operating/base currency
-Before authoritative Sales implementation, decide whether Business requires one operating/base currency and where that configuration is owned. Sprint 1 monetary values retain explicit currency codes but do not add Business currency configuration, currency conversion, or FX behavior.
+**Resolved/Approved on 2026-08-25 by the architecture owner.** V1 authoritative Business operating currency is **PHP**. Acquisition cost, Retail/Technician and wholesale pricing, discounts, Order totals, OrderItem snapshots, Payments, outstanding balances, and later refunds are PHP. Money remains currency-aware with bigint minor units, explicit ISO currency, exact arithmetic, and no floating-point authoritative values, implicit rounding, FX, or conversion. Centralize the business/currency rule; persistence details remain a Sprint 3 design choice. Future multi-currency requires a separate approved decision, and marketplace values are never silently converted.
 
 ## DG-014 Technician Pricing
 **Resolved/Approved on 2026-08-24 by the architecture owner.** V1 internal physical selling-price tiers are **RETAIL** and **TECHNICIAN**. Catalog owns the current independently configured definitions for Products/Bundles; acquisition/capital/unit cost is separate from selling-price tiers. Technician is not a fixed Retail formula and is not a generic manual discount. Changes to both prices remain historically traceable.
 
-Owner/Manager may see acquisition cost, Retail, and Technician prices and may manage approved Catalog pricing. Cashier may see Retail and Technician prices through a read-only operational projection, but not acquisition cost or margin/profit. During a permitted physical sale in Sprint 3, Cashier may explicitly select either tier without Manager approval merely for that selection. Completed OrderItems snapshot the selected tier, configured/applied tier base price, separate manual discount, and final amount. Wholesale remains a separate Commerce workflow, and marketplace listed prices remain provider-owned observed/read-only data separate from both internal tiers.
+Owner/Manager may see acquisition cost, Retail, and Technician prices and may manage approved Catalog pricing. Cashier may see Retail and Technician prices through a read-only operational projection, but not acquisition cost or margin/profit. During a permitted physical sale in Sprint 3, Cashier may explicitly select either tier without Manager approval merely for that selection. Completed OrderItems snapshot the selected tier, configured/applied tier base price, separate `manualDiscountPerUnit`, and final amount. Wholesale remains a separate Commerce workflow, and marketplace listed prices remain provider-owned observed/read-only data separate from both internal tiers.
+
+## DG-015 Channel Payment Terms and Credit Authority
+
+**Resolved/Approved on 2026-08-25 by the architecture owner.** `PHYSICAL_STORE` permits `PAY_NOW` only and requires outstanding amount `0` at completion. `WHOLESALE` permits `PAY_NOW`, `COD`, and `CREDIT_AR`; deferred Wholesale Orders may be created and reserved before physical fulfillment. Owner and Manager may authorize/use `CREDIT_AR`; Cashier may not create or complete a `CREDIT_AR` sale and receives no generic credit permission. COD remains a deferred term, not a PaymentMethod, and creates no Payment before money is received. No Accounting or delivery/logistics module is introduced.
+
+## DG-016 V1 Manual Discount Semantics
+
+**Resolved/Approved on 2026-08-25 by the architecture owner.** Manual discounts are fixed PHP monetary amounts only, represented by currency-aware `Money` with bigint minor units and exact arithmetic. Percentage discounts are not supported in V1. The value model is frozen; maximums, approvals, proportional allocation, promotions, coupons, and automatic discount rules remain undecided.
+
+## DG-017 Physical Sale Fulfillment Movement
+
+**Resolved/Approved on 2026-08-25 by the architecture owner.** Immediate Physical Store handoff uses immutable `SALE_FULFILLMENT`. Shipment-based fulfillment, including marketplace shipment where appropriate, uses immutable `SALE_SHIPMENT`. Both are physical stock-out events. Reservation creation/release remains non-physical and creates no StockMovement; Sprint 2 invariants and public capabilities remain unchanged.
+
+## DG-018 Payment Balance and Cash Tender Semantics
+**Resolved/Approved on 2026-08-25 by the architecture owner.** Authoritative persisted payment facts are `Order.totalAmount` and actual recorded `Payment` records. `Payment.amount` means money applied to the Order, not raw tender. `paidAmount`, `outstandingAmount`, and `paymentStatus` (`UNPAID`, `PARTIALLY_PAID`, `PAID`) are derived from valid Payments and must not become independent authoritative sources. Tendered/change amounts are POS-only facts and are not persisted in V1; overpayment/store credit and cash-drawer/accounting behavior require a later decision.
+
+## DG-019 Line-Level Manual Discount Scope
+**Resolved/Approved on 2026-08-25 by the architecture owner.** Manual discounts are line-level, per-unit, fixed PHP Money values. `finalUnitPrice = baseUnitPrice - manualDiscountPerUnit`; `lineTotal = finalUnitPrice * quantity`; `0 <= manualDiscountPerUnit <= baseUnitPrice`. Owner/Manager may apply them; Cashier may not. There is no percentage or arbitrary Order-level discount and no frozen limits, approvals, PIN, allocation, coupon, or automatic-promotion policy.
+
+## DG-020 Wholesale Pricing and Minimal Fulfillment Lifecycle
+**Resolved/Approved on 2026-08-25 by the architecture owner.** Wholesale uses negotiated per-unit PHP pricing snapshotted on OrderItem, not Retail, Technician, or a persistent Wholesale Catalog tier. Owner/Manager may manage it; Cashier may not create arbitrary negotiated-price Wholesale orders. The authoritative fulfillment states are `RESERVED`, `FULFILLED`, and `CANCELLED`: reserve without reducing On Hand; fulfill by consuming the reservation, reducing On Hand, and writing `SALE_SHIPMENT`; cancel only before fulfillment by releasing the reservation with no physical movement. Payment and fulfillment remain separate dimensions. No new movement vocabulary, logistics module, or Sprint 4 refund/return semantics is introduced.
 
 ---
 
@@ -213,18 +234,33 @@ DG-014 does not change Sprint 2 inventory semantics or authorize Technician pric
 
 # Sprint 3 - Commerce Core: POS, Wholesale & Order Pricing
 
-Goal: unified internal Order model with physical/wholesale workflows and immutable Retail/Technician pricing and discount snapshots.
+Goal: unified internal Order model with channel-scoped payment terms and credit authority, derived payment balances and cash-tender semantics, PHP authoritative money, line-level fixed-PHP discounts, negotiated Wholesale pricing, minimal Wholesale fulfillment lifecycle, distinct Physical Store/Wholesale fulfillment, and immutable pricing snapshots.
 
 Key tasks:
 
-- Order/OrderItem/Payment schema;
+- Order/OrderItem/Payment/PaymentMethod/PaymentTerms schema and domain semantics;
+- distinguish actual payment rails from payment timing; support PAY_NOW, COD, CREDIT_AR, later collection, and partial/multiple Payments without freezing a complex split-tender UX;
+- derive paidAmount, outstandingAmount, and paymentStatus from Order.totalAmount plus valid Payment records; apply Payment amounts to Orders rather than persisting raw tender/change;
+- enforce channel terms: Physical Store PAY_NOW only; Wholesale PAY_NOW/COD/CREDIT_AR;
+- enforce CREDIT_AR authority: Owner/Manager only; Cashier cannot create or complete CREDIT_AR;
+- preserve the lightweight V1 Accounts Receivable boundary; no Accounting module;
+- enforce PHP for internal Commerce through one authoritative business/currency rule while preserving currency-aware Money, bigint minor units, exact arithmetic, and no FX;
+- model manual discounts as line-level, per-unit fixed PHP Money; enforce nonnegative/final-price-safe arithmetic; do not add order-level percentages or unapproved discount policy;
+- enforce Owner/Manager-only manual discount authority and deny Cashier discount/price-override authority;
+- model negotiated Wholesale per-unit PHP pricing on OrderItem without a persistent Wholesale Catalog tier;
+- use `SALE_FULFILLMENT` for immediate Physical Store handoff and `SALE_SHIPMENT` for shipment-based fulfillment;
 - SalesChannel model;
 - current Catalog Retail/Technician definitions available to Commerce, with Catalog pricing evolution as necessary before or with Commerce/POS;
 - physical POS cart + CompletePhysicalSale;
+- CompletePhysicalSale assumes `PHYSICAL_STORE` + `PAY_NOW`, outstanding amount `0`, Retail/Technician selection, fixed-PHP discount, and `SALE_FULFILLMENT` in one authoritative transaction;
 - explicit Retail/Technician selection for permitted physical sales; selecting Technician does not require Manager approval in V1;
-- wholesale order workflow;
+- wholesale order workflow with `RESERVED`, `FULFILLED`, and `CANCELLED` states;
+- Wholesale may create/reserve an Order before physical fulfillment; deferred terms do not decrement On Hand until actual fulfillment, fulfillment consumes the reservation through `SALE_SHIPMENT`, cancellation releases only an unfulfilled reservation, and later collection creates actual Payments;
 - manual/line discount rules remain separate from price-tier selection;
-- OrderItem snapshots selected tier, configured/applied tier base price, separate manual discount, and final unit/line amounts;
+- OrderItem snapshots target identity, name/SKU, quantity, applicable selected tier, baseUnitPrice, manualDiscountPerUnit, finalUnitPrice, lineTotal, and cost/COGS basis;
+- Wholesale OrderItems snapshot negotiated base price with selectedPriceTier null/not applicable; Physical Store snapshots Retail/Technician where selected;
+- outstanding amount and payment status are derived from valid recorded Payments; COD/CREDIT_AR may complete unpaid or partially paid and later collection must create actual Payments;
+- resolve current Catalog pricing server-side and fail safely for stale checkout prices rather than silently changing the charged amount;
 - bundle sale expansion;
 - order history/detail;
 - concurrency/idempotency gate;

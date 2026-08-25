@@ -19,6 +19,7 @@ It enables a business to:
 - maintain trustworthy physical inventory with immutable stock history;
 - distinguish `On Hand`, `Reserved`, and `Available` stock;
 - process in-store/POS and wholesale sales;
+- record externally completed/confirmed customer payments for internal Commerce;
 - ingest Shopee, Lazada, and TikTok Shop orders and lifecycle updates without writing changes back to those marketplaces;
 - reserve stock when an authoritative marketplace order is accepted/imported;
 - reduce physical inventory when the marketplace reports the item as shipped/fulfilled;
@@ -26,7 +27,7 @@ It enables a business to:
 - track marketplace returns through return-in-progress and physically-received states;
 - require a human Sellable/Unsellable inspection decision before a returned unit can re-enter sellable inventory;
 - support virtual bundles/packages whose stock availability is derived from component inventory;
-- support manual/wholesale discounts and immutable order-line pricing snapshots;
+- support line-level fixed-PHP manual discounts, negotiated Wholesale pricing, and immutable order-line pricing snapshots;
 - display observed marketplace listed prices separately from internal Retail and Technician pricing;
 - reconcile gross order value, discounts, fee/adjustment lines when provider data is available, and net settlement;
 - view operational dashboards, inventory risk, sales/channel performance, returns, settlement, and mapping exceptions;
@@ -48,15 +49,15 @@ POS is one commerce channel/workflow, not the center of the architecture.
 
 ## Owner
 
-Organization-level authority plus full operational authority. May manage business settings, Managers/Cashiers, catalog, pricing, stock, bundles, marketplace connections/mappings, sales, refunds/returns, analytics, and AI insights. May see acquisition cost, Retail price, and Technician price.
+Organization-level authority plus full operational authority. May manage business settings, Managers/Cashiers, catalog, pricing, stock, bundles, marketplace connections/mappings, sales, refunds/returns, analytics, and AI insights. May see acquisition cost, Retail price, and Technician price. May authorize/use `CREDIT_AR` for permitted Wholesale sales.
 
 ## Manager
 
-Broad operational authority. May manage products/pricing, receive/adjust stock, manage Cashiers, process sales, review marketplace mappings, decide returned-item sellability, approve refunds, and view analytics/AI. May see acquisition cost, Retail price, and Technician price. Cannot transfer ownership or change ownership/security-sensitive organization settings.
+Broad operational authority. May manage products/pricing, receive/adjust stock, manage Cashiers, process sales, review marketplace mappings, decide returned-item sellability, approve refunds, and view analytics/AI. May see acquisition cost, Retail price, and Technician price. May authorize/use `CREDIT_AR` for permitted Wholesale sales. Cannot transfer ownership or change ownership/security-sensitive organization settings.
 
 ## Cashier
 
-Narrow POS role. May process permitted sales, view permitted transaction history, void unfinished carts, and request refunds. Through a read-only operational inventory projection, may view Product name, SKU, image where available, Retail price, Technician price, On Hand, Reserved, Available, and Location label. Acquisition cost, margin/profit, StockMovement history, and StockReservation source/history/details remain hidden. Cashier cannot adjust inventory, change Catalog pricing, administer marketplace connections/mappings, or approve own refund requests.
+Narrow POS role. May process permitted `PHYSICAL_STORE` `PAY_NOW` sales, select Retail or Technician, record actual customer payment using supported PaymentMethods, view permitted transaction history, void unfinished carts, and request refunds. Cashier may not create or complete a `CREDIT_AR` sale, apply a manual discount, or receive a generic price-override/credit permission. Through a read-only operational inventory projection, may view Product name, SKU, image where available, Retail price, Technician price, On Hand, Reserved, Available, and Location label. Acquisition cost, margin/profit, StockMovement history, and StockReservation source/history/details remain hidden. Cashier cannot adjust inventory, change Catalog pricing, administer marketplace connections/mappings, or approve own refund requests.
 
 Authorization remains enforced server-side through centralized permissions resolved from trusted membership context. UI visibility is convenience, not security.
 
@@ -70,6 +71,20 @@ Authorization remains enforced server-side through centralized permissions resol
 - Marketplace cancellation before shipment releases reservation without creating a physical stock-out movement.
 - Shipment consumes reservation and reduces physical `OnHand` in one authoritative operation.
 - Marketplace settlement never changes physical inventory by itself.
+- `Order` represents what the business sold and what is owed; `Payment` represents actual money applied to the Order.
+- PaymentMethod and PaymentTerms/SettlementMode are separate concepts. V1 methods are `CASH`, `GCASH`, `MAYA`, `BANK_TRANSFER`, and `CARD`; V1 terms are `PAY_NOW`, `COD`, and `CREDIT_AR`.
+- The authoritative persisted payment facts are `Order.totalAmount` and recorded actual `Payment` records. `Payment.amount` is the amount applied to the Order, not raw cash tendered; a Payment must not create a negative outstanding balance.
+- `paidAmount = sum of valid recorded Payments`; `outstandingAmount = Order.totalAmount - paidAmount`; `paymentStatus` is derived as `UNPAID`, `PARTIALLY_PAID`, or `PAID`. These derived facts may be exposed by read models/caches but are not independent authoritative sources.
+- Where channel policy permits, COD and CREDIT_AR may complete with an outstanding balance and must not create fake Payment records. Later collection creates an actual Payment using a supported PaymentMethod. Intentional overpayment/store credit is not a V1 state and requires a separate decision.
+- POS `tenderedAmount` and `changeAmount` are interaction/calculation facts only. V1 does not persist cash tender or change and does not introduce cash-drawer, till-reconciliation, or Accounting functionality.
+- Authoritative internal Commerce money is PHP and remains currency-aware, exact, and minor-unit based; no floating-point money, implicit rounding, FX, or multi-currency settlement exists in V1.
+- `PHYSICAL_STORE` supports `PAY_NOW` only and a completed sale must have outstanding amount `0`. `COD` and `CREDIT_AR` are invalid Physical Store terms.
+- `WHOLESALE` supports `PAY_NOW`, `COD`, and `CREDIT_AR`. A deferred Wholesale Order may reserve stock while goods remain physically present; On Hand is not decremented until actual fulfillment.
+- Owner and Manager may authorize/use `CREDIT_AR`; Cashier may not create or complete a `CREDIT_AR` sale.
+- Manual discounts are line-level, per-unit, fixed PHP monetary amounts only. Owner and Manager may apply them; Cashier may not. Percentage-based discounts, arbitrary Order-level discounts, and additional discount approval/promotion policy are not V1 rules.
+- Wholesale uses an explicitly negotiated per-unit PHP base price, not the Retail or Technician tier and not a persistent Wholesale Catalog price tier. Owner and Manager may create/manage Wholesale orders and negotiated pricing; Cashier may not create arbitrary negotiated-price Wholesale orders.
+- Wholesale fulfillment states are `RESERVED`, `FULFILLED`, and `CANCELLED`. Reservation increases Reserved without reducing On Hand; fulfillment consumes the existing reservation, reduces On Hand, and creates the appropriate physical movement; pre-fulfillment cancellation releases the reservation without a physical stock-out movement. Payment status and fulfillment status remain separate dimensions.
+- Immediate Physical Store handoff uses immutable `SALE_FULFILLMENT`; shipment-based fulfillment uses immutable `SALE_SHIPMENT`. Reservation creation/release remains non-physical.
 - A marketplace return does not imply restocking.
 - A physically received return requires an explicit Sellable/Unsellable decision before inventory changes.
 - Sellable returns add inventory through an immutable `RETURN_RESTOCK` movement; unsellable returns remain audited but do not re-enter sellable stock.
@@ -180,6 +195,7 @@ Audited reservation/commitment for an order line. Must be idempotent and linked 
 Immutable physical-stock history. Examples:
 
 - `STOCK_RECEIVED`
+- `SALE_FULFILLMENT`
 - `SALE_SHIPMENT`
 - `RETURN_RESTOCK`
 - `DAMAGE`
@@ -207,15 +223,16 @@ Marketplace provider statuses are translated by infrastructure adapters into our
 
 Immutable historical snapshot of:
 
-- internal target (`PRODUCT` or `BUNDLE`);
-- product/bundle name/SKU snapshots;
+- target type (`PRODUCT` or `BUNDLE`) and target identity;
+- product/bundle name and SKU snapshots;
 - quantity;
-- selected price tier snapshot for internal physical sales (`RETAIL` or `TECHNICIAN`) where applicable;
-- configured/applied tier base price snapshot;
+- selected price tier snapshot for internal physical sales (`RETAIL` or `TECHNICIAN`) where applicable; Wholesale stores `null`/not applicable;
+- `baseUnitPrice` snapshot;
+- `manualDiscountPerUnit` snapshot, when authorized;
+- `finalUnitPrice` snapshot;
+- `lineTotal` snapshot;
 - listed/base price snapshot for marketplace lines where applicable;
-- seller/manual discount snapshot;
 - provider/platform discount snapshot when supplied;
-- final unit price and net line amount;
 - unit cost snapshot or deterministic COGS basis;
 - external provider line identifiers where applicable.
 
@@ -223,7 +240,17 @@ Historical reporting never depends on today's price/cost.
 
 ### Payment / Settlement
 
-Physical/POS payment remains distinct from marketplace settlement.
+Physical/POS payment remains distinct from marketplace settlement. `Payment` records actual money applied to the Order and has one of the V1 PaymentMethods: `CASH`, `GCASH`, `MAYA`, `BANK_TRANSFER`, or `CARD`. An optional external/reference identifier may be retained. V1 does not directly integrate with GCash, Maya, banks, or card processors and never stores sensitive card credentials or raw card details.
+
+`PaymentTerms`/`SettlementMode` records when payment is expected, with the V1 vocabulary `PAY_NOW`, `COD`, and `CREDIT_AR`. PAY_NOW normally requires sufficient confirmed payment in the approved transaction flow. COD defers payment until delivery/collection. CREDIT_AR permits an outstanding receivable to be settled later. COD and CREDIT_AR are not PaymentMethods.
+
+Payment terms are channel-scoped. `PHYSICAL_STORE` permits `PAY_NOW` only and requires no outstanding balance at completion. `WHOLESALE` permits `PAY_NOW`, `COD`, and `CREDIT_AR`; deferred Wholesale Orders may be created and reserved before physical fulfillment. Owner/Manager authorization is required by role for new `CREDIT_AR` exposure; Cashier cannot create or complete it.
+
+Authoritative persisted payment facts are `Order.totalAmount` and valid recorded `Payment` records. `Payment.amount` is the amount applied to the Order, not raw tendered cash. Derived business facts are `paidAmount = sum of valid recorded Payments`, `outstandingAmount = Order.totalAmount - paidAmount`, and `paymentStatus`: `UNPAID` when paid is zero, `PARTIALLY_PAID` when paid is positive but below total, and `PAID` when paid equals total. The authoritative workflow must reject an applied Payment that would create a negative outstanding balance. Derived read models/caches may expose these values, but they are not independent authoritative sources. Partial and multiple Payments remain representable; one Payment per Order is not a permanent invariant.
+
+For a cash interaction, `tenderedAmount` and `changeAmount` are POS-only calculation/display facts. V1 does not persist tender/change, create cash-drawer or till-reconciliation functionality, or treat a tendered amount above the Order total as an overpayment/store-credit state. Example: a PHP 850 Order with PHP 1,000 tendered records a CASH Payment of PHP 850 and displays PHP 150 change.
+
+V1 Accounts Receivable is intentionally lightweight: deferred terms, outstanding-balance tracking, later payments, and unpaid/partially-paid/paid state when needed. Credit limits, formal applications, interest, penalties, aging, statements, collections automation, accounting ledgers, credit scoring, reminders, and external accounting integration are out of scope. No Accounting module is introduced.
 
 Marketplace settlement tracks at minimum:
 
@@ -282,7 +309,7 @@ Marketplace prices are read-only observations. The app displays the latest obser
 
 ## 6.1 CompletePhysicalSale
 
-One transaction coordinates authorization, authoritative pricing, stock validation/consumption, Order/OrderItems, Payment, StockMovements, idempotency, and outbox.
+`CompletePhysicalSale` is the authoritative `PHYSICAL_STORE` immediate-checkout flow. It assumes `PAY_NOW`, server-resolved current Catalog pricing, Retail or Technician tier selection, an optional fixed-PHP per-unit manual discount only when the actor is Owner/Manager, and physical stock-out through `SALE_FULFILLMENT`. Cashier manual discount is denied. It persists `Order.totalAmount`, the actual applied `Payment`, and the complete immutable OrderItem pricing snapshot; it derives paid/outstanding/paymentStatus and requires outstanding amount `0`. If the displayed/expected price is stale, completion fails safely for checkout review rather than silently changing the charged amount. One transaction coordinates authorization, authoritative pricing, stock validation/consumption, Order/OrderItems, Payment, immutable StockMovement, idempotency, and outbox.
 
 ## 6.2 ImportMarketplaceOrder / ReserveMarketplaceOrder
 
@@ -296,33 +323,37 @@ For each mapped line:
 
 If any line is unmapped or inventory reservation cannot be safely performed, order visibility may persist but the mutation is placed in an explicit blocked/attention state rather than guessed.
 
-## 6.3 MarketplaceShipmentConfirmed
+## 6.3 WholesaleOrder / WholesaleFulfillment
+
+Wholesale is a distinct workflow and is not required to behave as immediate POS fulfillment. It supports `PAY_NOW`, `COD`, and `CREDIT_AR`, uses an explicitly negotiated per-unit PHP base price rather than Retail/Technician or a persistent Wholesale Catalog tier, and snapshots that price on OrderItem. Owner/Manager may create/manage Wholesale orders and negotiated pricing; Cashier may not create arbitrary negotiated-price Wholesale orders. The minimal lifecycle is `RESERVED` -> `FULFILLED` or `CANCELLED`: RESERVED creates an authoritative Order and reservation without reducing On Hand; FULFILLED consumes the existing reservation, reduces On Hand, and creates immutable `SALE_SHIPMENT`; CANCELLED is only for an unfulfilled reservation, releases it, leaves On Hand unchanged, and creates no physical stock-out movement. Payment status and fulfillment status remain orthogonal, so fulfilled CREDIT_AR may remain partially paid and reserved PAY_NOW may already be paid. Later collection creates an actual Payment.
+
+## 6.4 MarketplaceShipmentConfirmed
 
 One authoritative operation:
 
 - confirms previously reserved source quantities;
 - consumes reservation;
 - decreases physical `OnHand`;
-- writes immutable StockMovement(s);
+- writes immutable `SALE_SHIPMENT` StockMovement(s);
 - marks fulfillment state;
 - marks marketplace settlement as Pending if applicable;
 - writes idempotency/outbox records.
 
 All authoritative effects commit or roll back together.
 
-## 6.4 MarketplaceCancellationBeforeShipment
+## 6.5 MarketplaceCancellationBeforeShipment
 
 Release reservation; physical OnHand remains unchanged.
 
-## 6.5 MarketplaceSettlementObserved
+## 6.6 MarketplaceSettlementObserved
 
 Updates financial/settlement state and fee/adjustment lines only. No physical inventory mutation.
 
-## 6.6 MarketplaceReturnObserved
+## 6.7 MarketplaceReturnObserved
 
 Updates return lifecycle only. No automatic restock.
 
-## 6.7 InspectReturnedItem
+## 6.8 InspectReturnedItem
 
 Owner/Manager decision:
 
@@ -489,11 +520,37 @@ Provider-owned observed data. Stored/displayed with provider, listing identity, 
 
 ## Order pricing
 
-During a permitted physical sale, Cashier may explicitly select Retail or Technician; no Manager approval is required merely to select Technician in V1. Every completed OrderItem snapshots the price/discount facts actually used, including selected price tier, configured/applied tier base price, separate manual discount if any, and final unit/line amount. A Technician sale is not represented as a Retail price reduced by a manual discount. Marketplace adapters map available provider financial fields without inventing values. Wholesale remains a separate Commerce channel/workflow and is not silently equivalent to Technician pricing.
+During a permitted physical sale, Cashier may explicitly select Retail or Technician; no Manager approval is required merely to select Technician in V1. Every completed OrderItem snapshots the price facts actually used, including selected price tier, `baseUnitPrice`, `manualDiscountPerUnit` where authorized, `finalUnitPrice`, and `lineTotal`. A Technician sale is not represented as a Retail price reduced by a manual discount. Marketplace adapters map available provider financial fields without inventing values. Wholesale remains a separate Commerce channel/workflow and is not silently equivalent to Technician pricing.
+
+## Manual line discount
+
+V1 manual discount authority is attached directly to each OrderItem as a **line-level, per-unit, fixed PHP Money** amount. For an authorized line:
+
+`finalUnitPrice = baseUnitPrice - manualDiscountPerUnit`
+
+`lineTotal = finalUnitPrice * quantity`
+
+The invariant is `0 <= manualDiscountPerUnit <= baseUnitPrice`, so `finalUnitPrice` cannot be negative. Owner and Manager may apply a manual line discount; Cashier may not. There is no arbitrary Order-level manual discount, percentage calculation, discount limit, approval threshold, discount PIN, coupon, or automatic promotion in V1. No additional rounding rule is required for this exact Money arithmetic.
+
+## Wholesale transaction pricing
+
+Wholesale is a separate Commerce pricing workflow. Each Wholesale OrderItem uses an explicitly negotiated per-unit PHP `baseUnitPrice`; `selectedPriceTier` is `null`/not applicable rather than `RETAIL`, `TECHNICIAN`, or a new `WHOLESALE` Catalog tier. An optional authorized `manualDiscountPerUnit` is applied using the same fixed-PHP formula and all price facts are snapshotted historically on the OrderItem. Owner and Manager may create/manage Wholesale orders and negotiated pricing. Cashier may not create arbitrary negotiated-price Wholesale orders or receive a generic price-override capability.
+
+## Price authority and stale checkout
+
+Catalog owns current Retail and Technician prices. Physical Store Commerce must resolve the authoritative current Catalog price server-side when completing a sale; browser-supplied prices are never authoritative. If the displayed/expected price is stale, the authoritative workflow must fail safely and require checkout review rather than silently changing the amount charged. The exact version/fingerprint mechanism remains an implementation detail unless separately frozen.
 
 ## Fee rates
 
 No fixed Shopee/Lazada/TikTok percentage is authoritative in domain logic. Platform fee structures vary and can change. V1 stores actual provider-reported financial lines when available.
+
+## V1 business operating currency and Money
+
+DG-013 resolves the V1 authoritative Business operating currency to **PHP** for internal Commerce. Acquisition cost, Retail price, Technician price, wholesale transaction pricing, discounts, Order totals, OrderItem monetary snapshots, Payments, outstanding balances, and later refunds are PHP.
+
+The existing `Money` architecture remains mandatory: bigint minor units, explicit ISO currency, exact same-currency arithmetic, no naked authoritative integer amounts, no floating-point authoritative money, no implicit rounding, and no FX conversion. The implementation must use one authoritative business/currency rule rather than scattered hardcoded PHP checks; whether that rule is persisted on Business remains a Sprint 3 design detail.
+
+Marketplace prices remain provider-owned, read-only observations and are not silently converted into internal Commerce amounts. Future multi-currency requires a separate approved architecture/product decision; V1 does not add FX tables, exchange rates, conversion, or foreign-currency settlement.
 
 ---
 

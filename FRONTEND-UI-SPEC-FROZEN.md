@@ -307,6 +307,8 @@ Secondary filters:
 
 - fulfillment;
 - settlement/payment;
+- payment terms (`PAY_NOW`, `COD`, `CREDIT_AR`);
+- payment state (unpaid, partially paid, paid) where applicable;
 - return/refund state;
 - mapped/unmapped exception;
 - date.
@@ -331,11 +333,16 @@ Order detail drawer/page:
 - immutable item snapshots;
 - mapping state for each line;
 - inventory impact section;
+- payment terms, recorded PaymentMethod(s), Total, derived Paid, derived Outstanding, and derived payment state;
+- Payment amounts represent money applied to the Order; tendered cash and change may be shown during checkout but are not authoritative persisted Commerce state;
+- internal Commerce amounts are displayed in PHP;
 - settlement section;
 - provider deep-link when safe/useful;
 - no marketplace mutation buttons in V1.
 
 If any line is unmapped, show an amber blocking callout and `Map Item` action. Do not show a successful inventory mutation for an unmapped line.
+
+Wholesale Orders may show `PAY_NOW`, `COD`, or `CREDIT_AR` where permitted, along with `RESERVED`, `FULFILLED`, or `CANCELLED` state, negotiated per-unit pricing, Total, derived Paid, derived Outstanding, and derived payment state. Deferred Wholesale Orders must not appear as physically fulfilled or reduce On Hand before actual fulfillment. Keep this UI within the existing Orders workflow; do not add delivery/logistics management here.
 
 ### Visual reference
 
@@ -427,8 +434,15 @@ POS remains a focused fast workflow, not the main application shell.
 - explicit Retail or Technician price-tier selection for permitted physical sales (planned for Sprint 3; no implementation in this amendment);
 - Technician selection does not require Manager approval merely for that selection in V1;
 - cart with quantity;
-- optional authorized line/order manual discount, kept separate from price-tier selection;
-- payment method;
+- optional authorized fixed-PHP monetary per-unit line discount, kept separate from price-tier selection; Owner/Manager may apply it, Cashier may not; percentage and Order-level discounts are not supported;
+- Physical Store POS payment terms: `PAY_NOW` only. `COD` and `CREDIT_AR` are not available in POS;
+- actual applied Payment recording using `CASH`, `GCASH`, `MAYA`, `BANK_TRANSFER`, or `CARD` when money is received;
+- for cash, show Tendered and Change as checkout interaction values only; Payment amount remains the amount applied to the Order and tender/change are not persisted in V1;
+- PAY_NOW requires sufficient confirmed applied payment and the completed Physical Store sale must show derived Outstanding `PHP 0`;
+- deferred Wholesale collection is handled from the existing Orders workflow, not by broadening Physical Store POS;
+- immediate Physical Store handoff is represented as `SALE_FULFILLMENT` in the authoritative transaction;
+- show authoritative internal Commerce amounts in PHP;
+- do not freeze a complex split-tender/partial-payment screen now, but preserve UI space for partial or multiple Payment records;
 - complete sale;
 - clear stock/auth/system error mapping.
 
@@ -481,7 +495,7 @@ Dashboard, Orders, Returns, POS, Products, Inventory, Marketplaces/mapping, Anal
 
 ## Cashier
 
-Primarily POS, permitted Orders/history, refund request flow, and limited read-only product/stock lookup. Cashier may see Product name, SKU, image where available, Retail price, Technician price, On Hand, Reserved, Available, and Location label. Cashier cannot see acquisition cost or margin/profit, manage pricing, view StockMovement/StockReservation audit details, receive or adjust stock, administer marketplaces, or arbitrarily mutate inventory.
+Primarily POS, permitted Orders/history, refund request flow, and limited read-only product/stock lookup. Cashier may see Product name, SKU, image where available, Retail price, Technician price, On Hand, Reserved, Available, and Location label. Cashier may process permitted Physical Store PAY_NOW sales and record supported actual applied Payments, but cannot create or complete CREDIT_AR exposure, apply manual discounts, or create arbitrary negotiated-price Wholesale orders. Cashier cannot see acquisition cost or margin/profit, manage pricing, view StockMovement/StockReservation audit details, receive or adjust stock, administer marketplaces, or arbitrarily mutate inventory.
 
 Backend permissions remain authoritative.
 

@@ -1,11 +1,11 @@
-# Sprint Roadmap - Frozen 2026-08-20
+# Sprint Roadmap - Frozen 2026-08-20; amended by DG-003/DG-013/DG-015/DG-016/DG-017/DG-018/DG-019/DG-020 on 2026-08-25
 
 | Sprint | Theme | Outcome | Focus Days |
 |---|---|---|---:|
 | 0 | Foundation & Local Platform | Reproducible local system with architecture/test/CI guardrails | 4-5 |
 | 1 | Organization, Catalog, Media, Bundles & Pricing | Tenant context, products, virtual bundles, Retail/Technician pricing, R2 images | 8-11 |
 | 2 | Inventory Core & Reservations | On Hand/Reserved/Available, immutable physical movements, safe reservation | 8-10 |
-| 3 | Commerce Core: POS, Wholesale & Order Pricing | Transaction-safe physical/wholesale orders, Retail/Technician selection, separate discounts, historical snapshots | 9-12 |
+| 3 | Commerce Core: POS, Wholesale & Order Pricing | Transaction-safe channel-scoped orders, derived payment balances and cash-tender semantics, PHP money, line-level fixed-PHP discounts, negotiated Wholesale pricing, minimal Wholesale fulfillment lifecycle, Retail/Technician selection, distinct fulfillment movements, historical snapshots | 9-12 |
 | 4 | Refunds, Returns & Inspection | Audited financial refund and physical-return inspection semantics | 6-8 |
 | 5 | Analytics & Restock Intelligence | Deterministic operational/channel dashboard and forecasting | 7-10 |
 | 6 | AI Insights | Grounded Cloudflare Workers AI explanations over deterministic facts | 5-7 |
