@@ -12,7 +12,7 @@ import type { ProductId } from "../../../catalog";
 export const RECEIVE_STOCK_OPERATION_NAMESPACE = "inventory.receive-stock" as const;
 export const RECEIVE_STOCK_EVENT_TYPE = "inventory.stock_received.v1" as const;
 
-export type StockMovementType = "STOCK_RECEIVED" | "ADJUSTMENT_GAIN" | "ADJUSTMENT_LOSS" | "DAMAGE" | "SALE_SHIPMENT";
+export type StockMovementType = "STOCK_RECEIVED" | "ADJUSTMENT_GAIN" | "ADJUSTMENT_LOSS" | "DAMAGE" | "SALE_SHIPMENT" | "SALE_FULFILLMENT";
 
 const MAX_PERSISTED_QUANTITY = BigInt("9223372036854775807");
 
@@ -131,7 +131,10 @@ export type InventoryRepositoryErrorCode =
   | "PERSISTENCE_FAILED";
 
 export class InventoryRepositoryError extends Error {
-  constructor(readonly code: InventoryRepositoryErrorCode) {
+  constructor(
+    readonly code: InventoryRepositoryErrorCode,
+    readonly transactionAborted = false,
+  ) {
     super(`Inventory persistence failed: ${code}`);
     this.name = "InventoryRepositoryError";
   }

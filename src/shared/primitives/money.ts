@@ -3,6 +3,9 @@ import { err, ok, type Result } from "./result";
 
 export type CurrencyCode = Brand<string, "CurrencyCode">;
 
+/** V1 internal Commerce operating currency. Money itself remains currency-aware. */
+export const V1_OPERATING_CURRENCY = "PHP" as CurrencyCode;
+
 export interface MoneySnapshot {
   readonly minorUnits: string;
   readonly currency: CurrencyCode;
@@ -66,6 +69,13 @@ export class InvalidMoneySnapshotError extends Error {
   }
 }
 
+export class OperatingCurrencyMismatchError extends Error {
+  constructor(readonly currency: CurrencyCode) {
+    super(`V1 operating currency must be ${V1_OPERATING_CURRENCY}, received ${currency}`);
+    this.name = "OperatingCurrencyMismatchError";
+  }
+}
+
 export function currencyCode(value: string): CurrencyCode {
   if (!CURRENCY_PATTERN.test(value)) throw new InvalidCurrencyCodeError(value);
   return value as CurrencyCode;
@@ -76,6 +86,14 @@ export function defineCurrency(code: string, minorUnitDigits: number): CurrencyD
     throw new RangeError("Currency minor-unit digits must be an integer from 0 through 6");
   }
   return Object.freeze({ code: currencyCode(code), minorUnitDigits });
+}
+
+export function isV1OperatingCurrency(money: Money): boolean {
+  return money.currency === V1_OPERATING_CURRENCY;
+}
+
+export function requireV1OperatingCurrency(money: Money): void {
+  if (!isV1OperatingCurrency(money)) throw new OperatingCurrencyMismatchError(money.currency);
 }
 
 export class Money {

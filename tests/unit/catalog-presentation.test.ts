@@ -25,7 +25,8 @@ function product(status: "ACTIVE" | "INACTIVE", archivedAt: Date | null = null):
     category: "Lighting",
     status,
     currentCost: Money.fromMinorUnits(BigInt(10000), "PHP"),
-    currentDefaultPrice: Money.fromMinorUnits(BigInt(129900), "PHP"),
+    currentRetailPrice: Money.fromMinorUnits(BigInt(129900), "PHP"),
+    currentTechnicianPrice: Money.fromMinorUnits(BigInt(119900), "PHP"),
     archivedAt,
     images: [{
       id: asProductImageId("00000000-0000-4000-8000-000000000011"),
@@ -49,7 +50,8 @@ function bundle(): BundleView {
     sku: "SET-1",
     name: "Desk Set",
     status: "ACTIVE",
-    currentDefaultPrice: null,
+    currentRetailPrice: null,
+    currentTechnicianPrice: null,
     archivedAt: null,
     components: [{ productId: product("ACTIVE").id, requiredQuantity: BigInt(2) }],
   };
@@ -65,14 +67,16 @@ describe("Catalog presentation adapter", () => {
     });
     expect(view.state).toBe("READY");
     expect(view.actor).toMatchObject({ displayName: "Morgan Lee", roleLabel: "Manager", initials: "ML" });
-    expect(view.actions).toEqual({ canCreateProduct: true, canCreateBundle: true, canArchiveCatalogItem: true });
+    expect(view.actions).toEqual({ canCreateProduct: true, canCreateBundle: true, canArchiveCatalogItem: true, canManagePricing: true });
     expect(view.items.find((item) => item.kind === "PRODUCT")).toMatchObject({
       status: "INACTIVE",
-      storePriceLabel: "PHP 1,299.00",
+      retailPriceLabel: "PHP 1,299.00",
+      technicianPriceLabel: "PHP 1,199.00",
     });
     expect(view.items.find((item) => item.kind === "BUNDLE")).toMatchObject({
       componentSummary: "1 component · 2 total units",
-      storePriceLabel: "Not set",
+      retailPriceLabel: "Not set",
+      technicianPriceLabel: "Not set",
     });
     expect(view.items.some((item) => "availability" in item)).toBe(false);
   });
@@ -97,13 +101,14 @@ describe("Catalog presentation adapter", () => {
   });
 
   it("exposes management controls only for Owner and Manager presentation roles", () => {
-    const managementActions = { canCreateProduct: true, canCreateBundle: true, canArchiveCatalogItem: true };
+    const managementActions = { canCreateProduct: true, canCreateBundle: true, canArchiveCatalogItem: true, canManagePricing: true };
     expect(catalogActionsForRole("Owner")).toEqual(managementActions);
     expect(catalogActionsForRole("Manager")).toEqual(managementActions);
     expect(catalogActionsForRole("Cashier")).toEqual({
       canCreateProduct: false,
       canCreateBundle: false,
       canArchiveCatalogItem: false,
+      canManagePricing: false,
     });
   });
 });

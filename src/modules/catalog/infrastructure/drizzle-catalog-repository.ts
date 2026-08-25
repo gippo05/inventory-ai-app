@@ -30,9 +30,10 @@ type CatalogDatabase = PostgresJsDatabase<typeof catalogSchema>;
 export class DrizzleCatalogRepository implements CatalogRepository {
   constructor(private readonly transaction: TransactionContext) {}
 
-  async createProduct(input: Omit<CreateProductCommand, "currentCost" | "currentDefaultPrice"> & {
+  async createProduct(input: Omit<CreateProductCommand, "currentCost" | "currentRetailPrice" | "currentTechnicianPrice"> & {
     readonly currentCost: Money | null;
-    readonly currentDefaultPrice: Money | null;
+    readonly currentRetailPrice: Money | null;
+    readonly currentTechnicianPrice: Money | null;
   }): Promise<ProductView> {
     try {
       const rows = await this.db.insert(products).values({
@@ -42,7 +43,8 @@ export class DrizzleCatalogRepository implements CatalogRepository {
         name: input.name,
         category: input.category,
         ...moneyColumns("cost", input.currentCost),
-        ...moneyColumns("price", input.currentDefaultPrice),
+        ...moneyColumns("retailPrice", input.currentRetailPrice),
+        ...moneyColumns("technicianPrice", input.currentTechnicianPrice),
       }).returning({ id: products.id });
       const id = rows[0]?.id;
       if (!id) throw new CatalogRepositoryError("PERSISTENCE_FAILED");
@@ -65,6 +67,14 @@ export class DrizzleCatalogRepository implements CatalogRepository {
     return rows.length === 1 ? this.getProduct(businessId, productId) : null;
   }
 
+  async lockProductForCommerce(businessId: BusinessId, productId: ProductId): Promise<ProductView | null> {
+    const rows = await this.transaction.query(
+      "select id from public.lock_catalog_product_for_commerce($1::uuid, $2::uuid)",
+      [businessId, productId],
+    );
+    return rows.length === 1 ? this.getProduct(businessId, productId) : null;
+  }
+
   async updateProduct(
     productId: ProductId,
     changes: Omit<UpdateProductCommand, "businessId" | "productId">,
@@ -76,7 +86,8 @@ export class DrizzleCatalogRepository implements CatalogRepository {
       if (changes.category !== undefined) values.category = changes.category;
       if (changes.status !== undefined) values.status = changes.status;
       if (changes.currentCost !== undefined) Object.assign(values, moneyColumns("cost", changes.currentCost));
-      if (changes.currentDefaultPrice !== undefined) Object.assign(values, moneyColumns("price", changes.currentDefaultPrice));
+      if (changes.currentRetailPrice !== undefined) Object.assign(values, moneyColumns("retailPrice", changes.currentRetailPrice));
+      if (changes.currentTechnicianPrice !== undefined) Object.assign(values, moneyColumns("technicianPrice", changes.currentTechnicianPrice));
       const rows = await this.db.update(products).set(values).where(eq(products.id, productId)).returning({ businessId: products.businessId });
       const businessId = rows[0]?.businessId;
       return businessId ? this.getProduct(businessId as BusinessId, productId) : null;
@@ -99,8 +110,9 @@ export class DrizzleCatalogRepository implements CatalogRepository {
     }
   }
 
-  async createBundle(input: Omit<CreateBundleCommand, "currentDefaultPrice"> & {
-    readonly currentDefaultPrice: Money | null;
+  async createBundle(input: Omit<CreateBundleCommand, "currentRetailPrice" | "currentTechnicianPrice"> & {
+    readonly currentRetailPrice: Money | null;
+    readonly currentTechnicianPrice: Money | null;
   }): Promise<BundleView> {
     try {
       const rows = await this.db.insert(bundles).values({
@@ -108,8 +120,10 @@ export class DrizzleCatalogRepository implements CatalogRepository {
         sku: input.sku,
         skuNormalized: input.sku,
         name: input.name,
-        currentDefaultPriceMinor: input.currentDefaultPrice?.minorUnits ?? null,
-        currentDefaultPriceCurrency: input.currentDefaultPrice?.currency ?? null,
+        currentRetailPriceMinor: input.currentRetailPrice?.minorUnits ?? null,
+        currentRetailPriceCurrency: input.currentRetailPrice?.currency ?? null,
+        currentTechnicianPriceMinor: input.currentTechnicianPrice?.minorUnits ?? null,
+        currentTechnicianPriceCurrency: input.currentTechnicianPrice?.currency ?? null,
       }).returning({ id: bundles.id });
       const id = rows[0]?.id;
       if (!id) throw new CatalogRepositoryError("PERSISTENCE_FAILED");
@@ -134,6 +148,14 @@ export class DrizzleCatalogRepository implements CatalogRepository {
     return rows.length === 1 ? this.getBundle(businessId, bundleId) : null;
   }
 
+  async lockBundleForCommerce(businessId: BusinessId, bundleId: BundleId): Promise<BundleView | null> {
+    const rows = await this.transaction.query(
+      "select id from public.lock_catalog_bundle_for_commerce($1::uuid, $2::uuid)",
+      [businessId, bundleId],
+    );
+    return rows.length === 1 ? this.getBundle(businessId, bundleId) : null;
+  }
+
   async updateBundle(
     bundleId: BundleId,
     changes: Omit<UpdateBundleCommand, "businessId" | "bundleId">,
@@ -143,9 +165,13 @@ export class DrizzleCatalogRepository implements CatalogRepository {
       if (changes.sku !== undefined) values.sku = changes.sku;
       if (changes.name !== undefined) values.name = changes.name;
       if (changes.status !== undefined) values.status = changes.status;
-      if (changes.currentDefaultPrice !== undefined) {
-        values.currentDefaultPriceMinor = changes.currentDefaultPrice?.minorUnits ?? null;
-        values.currentDefaultPriceCurrency = changes.currentDefaultPrice?.currency ?? null;
+      if (changes.currentRetailPrice !== undefined) {
+        values.currentRetailPriceMinor = changes.currentRetailPrice?.minorUnits ?? null;
+        values.currentRetailPriceCurrency = changes.currentRetailPrice?.currency ?? null;
+      }
+      if (changes.currentTechnicianPrice !== undefined) {
+        values.currentTechnicianPriceMinor = changes.currentTechnicianPrice?.minorUnits ?? null;
+        values.currentTechnicianPriceCurrency = changes.currentTechnicianPrice?.currency ?? null;
       }
       const rows = await this.db.update(bundles).set(values).where(eq(bundles.id, bundleId)).returning({ businessId: bundles.businessId });
       const businessId = rows[0]?.businessId;
@@ -250,7 +276,8 @@ export class DrizzleCatalogRepository implements CatalogRepository {
       category: row.category,
       status: row.status,
       currentCost: readMoney(row.currentCostMinor, row.currentCostCurrency),
-      currentDefaultPrice: readMoney(row.currentDefaultPriceMinor, row.currentDefaultPriceCurrency),
+      currentRetailPrice: readMoney(row.currentRetailPriceMinor, row.currentRetailPriceCurrency),
+      currentTechnicianPrice: readMoney(row.currentTechnicianPriceMinor, row.currentTechnicianPriceCurrency),
       archivedAt: row.archivedAt,
       images: imageRows.map(mapImage),
     };
@@ -265,7 +292,8 @@ export class DrizzleCatalogRepository implements CatalogRepository {
       sku: row.sku,
       name: row.name,
       status: row.status,
-      currentDefaultPrice: readMoney(row.currentDefaultPriceMinor, row.currentDefaultPriceCurrency),
+      currentRetailPrice: readMoney(row.currentRetailPriceMinor, row.currentRetailPriceCurrency),
+      currentTechnicianPrice: readMoney(row.currentTechnicianPriceMinor, row.currentTechnicianPriceCurrency),
       archivedAt: row.archivedAt,
       components: componentRows.map((component) => ({
         productId: asProductId(component.productId),
@@ -285,10 +313,10 @@ export class DrizzleCatalogRepositoryFactory implements CatalogRepositoryFactory
   }
 }
 
-function moneyColumns(kind: "cost" | "price", money: Money | null): Record<string, unknown> {
-  return kind === "cost"
-    ? { currentCostMinor: money?.minorUnits ?? null, currentCostCurrency: money?.currency ?? null }
-    : { currentDefaultPriceMinor: money?.minorUnits ?? null, currentDefaultPriceCurrency: money?.currency ?? null };
+function moneyColumns(kind: "cost" | "retailPrice" | "technicianPrice", money: Money | null): Record<string, unknown> {
+  if (kind === "cost") return { currentCostMinor: money?.minorUnits ?? null, currentCostCurrency: money?.currency ?? null };
+  if (kind === "retailPrice") return { currentRetailPriceMinor: money?.minorUnits ?? null, currentRetailPriceCurrency: money?.currency ?? null };
+  return { currentTechnicianPriceMinor: money?.minorUnits ?? null, currentTechnicianPriceCurrency: money?.currency ?? null };
 }
 
 function readMoney(minorUnits: bigint | null, currency: string | null): Money | null {

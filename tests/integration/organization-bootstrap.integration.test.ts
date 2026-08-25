@@ -227,12 +227,14 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                  'current_user_has_active_membership(uuid)',
                  'current_user_has_any_business_role(uuid,business_membership_role[])',
                  'current_user_is_business_creator(uuid)',
-                 'current_user_can_bootstrap_business(uuid)'
+                 'current_user_can_bootstrap_business(uuid)',
+                 'lock_catalog_product_for_commerce(uuid,uuid)',
+                 'lock_catalog_bundle_for_commerce(uuid,uuid)'
                ) and privilege_type = 'EXECUTE')
              ))::int as unexpected
       from direct_grants
     `;
-    expect(directAcl).toEqual([{ total: 49, unexpected: 0 }]);
+    expect(directAcl).toEqual([{ total: 51, unexpected: 0 }]);
 
     const dependencyAllowList = await database().sql`
       select count(*)::int as total,
@@ -267,7 +269,9 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                    'public.current_user_has_active_membership(uuid)'::regprocedure,
                    'public.current_user_has_any_business_role(uuid,public.business_membership_role[])'::regprocedure,
                    'public.current_user_is_business_creator(uuid)'::regprocedure,
-                   'public.current_user_can_bootstrap_business(uuid)'::regprocedure
+                   'public.current_user_can_bootstrap_business(uuid)'::regprocedure,
+                   'public.lock_catalog_product_for_commerce(uuid,uuid)'::regprocedure,
+                   'public.lock_catalog_bundle_for_commerce(uuid,uuid)'::regprocedure
                  ))
                )
              ))::int as unexpected
@@ -277,7 +281,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
         and dependency.deptype in ('o', 'a')
         and role_info.rolname = 'inventory_app'
     `;
-    expect(dependencyAllowList).toEqual([{ total: 23, unexpected: 0 }]);
+    expect(dependencyAllowList).toEqual([{ total: 25, unexpected: 0 }]);
 
     const policyRoles = await database().sql`
       select count(*)::int as covered

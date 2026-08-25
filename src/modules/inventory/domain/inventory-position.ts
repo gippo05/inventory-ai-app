@@ -103,6 +103,16 @@ export class InventoryPosition {
     return this.transition(this.state.onHandQuantity - quantity, this.state.reservedQuantity - quantity, quantity);
   }
 
+  /** Fulfill stock handed directly to a customer without consuming a reservation. */
+  fulfillAvailable(quantity: bigint): InventoryPositionTransition {
+    const validation = validatePositiveQuantity(quantity);
+    if (!validation.ok) return validation;
+    if (quantity > this.availableQuantity) {
+      return err({ code: "INSUFFICIENT_AVAILABLE", quantity });
+    }
+    return this.transition(this.state.onHandQuantity - quantity, this.state.reservedQuantity, quantity);
+  }
+
   adjustGain(quantity: bigint): InventoryPositionTransition {
     const validation = validatePositiveQuantity(quantity);
     if (!validation.ok) return validation;

@@ -5,6 +5,7 @@ import {
   CatalogCommandService,
   CatalogQueryService,
   CatalogRepositoryError,
+  TransactionBoundCatalogCommerceReaderFactory,
   asBundleId,
   asProductId,
   type BundleView,
@@ -40,7 +41,8 @@ const product: ProductView = {
   category: "General",
   status: "ACTIVE",
   currentCost: Money.fromMinorUnits(BigInt(100), "PHP"),
-  currentDefaultPrice: Money.fromMinorUnits(BigInt(200), "PHP"),
+  currentRetailPrice: Money.fromMinorUnits(BigInt(200), "PHP"),
+  currentTechnicianPrice: Money.fromMinorUnits(BigInt(180), "PHP"),
   archivedAt: null,
   images: [],
 };
@@ -51,7 +53,8 @@ const bundle: BundleView = {
   sku: "BUNDLE-1",
   name: "Bundle",
   status: "ACTIVE",
-  currentDefaultPrice: Money.fromMinorUnits(BigInt(300), "PHP"),
+  currentRetailPrice: Money.fromMinorUnits(BigInt(300), "PHP"),
+  currentTechnicianPrice: null,
   archivedAt: null,
   components: [{ productId, requiredQuantity: BigInt(2) }],
 };
@@ -73,10 +76,12 @@ function repository(overrides: Partial<CatalogRepository> = {}): CatalogReposito
   return {
     async createProduct() { return product; },
     async lockProduct() { return product; },
+    async lockProductForCommerce() { return product; },
     async updateProduct() { return product; },
     async archiveProduct() { return { ...product, status: "INACTIVE", archivedAt: new Date() }; },
     async createBundle() { return bundle; },
     async lockBundle() { return bundle; },
+    async lockBundleForCommerce() { return bundle; },
     async updateBundle() { return bundle; },
     async archiveBundle() { return { ...bundle, status: "INACTIVE", archivedAt: new Date() }; },
     async replaceBundleComponents() {},
@@ -128,7 +133,7 @@ describe("Catalog command and query services", () => {
       name: "Name",
       category: "General",
       currentCost: Money.fromMinorUnits(BigInt(1), "PHP"),
-      currentDefaultPrice: Money.fromMinorUnits(BigInt(2), "USD"),
+      currentRetailPrice: Money.fromMinorUnits(BigInt(2), "USD"),
     })).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
     await expect(owner.service.createBundle({
       businessId,
@@ -147,10 +152,10 @@ describe("Catalog command and query services", () => {
     await expect(owner.service.updateProduct({
       businessId,
       productId,
-      currentDefaultPrice: Money.fromMinorUnits(BigInt(2), "USD"),
+      currentRetailPrice: Money.fromMinorUnits(BigInt(2), "USD"),
     })).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
     expect(updated).toBe(false);
-    expect(owner.transactions.actor).toBe(actorId);
+    expect(owner.transactions.calls).toBe(0);
   });
 
   it("maps repository errors without exposing database messages", async () => {
@@ -174,8 +179,35 @@ describe("Catalog command and query services", () => {
       transactions,
       { forTransaction: () => repository() },
     );
-    await expect(queries.listProducts(businessId)).resolves.toEqual([product]);
+    await expect(queries.listProducts(businessId)).resolves.toEqual([{ ...product, currentCost: null }]);
     await expect(queries.listProducts(foreignBusinessId)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
     expect(transactions.calls).toBe(1);
+  });
+
+  it("exposes a transaction-bound Commerce reader without starting a transaction or leaking infrastructure", async () => {
+    const factory = new TransactionBoundCatalogCommerceReaderFactory({ forTransaction: () => repository() });
+    const reader = factory.forTransaction({ kind: "transaction", driver: {}, query: async () => [] });
+    await expect(reader.resolveProduct(businessId, productId)).resolves.toMatchObject({
+      targetType: "PRODUCT",
+      currentRetailPrice: product.currentRetailPrice,
+      currentTechnicianPrice: product.currentTechnicianPrice,
+      currentCost: product.currentCost,
+    });
+    await expect(reader.resolvePrice({
+      businessId,
+      target: { kind: "PRODUCT", id: productId },
+      tier: "TECHNICIAN",
+      expectedDisplayedPrice: Money.fromMinorUnits(BigInt(180), "PHP"),
+    })).resolves.toEqual({
+      tier: "TECHNICIAN",
+      currentPrice: product.currentTechnicianPrice,
+      configured: true,
+      matchesExpected: true,
+    });
+    await expect(reader.resolvePrice({
+      businessId,
+      target: { kind: "PRODUCT", id: productId },
+      tier: "TECHNICIAN",
+    })).resolves.toMatchObject({ configured: true, matchesExpected: null });
   });
 });

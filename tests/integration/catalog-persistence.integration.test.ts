@@ -508,14 +508,14 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
         `insert into public.products (
           id, business_id, sku, sku_normalized, name, category,
           current_cost_minor, current_cost_currency,
-          current_default_price_minor, current_default_price_currency
+          current_retail_price_minor, current_retail_price_currency
         ) values ($1::uuid, $2::uuid, 'MONEY-1', 'ignored', 'Money Product', 'General',
           1000, 'PHP', 1500, 'PHP')`,
         [productId, business],
       );
       await client.unsafe(
         `update public.products
-            set current_default_price_minor = 1600,
+            set current_retail_price_minor = 1600,
                 current_cost_minor = null,
                 current_cost_currency = null
           where id = $1::uuid`,
@@ -524,13 +524,15 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       await client.unsafe(
         `insert into public.bundles (
           id, business_id, sku, sku_normalized, name,
-          current_default_price_minor, current_default_price_currency
-        ) values ($1::uuid, $2::uuid, 'MONEY-BUNDLE-1', 'ignored', 'Money Bundle', 2500, 'PHP')`,
+          current_retail_price_minor, current_retail_price_currency,
+          current_technician_price_minor, current_technician_price_currency
+        ) values ($1::uuid, $2::uuid, 'MONEY-BUNDLE-1', 'ignored', 'Money Bundle', 2500, 'PHP', 2200, 'PHP')`,
         [bundleId, business],
       );
       await client.unsafe(
         `update public.bundles
-            set current_default_price_minor = 2600
+            set current_retail_price_minor = 2600,
+                current_technician_price_minor = 2300
           where id = $1::uuid`,
         [bundleId],
       );
@@ -545,9 +547,9 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
     expect(history).toHaveLength(4);
     expect(history.map((row) => [row.price_kind, row.amount_minor, row.currency])).toEqual([
       ["PRODUCT_COST", "1000", "PHP"],
-      ["PRODUCT_DEFAULT_PRICE", "1500", "PHP"],
+      ["PRODUCT_RETAIL_PRICE", "1500", "PHP"],
       ["PRODUCT_COST", null, null],
-      ["PRODUCT_DEFAULT_PRICE", "1600", "PHP"],
+      ["PRODUCT_RETAIL_PRICE", "1600", "PHP"],
     ]);
     expect(history.every((row) => row.changed_by === ownerActor)).toBe(true);
 
@@ -558,8 +560,10 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       order by revision
     `;
     expect(bundleHistory).toEqual([
-      { price_kind: "BUNDLE_DEFAULT_PRICE", amount_minor: "2500", currency: "PHP", changed_by: ownerActor },
-      { price_kind: "BUNDLE_DEFAULT_PRICE", amount_minor: "2600", currency: "PHP", changed_by: ownerActor },
+      { price_kind: "BUNDLE_RETAIL_PRICE", amount_minor: "2500", currency: "PHP", changed_by: ownerActor },
+      { price_kind: "BUNDLE_TECHNICIAN_PRICE", amount_minor: "2200", currency: "PHP", changed_by: ownerActor },
+      { price_kind: "BUNDLE_RETAIL_PRICE", amount_minor: "2600", currency: "PHP", changed_by: ownerActor },
+      { price_kind: "BUNDLE_TECHNICIAN_PRICE", amount_minor: "2300", currency: "PHP", changed_by: ownerActor },
     ]);
 
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
@@ -574,15 +578,15 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       `insert into public.products (
         business_id, sku, sku_normalized, name, category,
         current_cost_minor, current_cost_currency,
-        current_default_price_minor, current_default_price_currency
+        current_retail_price_minor, current_retail_price_currency
       ) values ($1::uuid, 'BAD-CURRENCY', 'ignored', 'Bad', 'General', 1, 'PHP', 2, 'USD')`,
       [business],
-    ).then(() => undefined))).rejects.toThrow(/products_money_same_currency/i);
+    ).then(() => undefined))).rejects.toThrow(/products_(money_same_currency|retail_operating_currency)/i);
 
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
       `insert into public.bundles (
         business_id, sku, sku_normalized, name,
-        current_default_price_minor, current_default_price_currency
+        current_retail_price_minor, current_retail_price_currency
       ) values ($1::uuid, 'BAD-BUNDLE-MONEY', 'ignored', 'Bad Bundle', -1, 'php')`,
       [business],
     ).then(() => undefined))).rejects.toThrow();

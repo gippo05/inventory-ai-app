@@ -54,17 +54,19 @@ function Field({
   required = false,
   placeholder,
   type = "text",
+  defaultValue,
 }: {
   readonly name: string;
   readonly label: string;
   readonly required?: boolean;
   readonly placeholder?: string;
   readonly type?: "text" | "number";
+  readonly defaultValue?: string;
 }) {
   return (
     <TextField className="form-field" name={name} type={type} isRequired={required}>
       <Label>{label}</Label>
-      <Input placeholder={placeholder} min={type === "number" ? 0 : undefined} step={type === "number" ? "any" : undefined} />
+      <Input defaultValue={defaultValue} placeholder={placeholder} min={type === "number" ? 0 : undefined} step={type === "number" ? "any" : undefined} />
     </TextField>
   );
 }
@@ -86,11 +88,12 @@ function CreateProductDialogSession({
           <Field name="sku" label="SKU" required placeholder="AST-LMP-01" />
           <Field name="name" label="Product name" required placeholder="Aster Desk Lamp" />
           <Field name="category" label="Category" required placeholder="Lighting" />
-          <Field name="currency" label="Currency" placeholder="PHP" />
+          <input type="hidden" name="currency" value="PHP" />
           <Field name="cost" label="Current cost" type="number" placeholder="0.00" />
-          <Field name="defaultPrice" label="Default/store price" type="number" placeholder="0.00" />
+          <Field name="retailPrice" label="Retail price" type="number" placeholder="0.00" />
+          <Field name="technicianPrice" label="Technician price" type="number" placeholder="Not configured" />
         </div>
-        <p className="form-help">Currency is required when cost or price is entered. Amounts use exact currency minor-unit precision; no rounding is applied.</p>
+        <p className="form-help">V1 Catalog prices use PHP. Leave Technician blank when it is not configured. Amounts use exact minor-unit precision; no rounding is applied.</p>
         <MutationMessage state={state} />
         <footer className="form-dialog-footer">
           <Button className="secondary-button" onPress={onClose}>Cancel</Button>
@@ -131,8 +134,9 @@ function CreateBundleDialogSession({
         <div className="form-grid">
           <Field name="sku" label="Bundle SKU" required placeholder="BND-FOCUS-01" />
           <Field name="name" label="Bundle name" required placeholder="Focused Desk Set" />
-          <Field name="currency" label="Currency" placeholder="PHP" />
-          <Field name="defaultPrice" label="Default/store price" type="number" placeholder="0.00" />
+          <input type="hidden" name="currency" value="PHP" />
+          <Field name="retailPrice" label="Retail price" type="number" placeholder="0.00" />
+          <Field name="technicianPrice" label="Technician price" type="number" placeholder="Not configured" />
         </div>
         <fieldset className="component-fieldset" aria-labelledby={rowLabelId}>
           <legend id={rowLabelId}>Components</legend>
@@ -145,6 +149,7 @@ function CreateBundleDialogSession({
             </div>
           ))}
         </fieldset>
+        <p className="form-help">V1 Catalog prices use PHP. Leave Technician blank when it is not configured.</p>
         <MutationMessage state={state} />
         <footer className="form-dialog-footer">
           <Button className="secondary-button" onPress={onClose}>Cancel</Button>
@@ -199,6 +204,47 @@ export function ArchiveCatalogDialog({
           <footer className="form-dialog-footer">
             <Button className="secondary-button" onPress={() => setOpen(false)}>Keep active</Button>
             <Button className="archive-button" type="submit" isPending={isPending}>Confirm archive</Button>
+          </footer>
+        </form>
+      </DialogFrame>
+    </>
+  );
+}
+
+export function EditPricingDialog({
+  item,
+  action,
+  onSaved,
+}: {
+  readonly item: CatalogItemListViewModel;
+  readonly action: CatalogMutationAction;
+  readonly onSaved: () => void;
+}) {
+  const [isOpen, setOpen] = useState(false);
+  const [state, formAction, isPending] = useActionState(action, initialState);
+  useEffect(() => {
+    if (state.status === "SUCCESS") {
+      setOpen(false);
+      onSaved();
+    }
+  }, [onSaved, state.status]);
+
+  return (
+    <>
+      <Button className="secondary-button" onPress={() => setOpen(true)}>Edit pricing</Button>
+      <DialogFrame title={`Edit ${item.name} pricing`} description="Retail and Technician are independent PHP prices. Leave Technician blank when it is not configured." isOpen={isOpen} onOpenChange={setOpen}>
+        <form className="catalog-form" action={formAction}>
+          <input type="hidden" name="itemId" value={item.id} />
+          <input type="hidden" name="currency" value="PHP" />
+          <div className="form-grid">
+            {item.kind === "PRODUCT" ? <Field name="cost" label="Acquisition cost" type="number" defaultValue={item.acquisitionCostInput} placeholder="Not set" /> : null}
+            <Field name="retailPrice" label="Retail price" type="number" defaultValue={item.retailPriceInput} placeholder="Not set" />
+            <Field name="technicianPrice" label="Technician price" type="number" defaultValue={item.technicianPriceInput} placeholder="Not configured" />
+          </div>
+          <MutationMessage state={state} />
+          <footer className="form-dialog-footer">
+            <Button className="secondary-button" onPress={() => setOpen(false)}>Cancel</Button>
+            <Button className="primary-button" type="submit" isPending={isPending}>Save pricing</Button>
           </footer>
         </form>
       </DialogFrame>

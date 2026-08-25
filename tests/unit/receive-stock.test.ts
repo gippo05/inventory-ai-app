@@ -44,7 +44,8 @@ const product: ProductView = {
   category: "General",
   status: "ACTIVE",
   currentCost: null,
-  currentDefaultPrice: null,
+  currentRetailPrice: null,
+  currentTechnicianPrice: null,
   archivedAt: null,
   images: [],
 };

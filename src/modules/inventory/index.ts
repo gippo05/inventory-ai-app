@@ -28,6 +28,17 @@ export {
   type AdjustStockResult,
 } from "./application/commands/adjust-stock";
 export {
+  FULFILL_AVAILABLE_OPERATION_MARKER,
+  InventoryCommerceWriterError,
+  TransactionBoundInventoryCommerceWriterFactory,
+  type FulfillAvailableCommand,
+  type FulfilledProduct,
+  type InventoryCommerceWriter,
+  type InventoryCommerceWriterErrorCode,
+  type InventoryCommerceWriterFactory,
+  type ProductDemand,
+} from "./application/commands/fulfill-available";
+export {
   CONSUME_STOCK_EVENT_TYPE,
   CONSUME_STOCK_OPERATION_NAMESPACE,
   RESERVE_BUNDLE_EVENT_TYPE,

@@ -18,6 +18,7 @@ export function catalogActionsForRole(
     canCreateProduct: canManage,
     canCreateBundle: canManage,
     canArchiveCatalogItem: canManage,
+    canManagePricing: canManage,
   };
 }
 

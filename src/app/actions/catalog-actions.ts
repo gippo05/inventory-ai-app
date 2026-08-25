@@ -9,7 +9,7 @@ import {
   type BundleComponentView,
   type CatalogRequestSelection,
 } from "../../modules/catalog";
-import { defineCurrency, parseDecimalMoney, type Money } from "../../shared/primitives/money";
+import { V1_OPERATING_CURRENCY, defineCurrency, parseDecimalMoney, type Money } from "../../shared/primitives/money";
 import type { CatalogMutationState } from "../presentation/catalog";
 import { parseCatalogSelection } from "../server/catalog-selection";
 import { createRequestSupabaseClient } from "../server/supabase";
@@ -39,7 +39,7 @@ function minorUnitDigits(currency: string): number {
 
 function optionalMoney(raw: string, currency: string): Money | null {
   if (!raw) return null;
-  if (!/^[A-Z]{3}$/.test(currency)) throw new CatalogFormError("Enter a valid three-letter currency code.");
+  if (currency !== V1_OPERATING_CURRENCY) throw new CatalogFormError(`V1 Catalog pricing must use ${V1_OPERATING_CURRENCY}.`);
   const parsed = parseDecimalMoney(raw, defineCurrency(currency, minorUnitDigits(currency)));
   if (!parsed.ok || parsed.value.isNegative()) throw new CatalogFormError("Enter a nonnegative amount with valid currency precision.");
   return parsed.value;
@@ -105,7 +105,8 @@ export async function createProductAction(
     const category = value(formData, "category");
     const currency = value(formData, "currency").toUpperCase();
     const currentCost = optionalMoney(value(formData, "cost"), currency);
-    const currentDefaultPrice = optionalMoney(value(formData, "defaultPrice"), currency);
+    const currentRetailPrice = optionalMoney(value(formData, "retailPrice"), currency);
+    const currentTechnicianPrice = optionalMoney(value(formData, "technicianPrice"), currency);
     if (!sku || !name || !category) return { status: "ERROR", message: "SKU, name, and category are required." };
 
     return mutate(selection, async (runtime) => {
@@ -116,7 +117,8 @@ export async function createProductAction(
         name,
         category,
         currentCost,
-        currentDefaultPrice,
+        currentRetailPrice,
+        currentTechnicianPrice,
       });
     });
   } catch (error) {
@@ -133,7 +135,8 @@ export async function createBundleAction(
     const sku = value(formData, "sku");
     const name = value(formData, "name");
     const currency = value(formData, "currency").toUpperCase();
-    const currentDefaultPrice = optionalMoney(value(formData, "defaultPrice"), currency);
+    const currentRetailPrice = optionalMoney(value(formData, "retailPrice"), currency);
+    const currentTechnicianPrice = optionalMoney(value(formData, "technicianPrice"), currency);
     const bundleComponents = components(formData);
     if (!sku || !name) return { status: "ERROR", message: "SKU and name are required." };
     return mutate(selection, async (runtime) => {
@@ -142,8 +145,61 @@ export async function createBundleAction(
         businessId: context.businessId,
         sku,
         name,
-        currentDefaultPrice,
+        currentRetailPrice,
+        currentTechnicianPrice,
         components: bundleComponents,
+      });
+    });
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function updateProductPricingAction(
+  selection: CatalogRequestSelection,
+  _previous: CatalogMutationState,
+  formData: FormData,
+): Promise<CatalogMutationState> {
+  try {
+    const itemId = value(formData, "itemId");
+    if (!UUID_PATTERN.test(itemId)) return { status: "ERROR", message: "The Catalog item identifier is invalid." };
+    const currency = value(formData, "currency").toUpperCase() || V1_OPERATING_CURRENCY;
+    const currentCost = optionalMoney(value(formData, "cost"), currency);
+    const currentRetailPrice = optionalMoney(value(formData, "retailPrice"), currency);
+    const currentTechnicianPrice = optionalMoney(value(formData, "technicianPrice"), currency);
+    return mutate(selection, async (runtime) => {
+      const context = await runtime.getExecutionContext();
+      await runtime.commands.updateProduct({
+        businessId: context.businessId,
+        productId: asProductId(itemId),
+        currentCost,
+        currentRetailPrice,
+        currentTechnicianPrice,
+      });
+    });
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function updateBundlePricingAction(
+  selection: CatalogRequestSelection,
+  _previous: CatalogMutationState,
+  formData: FormData,
+): Promise<CatalogMutationState> {
+  try {
+    const itemId = value(formData, "itemId");
+    if (!UUID_PATTERN.test(itemId)) return { status: "ERROR", message: "The Catalog item identifier is invalid." };
+    const currency = value(formData, "currency").toUpperCase() || V1_OPERATING_CURRENCY;
+    const currentRetailPrice = optionalMoney(value(formData, "retailPrice"), currency);
+    const currentTechnicianPrice = optionalMoney(value(formData, "technicianPrice"), currency);
+    return mutate(selection, async (runtime) => {
+      const context = await runtime.getExecutionContext();
+      await runtime.commands.updateBundle({
+        businessId: context.businessId,
+        bundleId: asBundleId(itemId),
+        currentRetailPrice,
+        currentTechnicianPrice,
       });
     });
   } catch (error) {

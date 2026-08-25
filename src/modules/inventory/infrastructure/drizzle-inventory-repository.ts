@@ -457,7 +457,7 @@ function asDate(row: Record<string, unknown>, column: string): Date {
 }
 
 function asMovementType(value: string): StockMovementQueryView["movementType"] {
-  if (value === "STOCK_RECEIVED" || value === "ADJUSTMENT_GAIN" || value === "ADJUSTMENT_LOSS" || value === "DAMAGE" || value === "SALE_SHIPMENT") return value;
+  if (value === "STOCK_RECEIVED" || value === "ADJUSTMENT_GAIN" || value === "ADJUSTMENT_LOSS" || value === "DAMAGE" || value === "SALE_SHIPMENT" || value === "SALE_FULFILLMENT") return value;
   throw new InventoryRepositoryError("INVALID_STATE");
 }
 
@@ -497,7 +497,7 @@ function asNullableString(row: Record<string, unknown>, column: string): string 
 function mapDatabaseError(error: unknown): never {
   if (error instanceof InventoryRepositoryError) throw error;
   const code = postgresErrorCode(error) ?? "";
-  if (code === "42501") throw new InventoryRepositoryError("NOT_AUTHORIZED");
-  if (code === "23514" || code === "22P02") throw new InventoryRepositoryError("INVALID_STATE");
-  throw new InventoryRepositoryError("PERSISTENCE_FAILED");
+  if (code === "42501") throw new InventoryRepositoryError("NOT_AUTHORIZED", true);
+  if (code === "23514" || code === "22P02") throw new InventoryRepositoryError("INVALID_STATE", true);
+  throw new InventoryRepositoryError("PERSISTENCE_FAILED", true);
 }

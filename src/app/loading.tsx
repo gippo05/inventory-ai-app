@@ -4,7 +4,7 @@ const loadingView: CatalogWorkspaceViewModel = {
   state: "LOADING",
   businessName: "Loading Business context",
   actor: { displayName: "Signed-in user", roleLabel: "Cashier", initials: "U" },
-  actions: { canCreateProduct: false, canCreateBundle: false, canArchiveCatalogItem: false },
+  actions: { canCreateProduct: false, canCreateBundle: false, canArchiveCatalogItem: false, canManagePricing: false },
   items: [],
 };
 

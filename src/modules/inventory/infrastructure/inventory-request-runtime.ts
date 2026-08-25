@@ -10,6 +10,7 @@ import type { ExecutionContext } from "../../../shared/primitives/execution-cont
 import type { BusinessId, LocationId } from "../../../shared/primitives/identifiers";
 import { DrizzleCatalogRepositoryFactory } from "../../catalog";
 import { AdjustStock } from "../application/commands/adjust-stock";
+import { TransactionBoundInventoryCommerceWriterFactory } from "../application/commands/fulfill-available";
 import { ConsumeStock, ReleaseStock, ReserveBundleStock, ReserveStock } from "../application/commands/stock-reservations";
 import { ReceiveStock, type ReceiveStockExecutionContextProvider } from "../application/commands/receive-stock";
 import { DrizzleInventoryRepositoryFactory } from "./drizzle-inventory-repository";
@@ -27,6 +28,7 @@ export interface InventoryRequestRuntime {
   readonly reserveBundleStock: ReserveBundleStock;
   readonly releaseStock: ReleaseStock;
   readonly consumeStock: ConsumeStock;
+  readonly commerceWriterFactory: TransactionBoundInventoryCommerceWriterFactory;
   readonly queries: InventoryQueryService;
   getExecutionContext(): Promise<ExecutionContext>;
   close(): Promise<void>;
@@ -53,47 +55,49 @@ export async function createInventoryRequestRuntime(
   const contexts: ReceiveStockExecutionContextProvider = {
     getExecutionContext: async () => getExecutionContext(),
   };
+  const inventoryRepositories = new DrizzleInventoryRepositoryFactory();
 
   return {
     receiveStock: new ReceiveStock(
       contexts,
       transactions,
-      new DrizzleInventoryRepositoryFactory(),
+      inventoryRepositories,
       new DrizzleCatalogRepositoryFactory(),
     ),
     adjustStock: new AdjustStock(
       contexts,
       transactions,
-      new DrizzleInventoryRepositoryFactory(),
+      inventoryRepositories,
       new DrizzleCatalogRepositoryFactory(),
     ),
     reserveStock: new ReserveStock(
       contexts,
       transactions,
-      new DrizzleInventoryRepositoryFactory(),
+      inventoryRepositories,
       new DrizzleCatalogRepositoryFactory(),
     ),
     reserveBundleStock: new ReserveBundleStock(
       contexts,
       transactions,
-      new DrizzleInventoryRepositoryFactory(),
+      inventoryRepositories,
       new DrizzleCatalogRepositoryFactory(),
     ),
     releaseStock: new ReleaseStock(
       contexts,
       transactions,
-      new DrizzleInventoryRepositoryFactory(),
+      inventoryRepositories,
     ),
     consumeStock: new ConsumeStock(
       contexts,
       transactions,
-      new DrizzleInventoryRepositoryFactory(),
+      inventoryRepositories,
     ),
     queries: new InventoryQueryService(
       contexts,
       transactions,
-      new DrizzleInventoryRepositoryFactory(),
+      inventoryRepositories,
     ),
+    commerceWriterFactory: new TransactionBoundInventoryCommerceWriterFactory(inventoryRepositories),
     getExecutionContext,
     close: () => connection.close(),
   };

@@ -1,7 +1,7 @@
 import { Capability, hasCapability } from "../../organization";
 import type { ExecutionContext } from "../../../shared/primitives/execution-context";
 import type { BusinessId } from "../../../shared/primitives/identifiers";
-import { Money } from "../../../shared/primitives/money";
+import { Money, requireV1OperatingCurrency } from "../../../shared/primitives/money";
 import type { TransactionContext, TransactionManager } from "../../../shared/primitives/transaction";
 import type { BundleId, ProductId, ProductImageId } from "../domain/identifiers";
 import type { ObjectKey, Sha256Hex } from "./ports/object-storage";
@@ -33,7 +33,8 @@ export interface ProductView {
   readonly category: string;
   readonly status: CatalogItemStatus;
   readonly currentCost: Money | null;
-  readonly currentDefaultPrice: Money | null;
+  readonly currentRetailPrice: Money | null;
+  readonly currentTechnicianPrice: Money | null;
   readonly archivedAt: Date | null;
   readonly images: readonly ProductImageView[];
 }
@@ -49,12 +50,18 @@ export interface BundleView {
   readonly sku: string;
   readonly name: string;
   readonly status: CatalogItemStatus;
-  readonly currentDefaultPrice: Money | null;
+  readonly currentRetailPrice: Money | null;
+  readonly currentTechnicianPrice: Money | null;
   readonly archivedAt: Date | null;
   readonly components: readonly BundleComponentView[];
 }
 
-export type CatalogPriceKind = "PRODUCT_COST" | "PRODUCT_DEFAULT_PRICE" | "BUNDLE_DEFAULT_PRICE";
+export type CatalogPriceKind =
+  | "PRODUCT_COST"
+  | "PRODUCT_RETAIL_PRICE"
+  | "PRODUCT_TECHNICIAN_PRICE"
+  | "BUNDLE_RETAIL_PRICE"
+  | "BUNDLE_TECHNICIAN_PRICE";
 
 export interface CatalogPriceHistoryEntry {
   readonly revision: bigint;
@@ -69,7 +76,8 @@ export interface CreateProductCommand {
   readonly name: string;
   readonly category: string;
   readonly currentCost?: Money | null;
-  readonly currentDefaultPrice?: Money | null;
+  readonly currentRetailPrice?: Money | null;
+  readonly currentTechnicianPrice?: Money | null;
 }
 
 export interface UpdateProductCommand {
@@ -80,14 +88,16 @@ export interface UpdateProductCommand {
   readonly category?: string;
   readonly status?: CatalogItemStatus;
   readonly currentCost?: Money | null;
-  readonly currentDefaultPrice?: Money | null;
+  readonly currentRetailPrice?: Money | null;
+  readonly currentTechnicianPrice?: Money | null;
 }
 
 export interface CreateBundleCommand {
   readonly businessId: BusinessId;
   readonly sku: string;
   readonly name: string;
-  readonly currentDefaultPrice?: Money | null;
+  readonly currentRetailPrice?: Money | null;
+  readonly currentTechnicianPrice?: Money | null;
   readonly components: readonly BundleComponentView[];
 }
 
@@ -97,21 +107,26 @@ export interface UpdateBundleCommand {
   readonly sku?: string;
   readonly name?: string;
   readonly status?: CatalogItemStatus;
-  readonly currentDefaultPrice?: Money | null;
+  readonly currentRetailPrice?: Money | null;
+  readonly currentTechnicianPrice?: Money | null;
 }
 
 export interface CatalogRepository {
-  createProduct(input: Omit<CreateProductCommand, "currentCost" | "currentDefaultPrice"> & {
+  createProduct(input: Omit<CreateProductCommand, "currentCost" | "currentRetailPrice" | "currentTechnicianPrice"> & {
     readonly currentCost: Money | null;
-    readonly currentDefaultPrice: Money | null;
+    readonly currentRetailPrice: Money | null;
+    readonly currentTechnicianPrice: Money | null;
   }): Promise<ProductView>;
   lockProduct(businessId: BusinessId, productId: ProductId): Promise<ProductView | null>;
+  lockProductForCommerce(businessId: BusinessId, productId: ProductId): Promise<ProductView | null>;
   updateProduct(productId: ProductId, changes: Omit<UpdateProductCommand, "businessId" | "productId">): Promise<ProductView | null>;
   archiveProduct(productId: ProductId): Promise<ProductView | null>;
-  createBundle(input: Omit<CreateBundleCommand, "currentDefaultPrice"> & {
-    readonly currentDefaultPrice: Money | null;
+  createBundle(input: Omit<CreateBundleCommand, "currentRetailPrice" | "currentTechnicianPrice"> & {
+    readonly currentRetailPrice: Money | null;
+    readonly currentTechnicianPrice: Money | null;
   }): Promise<BundleView>;
   lockBundle(businessId: BusinessId, bundleId: BundleId): Promise<BundleView | null>;
+  lockBundleForCommerce(businessId: BusinessId, bundleId: BundleId): Promise<BundleView | null>;
   updateBundle(bundleId: BundleId, changes: Omit<UpdateBundleCommand, "businessId" | "bundleId">): Promise<BundleView | null>;
   archiveBundle(bundleId: BundleId): Promise<BundleView | null>;
   replaceBundleComponents(bundleId: BundleId, businessId: BusinessId, components: readonly BundleComponentView[]): Promise<void>;
@@ -156,6 +171,124 @@ export type PriceHistoryTarget =
   | { readonly kind: "PRODUCT"; readonly id: ProductId }
   | { readonly kind: "BUNDLE"; readonly id: BundleId };
 
+export type CatalogCommercePriceTier = "RETAIL" | "TECHNICIAN";
+
+export interface CatalogCommerceProductTarget {
+  readonly targetType: "PRODUCT";
+  readonly productId: ProductId;
+  readonly businessId: BusinessId;
+  readonly name: string;
+  readonly sku: string;
+  readonly currentRetailPrice: Money | null;
+  readonly currentTechnicianPrice: Money | null;
+  readonly currentCost: Money | null;
+}
+
+export interface CatalogCommerceBundleTarget {
+  readonly targetType: "BUNDLE";
+  readonly bundleId: BundleId;
+  readonly businessId: BusinessId;
+  readonly name: string;
+  readonly sku: string;
+  readonly currentRetailPrice: Money | null;
+  readonly currentTechnicianPrice: Money | null;
+  readonly currentCost: null;
+  readonly components: readonly BundleComponentView[];
+}
+
+export type CatalogCommerceTarget = CatalogCommerceProductTarget | CatalogCommerceBundleTarget;
+
+export interface CatalogCommercePriceResolution {
+  readonly tier: CatalogCommercePriceTier;
+  readonly currentPrice: Money | null;
+  readonly configured: boolean;
+  /** null means no browser expectation was supplied; it is never authoritative. */
+  readonly matchesExpected: boolean | null;
+}
+
+export interface CatalogCommerceReader {
+  resolveProduct(businessId: BusinessId, productId: ProductId): Promise<CatalogCommerceProductTarget | null>;
+  resolveBundle(businessId: BusinessId, bundleId: BundleId): Promise<CatalogCommerceBundleTarget | null>;
+  resolvePrice(input: {
+    readonly businessId: BusinessId;
+    readonly target: PriceHistoryTarget;
+    readonly tier: CatalogCommercePriceTier;
+    readonly expectedDisplayedPrice?: Money | null;
+  }): Promise<CatalogCommercePriceResolution | null>;
+}
+
+export interface CatalogCommerceReaderFactory {
+  forTransaction(context: TransactionContext): CatalogCommerceReader;
+}
+
+/**
+ * Application-only Catalog reader for a transaction owned by a caller such
+ * as future Sales. It performs no transaction lifecycle work and exposes no
+ * persistence-provider types.
+ */
+export class TransactionBoundCatalogCommerceReaderFactory implements CatalogCommerceReaderFactory {
+  constructor(private readonly repositories: CatalogRepositoryFactory) {}
+
+  forTransaction(context: TransactionContext): CatalogCommerceReader {
+    return new TransactionBoundCatalogCommerceReader(this.repositories.forTransaction(context));
+  }
+}
+
+class TransactionBoundCatalogCommerceReader implements CatalogCommerceReader {
+  constructor(private readonly repository: CatalogRepository) {}
+
+  async resolveProduct(businessId: BusinessId, productId: ProductId): Promise<CatalogCommerceProductTarget | null> {
+    const product = await this.repository.lockProductForCommerce(businessId, productId);
+    if (!product || product.status !== "ACTIVE" || product.archivedAt) return null;
+    return {
+      targetType: "PRODUCT",
+      productId: product.id,
+      businessId: product.businessId,
+      name: product.name,
+      sku: product.sku,
+      currentRetailPrice: product.currentRetailPrice,
+      currentTechnicianPrice: product.currentTechnicianPrice,
+      currentCost: product.currentCost,
+    };
+  }
+
+  async resolveBundle(businessId: BusinessId, bundleId: BundleId): Promise<CatalogCommerceBundleTarget | null> {
+    const bundle = await this.repository.lockBundleForCommerce(businessId, bundleId);
+    if (!bundle || bundle.status !== "ACTIVE" || bundle.archivedAt) return null;
+    return {
+      targetType: "BUNDLE",
+      bundleId: bundle.id,
+      businessId: bundle.businessId,
+      name: bundle.name,
+      sku: bundle.sku,
+      currentRetailPrice: bundle.currentRetailPrice,
+      currentTechnicianPrice: bundle.currentTechnicianPrice,
+      currentCost: null,
+      components: bundle.components,
+    };
+  }
+
+  async resolvePrice(input: {
+    readonly businessId: BusinessId;
+    readonly target: PriceHistoryTarget;
+    readonly tier: CatalogCommercePriceTier;
+    readonly expectedDisplayedPrice?: Money | null;
+  }): Promise<CatalogCommercePriceResolution | null> {
+    const target = input.target.kind === "PRODUCT"
+      ? await this.resolveProduct(input.businessId, input.target.id)
+      : await this.resolveBundle(input.businessId, input.target.id);
+    if (!target) return null;
+    const currentPrice = input.tier === "RETAIL" ? target.currentRetailPrice : target.currentTechnicianPrice;
+    const expected = input.expectedDisplayedPrice;
+    return {
+      tier: input.tier,
+      currentPrice,
+      configured: currentPrice !== null,
+      matchesExpected: expected === undefined ? null : currentPrice === null ? expected === null : expected !== null && currentPrice.equals(expected),
+    };
+  }
+}
+
 export class CatalogCommandService {
   constructor(
     private readonly contexts: CatalogExecutionContextProvider,
@@ -165,23 +298,24 @@ export class CatalogCommandService {
 
   async createProduct(command: CreateProductCommand): Promise<ProductView> {
     const context = await this.authorize(command.businessId, Capability.MANAGE_CATALOG);
-    if (command.currentCost !== undefined || command.currentDefaultPrice !== undefined) {
+    if (command.currentCost !== undefined || command.currentRetailPrice !== undefined || command.currentTechnicianPrice !== undefined) {
       this.require(context, Capability.MANAGE_CATALOG_PRICING);
     }
     validateProductFields(command.sku, command.name, command.category);
-    validateProductMoney(command.currentCost ?? null, command.currentDefaultPrice ?? null);
+    validateProductMoney(command.currentCost ?? null, command.currentRetailPrice ?? null, command.currentTechnicianPrice ?? null);
     return this.mutate(context, (repository) => repository.createProduct({
       ...command,
       name: command.name.trim(),
       category: command.category.trim(),
       currentCost: command.currentCost ?? null,
-      currentDefaultPrice: command.currentDefaultPrice ?? null,
+      currentRetailPrice: command.currentRetailPrice ?? null,
+      currentTechnicianPrice: command.currentTechnicianPrice ?? null,
     }));
   }
 
   async updateProduct(command: UpdateProductCommand): Promise<ProductView> {
     const context = await this.authorize(command.businessId, Capability.MANAGE_CATALOG);
-    if (command.currentCost !== undefined || command.currentDefaultPrice !== undefined) {
+    if (command.currentCost !== undefined || command.currentRetailPrice !== undefined || command.currentTechnicianPrice !== undefined) {
       this.require(context, Capability.MANAGE_CATALOG_PRICING);
     }
     validateOptionalText(command.sku);
@@ -189,14 +323,16 @@ export class CatalogCommandService {
     validateOptionalText(command.category);
     validateStatus(command.status);
     if (command.currentCost !== undefined) validateMoney(command.currentCost);
-    if (command.currentDefaultPrice !== undefined) validateMoney(command.currentDefaultPrice);
+    if (command.currentRetailPrice !== undefined) validateMoney(command.currentRetailPrice);
+    if (command.currentTechnicianPrice !== undefined) validateMoney(command.currentTechnicianPrice);
     return this.mutate(context, async (repository) => {
       const current = await repository.lockProduct(command.businessId, command.productId);
       if (!current) throw new CatalogApplicationError("NOT_FOUND");
       if (current.archivedAt) throw new CatalogApplicationError("INVALID_STATE");
       const nextCost = command.currentCost === undefined ? current.currentCost : command.currentCost;
-      const nextPrice = command.currentDefaultPrice === undefined ? current.currentDefaultPrice : command.currentDefaultPrice;
-      validateProductMoney(nextCost, nextPrice);
+      const nextRetailPrice = command.currentRetailPrice === undefined ? current.currentRetailPrice : command.currentRetailPrice;
+      const nextTechnicianPrice = command.currentTechnicianPrice === undefined ? current.currentTechnicianPrice : command.currentTechnicianPrice;
+      validateProductMoney(nextCost, nextRetailPrice, nextTechnicianPrice);
       return requireFound(await repository.updateProduct(command.productId, {
         ...command,
         name: command.name?.trim(),
@@ -217,29 +353,36 @@ export class CatalogCommandService {
 
   async createBundle(command: CreateBundleCommand): Promise<BundleView> {
     const context = await this.authorize(command.businessId, Capability.MANAGE_CATALOG);
-    if (command.currentDefaultPrice !== undefined) this.require(context, Capability.MANAGE_CATALOG_PRICING);
+    if (command.currentRetailPrice !== undefined || command.currentTechnicianPrice !== undefined) this.require(context, Capability.MANAGE_CATALOG_PRICING);
     validateRequiredText(command.sku);
     validateRequiredText(command.name);
-    validateMoney(command.currentDefaultPrice ?? null);
+    validateMoney(command.currentRetailPrice ?? null);
+    validateMoney(command.currentTechnicianPrice ?? null);
+    validateMoneyPair(command.currentRetailPrice ?? null, command.currentTechnicianPrice ?? null);
     validateComponents(command.components);
     return this.mutate(context, (repository) => repository.createBundle({
       ...command,
       name: command.name.trim(),
-      currentDefaultPrice: command.currentDefaultPrice ?? null,
+      currentRetailPrice: command.currentRetailPrice ?? null,
+      currentTechnicianPrice: command.currentTechnicianPrice ?? null,
     }));
   }
 
   async updateBundle(command: UpdateBundleCommand): Promise<BundleView> {
     const context = await this.authorize(command.businessId, Capability.MANAGE_CATALOG);
-    if (command.currentDefaultPrice !== undefined) this.require(context, Capability.MANAGE_CATALOG_PRICING);
+    if (command.currentRetailPrice !== undefined || command.currentTechnicianPrice !== undefined) this.require(context, Capability.MANAGE_CATALOG_PRICING);
     validateOptionalText(command.sku);
     validateOptionalText(command.name);
     validateStatus(command.status);
-    validateMoney(command.currentDefaultPrice ?? null);
+    if (command.currentRetailPrice !== undefined) validateMoney(command.currentRetailPrice);
+    if (command.currentTechnicianPrice !== undefined) validateMoney(command.currentTechnicianPrice);
     return this.mutate(context, async (repository) => {
       const current = await repository.lockBundle(command.businessId, command.bundleId);
       if (!current) throw new CatalogApplicationError("NOT_FOUND");
       if (current.archivedAt) throw new CatalogApplicationError("INVALID_STATE");
+      const nextRetailPrice = command.currentRetailPrice === undefined ? current.currentRetailPrice : command.currentRetailPrice;
+      const nextTechnicianPrice = command.currentTechnicianPrice === undefined ? current.currentTechnicianPrice : command.currentTechnicianPrice;
+      validateMoneyPair(nextRetailPrice, nextTechnicianPrice);
       return requireFound(await repository.updateBundle(command.bundleId, {
         ...command,
         name: command.name?.trim(),
@@ -333,7 +476,7 @@ export class CatalogQueryService {
     }
     try {
       return await this.transactions.withinActorTransaction(context.actorId, (transaction) =>
-        work(this.repositories.forTransaction(transaction)));
+        work(this.repositories.forTransaction(transaction)).then((value) => context.role === "CASHIER" ? sanitizeCashierCatalogValue(value) : value));
     } catch (error) {
       if (error instanceof CatalogApplicationError) throw error;
       if (error instanceof CatalogRepositoryError) throw new CatalogApplicationError(error.code);
@@ -368,15 +511,38 @@ function validateStatus(status: CatalogItemStatus | undefined): void {
 }
 
 function validateMoney(money: Money | null): void {
-  if (money?.isNegative()) throw new CatalogApplicationError("VALIDATION_FAILED");
-}
-
-function validateProductMoney(cost: Money | null, price: Money | null): void {
-  validateMoney(cost);
-  validateMoney(price);
-  if (cost && price && cost.currency !== price.currency) {
+  if (!money) return;
+  if (money.isNegative()) throw new CatalogApplicationError("VALIDATION_FAILED");
+  try {
+    requireV1OperatingCurrency(money);
+  } catch {
     throw new CatalogApplicationError("VALIDATION_FAILED");
   }
+}
+
+function validateMoneyPair(left: Money | null, right: Money | null): void {
+  if (left && right && left.currency !== right.currency) {
+    throw new CatalogApplicationError("VALIDATION_FAILED");
+  }
+}
+
+function validateProductMoney(cost: Money | null, retailPrice: Money | null, technicianPrice: Money | null): void {
+  validateMoney(cost);
+  validateMoney(retailPrice);
+  validateMoney(technicianPrice);
+  validateMoneyPair(cost, retailPrice);
+  validateMoneyPair(cost, technicianPrice);
+  validateMoneyPair(retailPrice, technicianPrice);
+}
+
+function sanitizeCashierCatalogValue<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeCashierCatalogValue(item)) as T;
+  }
+  if (value && typeof value === "object" && "currentCost" in value) {
+    return { ...(value as object), currentCost: null } as T;
+  }
+  return value;
 }
 
 function validateComponents(components: readonly BundleComponentView[]): void {

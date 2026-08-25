@@ -4,6 +4,8 @@ import {
   archiveProductAction,
   createBundleAction,
   createProductAction,
+  updateBundlePricingAction,
+  updateProductPricingAction,
 } from "./actions/catalog-actions";
 import {
   CatalogWorkspace,
@@ -64,6 +66,8 @@ export default async function HomePage({
       createBundle: createBundleAction.bind(null, parsed.selection),
       archiveProduct: archiveProductAction.bind(null, parsed.selection),
       archiveBundle: archiveBundleAction.bind(null, parsed.selection),
+      updateProductPricing: updateProductPricingAction.bind(null, parsed.selection),
+      updateBundlePricing: updateBundlePricingAction.bind(null, parsed.selection),
     };
     return (
       <CatalogWorkspace

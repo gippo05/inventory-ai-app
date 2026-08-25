@@ -61,6 +61,18 @@ describe("frozen architecture", () => {
     );
   });
 
+  it("detects presentation code invoking transaction-bound fulfillment", () => {
+    const root = mkdtempSync(join(tmpdir(), "inventory-architecture-"));
+    temporaryRoots.push(root);
+    const routeDirectory = join(root, "src", "app", "api", "sales");
+    mkdirSync(routeDirectory, { recursive: true });
+    writeFileSync(join(routeDirectory, "route.ts"), "await commerceWriterFactory.fulfillAvailable(command);\n");
+
+    expect(collectArchitectureViolations(root).map((violation) => violation.message)).toContain(
+      "presentation code must not directly invoke transaction-bound Inventory fulfillment; use an approved server-side workflow",
+    );
+  });
+
   it("keeps Catalog ProductId module-owned and provider SDKs out of Catalog application", () => {
     const identifiers = readFileSync(join(process.cwd(), "src", "shared", "primitives", "identifiers.ts"), "utf8");
     expect(identifiers).not.toMatch(/\bProductId\b/);

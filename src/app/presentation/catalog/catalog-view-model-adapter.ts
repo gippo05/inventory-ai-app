@@ -44,13 +44,24 @@ export function formatCatalogMoney(money: Money | null): string {
   return `${negative ? "-" : ""}${money.currency} ${wholeLabel}${fractionLabel}`;
 }
 
+export function formatCatalogMoneyInput(money: Money | null): string {
+  if (!money) return "";
+  const digits = currencyDigits(money.currency);
+  const scale = BigInt(10) ** BigInt(digits);
+  const negative = money.minorUnits < BigInt(0);
+  const absolute = negative ? -money.minorUnits : money.minorUnits;
+  const whole = absolute / scale;
+  const fraction = digits === 0 ? "" : `.${(absolute % scale).toString().padStart(digits, "0")}`;
+  return `${negative ? "-" : ""}${whole.toString()}${fraction}`;
+}
+
 function imageTone(id: string): CatalogMediaViewModel["tone"] {
   let sum = 0;
   for (const value of id) sum = (sum + value.charCodeAt(0)) % imageTones.length;
   return imageTones[sum] ?? "SLATE";
 }
 
-function productItem(product: ProductView): CatalogItemListViewModel {
+function productItem(product: ProductView, canViewCost: boolean): CatalogItemListViewModel {
   return {
     id: product.id,
     kind: "PRODUCT",
@@ -58,7 +69,12 @@ function productItem(product: ProductView): CatalogItemListViewModel {
     subtitle: product.category,
     sku: product.sku,
     status: product.archivedAt ? "ARCHIVED" : product.status,
-    storePriceLabel: formatCatalogMoney(product.currentDefaultPrice),
+    retailPriceLabel: formatCatalogMoney(product.currentRetailPrice),
+    technicianPriceLabel: formatCatalogMoney(product.currentTechnicianPrice),
+    acquisitionCostLabel: canViewCost ? formatCatalogMoney(product.currentCost) : "Hidden",
+    retailPriceInput: formatCatalogMoneyInput(product.currentRetailPrice),
+    technicianPriceInput: formatCatalogMoneyInput(product.currentTechnicianPrice),
+    acquisitionCostInput: canViewCost ? formatCatalogMoneyInput(product.currentCost) : "",
     media: product.images.map((media) => ({
       id: media.id,
       alt: `${product.name} image ${media.sortOrder + 1}`,
@@ -78,7 +94,12 @@ function bundleItem(bundle: BundleView): CatalogItemListViewModel {
     subtitle: "Virtual bundle definition",
     sku: bundle.sku,
     status: bundle.archivedAt ? "ARCHIVED" : bundle.status,
-    storePriceLabel: formatCatalogMoney(bundle.currentDefaultPrice),
+    retailPriceLabel: formatCatalogMoney(bundle.currentRetailPrice),
+    technicianPriceLabel: formatCatalogMoney(bundle.currentTechnicianPrice),
+    acquisitionCostLabel: "Not applicable",
+    retailPriceInput: formatCatalogMoneyInput(bundle.currentRetailPrice),
+    technicianPriceInput: formatCatalogMoneyInput(bundle.currentTechnicianPrice),
+    acquisitionCostInput: "",
     componentSummary: `${bundle.components.length} ${bundle.components.length === 1 ? "component" : "components"} · ${totalQuantity.toString()} total units`,
     media: [],
   };
@@ -91,7 +112,8 @@ export function createCatalogWorkspaceViewModel(input: {
   readonly bundles: readonly BundleView[];
 }): CatalogWorkspaceViewModel {
   const role = roleLabel(input.context.role);
-  const items = [...input.products.map(productItem), ...input.bundles.map(bundleItem)]
+  const canViewCost = input.context.role !== "CASHIER";
+  const items = [...input.products.map((product) => productItem(product, canViewCost)), ...input.bundles.map(bundleItem)]
     .sort((left, right) => left.name.localeCompare(right.name));
   return {
     state: items.length === 0 ? "EMPTY" : "READY",
@@ -109,7 +131,7 @@ export function createCatalogErrorViewModel(message: string): CatalogWorkspaceVi
     state: "ERROR",
     businessName: "Business context required",
     actor: { displayName: "Signed-in user", roleLabel: "Cashier", initials: "U" },
-    actions: { canCreateProduct: false, canCreateBundle: false, canArchiveCatalogItem: false },
+    actions: { canCreateProduct: false, canCreateBundle: false, canArchiveCatalogItem: false, canManagePricing: false },
     items: [],
     errorMessage: message,
   };

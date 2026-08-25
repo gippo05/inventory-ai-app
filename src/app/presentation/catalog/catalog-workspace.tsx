@@ -24,7 +24,7 @@ import {
 } from "react-aria-components";
 import { AppShell } from "../app-shell";
 import { Icon } from "../icons";
-import { ArchiveCatalogDialog, CreateBundleDialog, CreateProductDialog } from "./catalog-mutation-dialogs";
+import { ArchiveCatalogDialog, CreateBundleDialog, CreateProductDialog, EditPricingDialog } from "./catalog-mutation-dialogs";
 import type {
   CatalogItemKind,
   CatalogItemListViewModel,
@@ -52,7 +52,8 @@ const columns = columnHelper.columns([
   columnHelper.accessor("name", { header: "Item" }),
   columnHelper.accessor("kind", { header: "Type" }),
   columnHelper.accessor("sku", { header: "SKU" }),
-  columnHelper.accessor("storePriceLabel", { header: "Store price" }),
+  columnHelper.accessor("retailPriceLabel", { header: "Retail price" }),
+  columnHelper.accessor("technicianPriceLabel", { header: "Technician price" }),
   columnHelper.accessor((item) => item.media.length, { id: "media", header: "Images" }),
   columnHelper.accessor("status", { header: "Status" }),
 ]);
@@ -112,12 +113,16 @@ function ErrorState({ message, onRetry }: { readonly message: string; readonly o
 function DetailDrawer({
   item,
   canArchive,
+  canManagePricing,
   archiveAction,
+  updatePricingAction,
   onOpenChange,
 }: {
   readonly item: CatalogItemListViewModel | null;
   readonly canArchive: boolean;
+  readonly canManagePricing: boolean;
   readonly archiveAction?: CatalogMutationAction;
+  readonly updatePricingAction?: CatalogMutationAction;
   readonly onOpenChange: (open: boolean) => void;
 }) {
   return (
@@ -181,7 +186,11 @@ function DetailDrawer({
                 <TabPanel id="pricing" className="drawer-panel">
                   <section className="detail-section">
                     <h3>Store pricing</h3>
-                    <dl className="detail-list"><div><dt>Current store price</dt><dd className="money-value">{item.storePriceLabel}</dd></div></dl>
+                    <dl className="detail-list">
+                      <div><dt>Retail price</dt><dd className="money-value">{item.retailPriceLabel}</dd></div>
+                      <div><dt>Technician price</dt><dd className="money-value">{item.technicianPriceLabel}</dd></div>
+                      {item.kind === "PRODUCT" ? <div><dt>Acquisition cost</dt><dd className="money-value">{item.acquisitionCostLabel}</dd></div> : null}
+                    </dl>
                     <p className="quiet-copy">Marketplace prices are not authoritative in this Catalog view.</p>
                   </section>
                 </TabPanel>
@@ -201,6 +210,9 @@ function DetailDrawer({
 
               <footer className="drawer-footer">
                 <span>Changes require server authorization.</span>
+                {canManagePricing && updatePricingAction && item.status !== "ARCHIVED" ? (
+                  <EditPricingDialog item={item} action={updatePricingAction} onSaved={() => onOpenChange(false)} />
+                ) : null}
                 {canArchive && archiveAction && item.status !== "ARCHIVED" ? (
                   <ArchiveCatalogDialog item={item} action={archiveAction} onArchived={() => onOpenChange(false)} />
                 ) : null}
@@ -256,7 +268,7 @@ function CatalogTable({
                   if (cell.column.id === "kind") return <td key={cell.id}><KindBadge kind={item.kind} />{item.componentSummary ? <small className="component-summary">{item.componentSummary}</small> : null}</td>;
                   if (cell.column.id === "status") return <td key={cell.id}><StatusBadge status={item.status} /></td>;
                   if (cell.column.id === "media") return <td key={cell.id}><span className="image-count">{item.media.length}<small>{item.media.length === 1 ? " image" : " images"}</small></span></td>;
-                  return <td key={cell.id} className={cell.column.id === "sku" ? "mono" : cell.column.id === "storePriceLabel" ? "money-value" : undefined}><table.FlexRender cell={cell} /></td>;
+                  return <td key={cell.id} className={cell.column.id === "sku" ? "mono" : cell.column.id.endsWith("PriceLabel") ? "money-value" : undefined}><table.FlexRender cell={cell} /></td>;
                 })}
               </tr>
             );
@@ -280,7 +292,7 @@ function MobileCatalogList({
         <li key={item.id}>
           <Button className="mobile-catalog-item" aria-label={`Open ${item.name} details`} onPress={() => onSelect(item)}>
             <ProductThumbnail item={item} />
-            <span className="mobile-item-copy"><strong>{item.name}</strong><small>{item.sku} · {item.storePriceLabel}</small></span>
+            <span className="mobile-item-copy"><strong>{item.name}</strong><small>{item.sku} · {item.retailPriceLabel} · Tech {item.technicianPriceLabel}</small></span>
             <span className="mobile-item-status"><KindBadge kind={item.kind} /><StatusBadge status={item.status} /></span>
             <Icon name="chevron" />
           </Button>
@@ -403,7 +415,9 @@ export function CatalogWorkspace({
       <DetailDrawer
         item={selectedItem}
         canArchive={viewModel.actions.canArchiveCatalogItem}
+        canManagePricing={viewModel.actions.canManagePricing}
         archiveAction={selectedItem ? (selectedItem.kind === "PRODUCT" ? actions?.archiveProduct : actions?.archiveBundle) : undefined}
+        updatePricingAction={selectedItem ? (selectedItem.kind === "PRODUCT" ? actions?.updateProductPricing : actions?.updateBundlePricing) : undefined}
         onOpenChange={(open) => { if (!open) setSelectedItem(null); }}
       />
     </AppShell>

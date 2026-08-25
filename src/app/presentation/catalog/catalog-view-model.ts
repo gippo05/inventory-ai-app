@@ -17,7 +17,12 @@ export interface CatalogItemListViewModel {
   readonly subtitle: string;
   readonly sku: string;
   readonly status: CatalogItemStatus;
-  readonly storePriceLabel: string;
+  readonly retailPriceLabel: string;
+  readonly technicianPriceLabel: string;
+  readonly acquisitionCostLabel: string;
+  readonly retailPriceInput: string;
+  readonly technicianPriceInput: string;
+  readonly acquisitionCostInput: string;
   readonly media: readonly CatalogMediaViewModel[];
   readonly componentSummary?: string;
 }
@@ -35,6 +40,8 @@ export interface CatalogActionVisibilityViewModel {
   readonly canCreateBundle: boolean;
   /** Presentation convenience only. Backend capability checks remain authoritative. */
   readonly canArchiveCatalogItem: boolean;
+  /** Presentation convenience only. Backend capability checks remain authoritative. */
+  readonly canManagePricing: boolean;
 }
 
 export interface CatalogWorkspaceViewModel {
@@ -63,4 +70,6 @@ export interface CatalogWorkspaceActions {
   readonly createBundle: CatalogMutationAction;
   readonly archiveProduct: CatalogMutationAction;
   readonly archiveBundle: CatalogMutationAction;
+  readonly updateProductPricing: CatalogMutationAction;
+  readonly updateBundlePricing: CatalogMutationAction;
 }

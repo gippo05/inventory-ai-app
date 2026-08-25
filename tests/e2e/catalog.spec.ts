@@ -114,9 +114,9 @@ test.describe("authoritative Catalog workspace", () => {
     await productDialog.getByLabel("SKU").fill("E2E-LAMP-1");
     await productDialog.getByLabel("Product name").fill("E2E Desk Lamp");
     await productDialog.getByLabel("Category").fill("Lighting");
-    await productDialog.getByLabel("Currency").fill("PHP");
     await productDialog.getByLabel("Current cost").fill("100.00");
-    await productDialog.getByLabel("Default/store price").fill("149.50");
+    await productDialog.getByLabel("Retail price").fill("149.50");
+    await productDialog.getByLabel("Technician price").fill("129.50");
     await productDialog.getByRole("button", { name: "Create product" }).click();
     await expect(page.getByText("E2E Desk Lamp").first()).toBeVisible();
 
@@ -126,8 +126,7 @@ test.describe("authoritative Catalog workspace", () => {
     await repeatedProductDialog.getByLabel("SKU").fill("E2E-LAMP-2");
     await repeatedProductDialog.getByLabel("Product name").fill("E2E Task Lamp");
     await repeatedProductDialog.getByLabel("Category").fill("Lighting");
-    await repeatedProductDialog.getByLabel("Currency").fill("PHP");
-    await repeatedProductDialog.getByLabel("Default/store price").fill("99.00");
+    await repeatedProductDialog.getByLabel("Retail price").fill("99.00");
     await repeatedProductDialog.getByRole("button", { name: "Create product" }).click();
     await expect(repeatedProductDialog).not.toBeVisible();
     await expect(page.getByText("E2E Task Lamp").first()).toBeVisible();
@@ -137,8 +136,7 @@ test.describe("authoritative Catalog workspace", () => {
     await invalidMoneyDialog.getByLabel("SKU").fill("E2E-BAD-MONEY");
     await invalidMoneyDialog.getByLabel("Product name").fill("Invalid Money Product");
     await invalidMoneyDialog.getByLabel("Category").fill("Testing");
-    await invalidMoneyDialog.getByLabel("Currency").fill("USD");
-    await invalidMoneyDialog.getByLabel("Default/store price").fill("1.001");
+    await invalidMoneyDialog.getByLabel("Retail price").fill("1.001");
     await invalidMoneyDialog.getByRole("button", { name: "Create product" }).click();
     await expect(invalidMoneyDialog.getByRole("alert")).toContainText("valid currency precision");
     await invalidMoneyDialog.getByRole("button", { name: "Cancel" }).click();
@@ -160,8 +158,7 @@ test.describe("authoritative Catalog workspace", () => {
     await expect(bundleDialog.getByLabel(/^Product /)).toHaveCount(1);
     await bundleDialog.getByLabel("Bundle SKU").fill("E2E-SET-1");
     await bundleDialog.getByLabel("Bundle name").fill("E2E Desk Set");
-    await bundleDialog.getByLabel("Currency").fill("PHP");
-    await bundleDialog.getByLabel("Default/store price").fill("199.00");
+    await bundleDialog.getByLabel("Retail price").fill("199.00");
     await bundleDialog.getByLabel("Product 1").selectOption({ label: "E2E Desk Lamp · E2E-LAMP-1" });
     await bundleDialog.getByLabel("Quantity").fill("2");
     await bundleDialog.getByRole("button", { name: "Create bundle", exact: true }).click();

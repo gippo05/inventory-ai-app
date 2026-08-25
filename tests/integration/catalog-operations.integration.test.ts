@@ -5,6 +5,7 @@ import {
   CatalogCommandService,
   CatalogQueryService,
   DrizzleCatalogRepositoryFactory,
+  TransactionBoundCatalogCommerceReaderFactory,
   type CatalogExecutionContextProvider,
 } from "../../src/modules/catalog";
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
@@ -200,10 +201,28 @@ describe("Catalog command/query repository integration", () => {
       name: "Operations Product",
       category: "General",
       currentCost: Money.fromMinorUnits(BigInt(100), "PHP"),
-      currentDefaultPrice: Money.fromMinorUnits(BigInt(200), "PHP"),
+      currentRetailPrice: Money.fromMinorUnits(BigInt(200), "PHP"),
+      currentTechnicianPrice: null,
     });
     expect(created.sku).toBe(" OPS   PRODUCT ");
-    expect(created.currentDefaultPrice?.minorUnits).toBe(BigInt(200));
+    expect(created.currentRetailPrice?.minorUnits).toBe(BigInt(200));
+
+    const commerceReader = new TransactionBoundCatalogCommerceReaderFactory(new DrizzleCatalogRepositoryFactory());
+    const commerceFacts = await new DrizzleTransactionManager(runtimeDatabase()).withinActorTransaction(ownerActor, (transaction) =>
+      commerceReader.forTransaction(transaction).resolveProduct(businessId, created.id));
+    expect(commerceFacts).toMatchObject({
+      targetType: "PRODUCT",
+      currentRetailPrice: Money.fromMinorUnits(BigInt(200), "PHP"),
+      currentTechnicianPrice: null,
+      currentCost: Money.fromMinorUnits(BigInt(100), "PHP"),
+    });
+    await expect(new DrizzleTransactionManager(runtimeDatabase()).withinActorTransaction(ownerActor, (transaction) =>
+      commerceReader.forTransaction(transaction).resolvePrice({
+        businessId,
+        target: { kind: "PRODUCT", id: created.id },
+        tier: "TECHNICIAN",
+        expectedDisplayedPrice: null,
+      }))).resolves.toMatchObject({ configured: false, matchesExpected: true });
 
     const imageIds = [randomUUID(), randomUUID()];
     await asRuntimeActor(ownerActor, async (client) => {
@@ -236,14 +255,16 @@ describe("Catalog command/query repository integration", () => {
       businessId,
       productId: created.id,
       name: "Updated Product",
-      currentDefaultPrice: Money.fromMinorUnits(BigInt(250), "PHP"),
+      currentRetailPrice: Money.fromMinorUnits(BigInt(250), "PHP"),
+      currentTechnicianPrice: Money.fromMinorUnits(BigInt(225), "PHP"),
     });
     expect(updated.name).toBe("Updated Product");
     const history = await owner.queries.priceHistory(businessId, { kind: "PRODUCT", id: created.id });
     expect(history.map((entry) => [entry.priceKind, entry.money?.minorUnits])).toEqual([
       ["PRODUCT_COST", BigInt(100)],
-      ["PRODUCT_DEFAULT_PRICE", BigInt(200)],
-      ["PRODUCT_DEFAULT_PRICE", BigInt(250)],
+      ["PRODUCT_RETAIL_PRICE", BigInt(200)],
+      ["PRODUCT_RETAIL_PRICE", BigInt(250)],
+      ["PRODUCT_TECHNICIAN_PRICE", BigInt(225)],
     ]);
     expect(history.map((entry) => entry.revision)).toEqual([...history.map((entry) => entry.revision)].sort((a, b) => a < b ? -1 : 1));
 
@@ -276,7 +297,8 @@ describe("Catalog command/query repository integration", () => {
       businessId,
       sku: "BUNDLE-OPS",
       name: "Operations Bundle",
-      currentDefaultPrice: Money.fromMinorUnits(BigInt(500), "PHP"),
+      currentRetailPrice: Money.fromMinorUnits(BigInt(500), "PHP"),
+      currentTechnicianPrice: null,
       components: [{ productId: first.id, requiredQuantity: BigInt(2) }],
     });
     expect(created.components).toEqual([{ productId: first.id, requiredQuantity: BigInt(2) }]);
@@ -304,10 +326,11 @@ describe("Catalog command/query repository integration", () => {
     await manager.commands.updateBundle({
       businessId,
       bundleId: created.id,
-      currentDefaultPrice: null,
+      currentRetailPrice: null,
+      currentTechnicianPrice: Money.fromMinorUnits(BigInt(450), "PHP"),
     });
     const bundleHistory = await manager.queries.priceHistory(businessId, { kind: "BUNDLE", id: created.id });
-    expect(bundleHistory.map((entry) => entry.money?.minorUnits ?? null)).toEqual([BigInt(500), null]);
+    expect(bundleHistory.map((entry) => entry.money?.minorUnits ?? null)).toEqual([BigInt(500), null, BigInt(450)]);
     expect(bundleHistory.map((entry) => entry.revision)).toEqual(
       [...bundleHistory.map((entry) => entry.revision)].sort((a, b) => a < b ? -1 : 1),
     );
@@ -328,9 +351,129 @@ describe("Catalog command/query repository integration", () => {
     expect(unchangedBundle[0]?.archived_at).toBeTruthy();
   });
 
+  it("holds a Cashier-compatible Product Commerce snapshot lock until the outer transaction ends", async () => {
+    const owner = services(executionContext(ownerActor, "OWNER"));
+    const manager = services(executionContext(managerActor, "MANAGER"));
+    const created = await owner.commands.createProduct({
+      businessId,
+      sku: `COMMERCE-LOCK-${randomUUID()}`,
+      name: "Commerce Lock Product",
+      category: "General",
+      currentCost: Money.fromMinorUnits(BigInt(100), "PHP"),
+      currentRetailPrice: Money.fromMinorUnits(BigInt(200), "PHP"),
+      currentTechnicianPrice: Money.fromMinorUnits(BigInt(180), "PHP"),
+    });
+    const reader = new TransactionBoundCatalogCommerceReaderFactory(new DrizzleCatalogRepositoryFactory());
+    let releaseSnapshot!: () => void;
+    const snapshotReleased = new Promise<void>((resolve) => { releaseSnapshot = resolve; });
+    let snapshotLocked!: () => void;
+    const snapshotAcquired = new Promise<void>((resolve) => { snapshotLocked = resolve; });
+
+    const snapshotTransaction = new DrizzleTransactionManager(runtimeDatabase()).withinActorTransaction(
+      cashierActor,
+      async (transaction) => {
+        const facts = await reader.forTransaction(transaction).resolveProduct(businessId, created.id);
+        expect(facts).toMatchObject({
+          currentRetailPrice: Money.fromMinorUnits(BigInt(200), "PHP"),
+          currentTechnicianPrice: Money.fromMinorUnits(BigInt(180), "PHP"),
+          currentCost: Money.fromMinorUnits(BigInt(100), "PHP"),
+        });
+        snapshotLocked();
+        await snapshotReleased;
+      },
+    );
+
+    await snapshotAcquired;
+    const mutation = manager.commands.updateProduct({
+      businessId,
+      productId: created.id,
+      currentRetailPrice: Money.fromMinorUnits(BigInt(225), "PHP"),
+    });
+    const completedBeforeRelease = await Promise.race([
+      mutation.then(() => true, () => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 150)),
+    ]);
+    expect(completedBeforeRelease).toBe(false);
+
+    releaseSnapshot();
+    await snapshotTransaction;
+    await expect(mutation).resolves.toMatchObject({
+      currentRetailPrice: Money.fromMinorUnits(BigInt(225), "PHP"),
+    });
+
+    await expect(new DrizzleTransactionManager(runtimeDatabase()).withinActorTransaction(cashierActor, (transaction) =>
+      reader.forTransaction(transaction).resolveProduct(businessId, created.id))).resolves.toMatchObject({
+      currentRetailPrice: Money.fromMinorUnits(BigInt(225), "PHP"),
+    });
+  });
+
+  it("holds a Bundle Commerce snapshot lock while Bundle composition mutation is pending", async () => {
+    const owner = services(executionContext(ownerActor, "OWNER"));
+    const manager = services(executionContext(managerActor, "MANAGER"));
+    const firstProduct = await owner.commands.createProduct({
+      businessId,
+      sku: `BUNDLE-LOCK-A-${randomUUID()}`,
+      name: "Bundle Lock A",
+      category: "General",
+    });
+    const secondProduct = await owner.commands.createProduct({
+      businessId,
+      sku: `BUNDLE-LOCK-B-${randomUUID()}`,
+      name: "Bundle Lock B",
+      category: "General",
+    });
+    const bundle = await owner.commands.createBundle({
+      businessId,
+      sku: `BUNDLE-LOCK-${randomUUID()}`,
+      name: "Bundle Lock",
+      currentRetailPrice: Money.fromMinorUnits(BigInt(500), "PHP"),
+      currentTechnicianPrice: null,
+      components: [{ productId: firstProduct.id, requiredQuantity: BigInt(1) }],
+    });
+    const reader = new TransactionBoundCatalogCommerceReaderFactory(new DrizzleCatalogRepositoryFactory());
+    let releaseSnapshot!: () => void;
+    const snapshotReleased = new Promise<void>((resolve) => { releaseSnapshot = resolve; });
+    let snapshotLocked!: () => void;
+    const snapshotAcquired = new Promise<void>((resolve) => { snapshotLocked = resolve; });
+
+    const snapshotTransaction = new DrizzleTransactionManager(runtimeDatabase()).withinActorTransaction(
+      cashierActor,
+      async (transaction) => {
+        const facts = await reader.forTransaction(transaction).resolveBundle(businessId, bundle.id);
+        expect(facts?.components).toEqual([{ productId: firstProduct.id, requiredQuantity: BigInt(1) }]);
+        snapshotLocked();
+        await snapshotReleased;
+      },
+    );
+
+    await snapshotAcquired;
+    const replacement = manager.commands.replaceBundleComponents(
+      businessId,
+      bundle.id,
+      [{ productId: secondProduct.id, requiredQuantity: BigInt(2) }],
+    );
+    const completedBeforeRelease = await Promise.race([
+      replacement.then(() => true, () => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 150)),
+    ]);
+    expect(completedBeforeRelease).toBe(false);
+
+    releaseSnapshot();
+    await snapshotTransaction;
+    await expect(replacement).resolves.toMatchObject({
+      components: [{ productId: secondProduct.id, requiredQuantity: BigInt(2) }],
+    });
+    await expect(new DrizzleTransactionManager(runtimeDatabase()).withinActorTransaction(cashierActor, (transaction) =>
+      reader.forTransaction(transaction).resolveBundle(businessId, bundle.id))).resolves.toMatchObject({
+      components: [{ productId: secondProduct.id, requiredQuantity: BigInt(2) }],
+    });
+  });
+
   it("allows CASHIER reads but rejects CASHIER writes before persistence", async () => {
     const cashier = services(executionContext(cashierActor, "CASHIER"));
-    await expect(cashier.queries.listProducts(businessId)).resolves.toEqual(expect.any(Array));
+    const projectedProducts = await cashier.queries.listProducts(businessId);
+    expect(projectedProducts).toEqual(expect.any(Array));
+    expect(projectedProducts.every((product) => product.currentCost === null)).toBe(true);
     await expect(cashier.commands.createProduct({ businessId, sku: "DENIED", name: "Denied", category: "General" }))
       .rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
     const denied = await database().sql`

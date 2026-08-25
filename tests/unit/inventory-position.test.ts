@@ -58,6 +58,14 @@ describe("InventoryPosition", () => {
     expect(consumed.snapshot).toMatchObject({ onHandQuantity: quantity(7), reservedQuantity: quantity(0), availableQuantity: quantity(7) });
   });
 
+  it("fulfills only Available stock and leaves Reserved unchanged", () => {
+    const fulfilled = next(position(quantity(10), quantity(8)).fulfillAvailable(quantity(2)));
+    expect(fulfilled.snapshot).toMatchObject({ onHandQuantity: quantity(8), reservedQuantity: quantity(8), availableQuantity: quantity(0) });
+
+    const rejected = position(quantity(10), quantity(8)).fulfillAvailable(quantity(3));
+    expect(rejected).toEqual({ ok: false, error: { code: "INSUFFICIENT_AVAILABLE", quantity: quantity(3) } });
+  });
+
   it("rejects reservation, release, and consume violations without changing the original", () => {
     const original = position(quantity(10), quantity(2));
     const reservation = original.reserve(quantity(9));

@@ -6,6 +6,7 @@ const moduleNames = ["organization", "catalog", "inventory", "sales", "intellige
 const domainForbidden = /(?:^|\/)(?:react|next(?:\/|$)|drizzle-orm|@supabase|supabase|cloudflare|express|fastify|hono)(?:\/|$)|(?:Request|Response|NextRequest|NextResponse)/i;
 const marketplaceMutationForbidden = /updateMarketplaceStock|updateMarketplacePrice|updateListing|deleteListing|cancelMarketplaceOrder|acceptMarketplaceOrder/i;
 const presentationReservationInvocationForbidden = /(?:new\s+(?:ReserveStock|ReserveBundleStock|ReleaseStock|ConsumeStock)|(?:reserveStock|reserveBundleStock|releaseStock|consumeStock)\.execute\s*\()/;
+const presentationFulfillmentInvocationForbidden = /(?:new\s+(?:TransactionBoundInventoryCommerceWriterFactory|InventoryCommerceWriter)|(?:commerceWriterFactory|fulfillAvailable)\s*\.?(?:forTransaction\s*\([^)]*\)\s*\.\s*)?fulfillAvailable\s*\()/i;
 const importPattern = /(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
 
 export interface ArchitectureViolation {
@@ -73,6 +74,10 @@ export function collectArchitectureViolations(root = process.cwd()): Architectur
 
     if (normalizedFile.startsWith("src/app/") && presentationReservationInvocationForbidden.test(contents)) {
       violations.push({ file: normalizedFile, message: "presentation code must not directly invoke Inventory reservation capabilities; use an approved server-side workflow" });
+    }
+
+    if (normalizedFile.startsWith("src/app/") && presentationFulfillmentInvocationForbidden.test(contents)) {
+      violations.push({ file: normalizedFile, message: "presentation code must not directly invoke transaction-bound Inventory fulfillment; use an approved server-side workflow" });
     }
 
     if (normalizedFile.startsWith("src/modules/sales/infrastructure/marketplace/") && marketplaceMutationForbidden.test(contents)) {

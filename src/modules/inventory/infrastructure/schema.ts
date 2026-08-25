@@ -14,7 +14,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 /** Infrastructure mirrors for the authoritative Sprint 2 ReceiveStock migration. */
-export const stockMovementType = pgEnum("stock_movement_type", ["STOCK_RECEIVED", "ADJUSTMENT_GAIN", "ADJUSTMENT_LOSS", "DAMAGE", "SALE_SHIPMENT"]);
+export const stockMovementType = pgEnum("stock_movement_type", ["STOCK_RECEIVED", "ADJUSTMENT_GAIN", "ADJUSTMENT_LOSS", "DAMAGE", "SALE_SHIPMENT", "SALE_FULFILLMENT"]);
 export const stockReservationStatus = pgEnum("stock_reservation_status", ["ACTIVE", "RELEASED", "CONSUMED"]);
 
 export const inventoryPositions = pgTable("inventory_positions", {
