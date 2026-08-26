@@ -88,7 +88,10 @@ export async function createVerifiedRuntimeDatabaseConnection(
         ('bundles'),
         ('bundle_components'),
         ('product_images'),
-        ('catalog_price_history')
+        ('catalog_price_history'),
+        ('orders'),
+        ('order_items'),
+        ('payments')
       ) as application_tables(table_name)
     `;
     const direct = directPrivileges[0];

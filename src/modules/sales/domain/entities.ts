@@ -1,0 +1,184 @@
+import {
+  Money,
+  V1_OPERATING_CURRENCY,
+  requireV1OperatingCurrency,
+} from "../../../shared/primitives/money";
+import type { OrderId, OrderItemId, PaymentId } from "./identifiers";
+
+export const SALES_CHANNELS = ["PHYSICAL_STORE", "WHOLESALE", "SHOPEE", "LAZADA", "TIKTOK_SHOP"] as const;
+export type SalesChannel = (typeof SALES_CHANNELS)[number];
+
+export const PAYMENT_TERMS = ["PAY_NOW", "COD", "CREDIT_AR"] as const;
+export type PaymentTerms = (typeof PAYMENT_TERMS)[number];
+
+export const PAYMENT_METHODS = ["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const FULFILLMENT_STATUSES = ["RESERVED", "FULFILLED", "CANCELLED"] as const;
+export type FulfillmentStatus = (typeof FULFILLMENT_STATUSES)[number];
+
+export const ORDER_ITEM_TARGET_TYPES = ["PRODUCT", "BUNDLE"] as const;
+export type OrderItemTargetType = (typeof ORDER_ITEM_TARGET_TYPES)[number];
+
+export const PRICE_TIERS = ["RETAIL", "TECHNICIAN"] as const;
+export type PriceTier = (typeof PRICE_TIERS)[number];
+
+export const PAYMENT_STATUSES = ["UNPAID", "PARTIALLY_PAID", "PAID"] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+export type SalesDomainErrorCode =
+  | "INVALID_CURRENCY"
+  | "INVALID_QUANTITY"
+  | "INVALID_MANUAL_DISCOUNT"
+  | "INVALID_PAYMENT"
+  | "OVERPAYMENT_NOT_SUPPORTED"
+  | "ZERO_TOTAL_SALE_UNSUPPORTED"
+  | "INVALID_ORDER_STATE";
+
+export class SalesDomainError extends Error {
+  constructor(readonly code: SalesDomainErrorCode) {
+    super(`Sales domain validation failed: ${code}`);
+    this.name = "SalesDomainError";
+  }
+}
+
+export interface OrderIdentity {
+  readonly businessId: string;
+  readonly locationId: string;
+  readonly channel: SalesChannel;
+  readonly paymentTerms: PaymentTerms;
+  readonly fulfillmentStatus: FulfillmentStatus;
+  readonly totalAmount: Money;
+  readonly createdBy: string;
+  readonly createdAt: Date;
+  readonly fulfilledAt: Date | null;
+}
+
+export interface Order extends OrderIdentity {
+  readonly id: OrderId;
+}
+
+export interface OrderItemSnapshot {
+  readonly targetType: OrderItemTargetType;
+  readonly targetId: string;
+  readonly nameSnapshot: string;
+  readonly skuSnapshot: string;
+  readonly quantity: bigint;
+  readonly selectedPriceTier: PriceTier | null;
+  readonly baseUnitPrice: Money;
+  readonly manualDiscountPerUnit: Money;
+  readonly finalUnitPrice: Money;
+  readonly lineTotal: Money;
+  readonly unitCostSnapshot: Money | null;
+}
+
+export interface OrderItem extends OrderItemSnapshot {
+  readonly id: OrderItemId;
+  readonly orderId: OrderId;
+  readonly businessId: string;
+  readonly createdAt: Date;
+}
+
+export interface PaymentRecord {
+  readonly method: PaymentMethod;
+  readonly amount: Money;
+  readonly externalReference: string | null;
+}
+
+export interface Payment extends PaymentRecord {
+  readonly id: PaymentId;
+  readonly orderId: OrderId;
+  readonly businessId: string;
+  readonly recordedBy: string;
+  readonly recordedAt: Date;
+}
+
+export interface PaymentDerivation {
+  readonly paidAmount: Money;
+  readonly outstandingAmount: Money;
+  readonly paymentStatus: PaymentStatus;
+}
+
+export function assertOperatingMoney(money: Money): void {
+  try {
+    requireV1OperatingCurrency(money);
+  } catch {
+    throw new SalesDomainError("INVALID_CURRENCY");
+  }
+}
+
+export function calculateOrderItemSnapshot(input: {
+  readonly targetType: OrderItemTargetType;
+  readonly targetId: string;
+  readonly nameSnapshot: string;
+  readonly skuSnapshot: string;
+  readonly quantity: bigint;
+  readonly selectedPriceTier: PriceTier | null;
+  readonly baseUnitPrice: Money;
+  readonly manualDiscountPerUnit?: Money | null;
+  readonly unitCostSnapshot: Money | null;
+}): OrderItemSnapshot {
+  if (input.quantity <= BigInt(0)) throw new SalesDomainError("INVALID_QUANTITY");
+  assertOperatingMoney(input.baseUnitPrice);
+  if (input.baseUnitPrice.isNegative()) throw new SalesDomainError("INVALID_MANUAL_DISCOUNT");
+
+  const discount = input.manualDiscountPerUnit ?? Money.zero(V1_OPERATING_CURRENCY);
+  assertOperatingMoney(discount);
+  if (discount.isNegative() || discount.compare(input.baseUnitPrice) > 0) {
+    throw new SalesDomainError("INVALID_MANUAL_DISCOUNT");
+  }
+  if (input.unitCostSnapshot !== null) assertOperatingMoney(input.unitCostSnapshot);
+
+  const finalUnitPrice = input.baseUnitPrice.minus(discount);
+  const lineTotal = finalUnitPrice.times(input.quantity);
+  return {
+    ...input,
+    manualDiscountPerUnit: discount,
+    finalUnitPrice,
+    lineTotal,
+  };
+}
+
+export function sumOrderItems(items: readonly OrderItemSnapshot[]): Money {
+  if (items.length === 0) throw new SalesDomainError("ZERO_TOTAL_SALE_UNSUPPORTED");
+  let total = Money.zero(V1_OPERATING_CURRENCY);
+  for (const item of items) total = total.plus(item.lineTotal);
+  if (total.isNegative()) throw new SalesDomainError("INVALID_ORDER_STATE");
+  return total;
+}
+
+export function derivePaymentState(
+  totalAmount: Money,
+  payments: readonly PaymentRecord[],
+): PaymentDerivation {
+  assertOperatingMoney(totalAmount);
+  if (totalAmount.isNegative()) throw new SalesDomainError("INVALID_ORDER_STATE");
+
+  let paidAmount = Money.zero(V1_OPERATING_CURRENCY);
+  for (const payment of payments) {
+    assertOperatingMoney(payment.amount);
+    if (payment.amount.isNegative() || payment.amount.isZero()) {
+      throw new SalesDomainError("INVALID_PAYMENT");
+    }
+    paidAmount = paidAmount.plus(payment.amount);
+  }
+  if (paidAmount.compare(totalAmount) > 0) throw new SalesDomainError("OVERPAYMENT_NOT_SUPPORTED");
+  const outstandingAmount = totalAmount.minus(paidAmount);
+  const paymentStatus: PaymentStatus = paidAmount.isZero()
+    ? "UNPAID"
+    : paidAmount.equals(totalAmount)
+      ? "PAID"
+      : "PARTIALLY_PAID";
+  return { paidAmount, outstandingAmount, paymentStatus };
+}
+
+export function requirePhysicalStorePayNow(
+  channel: SalesChannel,
+  paymentTerms: PaymentTerms,
+  totalAmount: Money,
+): void {
+  if (channel !== "PHYSICAL_STORE" || paymentTerms !== "PAY_NOW") {
+    throw new SalesDomainError("INVALID_ORDER_STATE");
+  }
+  if (totalAmount.isZero()) throw new SalesDomainError("ZERO_TOTAL_SALE_UNSUPPORTED");
+}

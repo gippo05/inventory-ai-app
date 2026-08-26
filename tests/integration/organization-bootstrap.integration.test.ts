@@ -198,7 +198,13 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                   'public.catalog_item_status',
                   'public.catalog_price_kind',
                   'public.stock_movement_type',
-                  'public.stock_reservation_status'
+                  'public.stock_reservation_status',
+                  'public.sales_channel',
+                  'public.payment_terms',
+                  'public.payment_method',
+                  'public.order_fulfillment_status',
+                  'public.order_item_target_type',
+                  'public.price_tier'
                ) and privilege_type = 'USAGE')
                or (kind = 'table' and object_name in (
                  'public.businesses',
@@ -223,6 +229,11 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                  'public.bundles'
                ) and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
                or (kind = 'table' and object_name = 'public.catalog_price_history' and privilege_type = 'SELECT')
+                or (kind = 'table' and object_name in (
+                  'public.orders',
+                  'public.order_items',
+                  'public.payments'
+                ) and privilege_type in ('SELECT', 'INSERT'))
                or (kind = 'function' and object_name in (
                  'current_user_has_active_membership(uuid)',
                  'current_user_has_any_business_role(uuid,business_membership_role[])',
@@ -234,7 +245,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
              ))::int as unexpected
       from direct_grants
     `;
-    expect(directAcl).toEqual([{ total: 51, unexpected: 0 }]);
+    expect(directAcl).toEqual([{ total: 63, unexpected: 0 }]);
 
     const dependencyAllowList = await database().sql`
       select count(*)::int as total,
@@ -248,7 +259,13 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                     'public.catalog_item_status'::regtype,
                     'public.catalog_price_kind'::regtype,
                     'public.stock_movement_type'::regtype,
-                    'public.stock_reservation_status'::regtype
+                    'public.stock_reservation_status'::regtype,
+                    'public.sales_channel'::regtype,
+                    'public.payment_terms'::regtype,
+                    'public.payment_method'::regtype,
+                    'public.order_fulfillment_status'::regtype,
+                    'public.order_item_target_type'::regtype,
+                    'public.price_tier'::regtype
                  ))
                  or (dependency.classid = 'pg_class'::regclass and dependency.objid in (
                    'public.businesses'::regclass,
@@ -263,7 +280,10 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                     'public.stock_movements'::regclass,
                     'public.idempotency_records'::regclass,
                     'public.outbox_events'::regclass,
-                    'public.stock_reservations'::regclass
+                    'public.stock_reservations'::regclass,
+                    'public.orders'::regclass,
+                    'public.order_items'::regclass,
+                    'public.payments'::regclass
                  ))
                  or (dependency.classid = 'pg_proc'::regclass and dependency.objid in (
                    'public.current_user_has_active_membership(uuid)'::regprocedure,
@@ -281,7 +301,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
         and dependency.deptype in ('o', 'a')
         and role_info.rolname = 'inventory_app'
     `;
-    expect(dependencyAllowList).toEqual([{ total: 25, unexpected: 0 }]);
+    expect(dependencyAllowList).toEqual([{ total: 34, unexpected: 0 }]);
 
     const policyRoles = await database().sql`
       select count(*)::int as covered

@@ -65,3 +65,28 @@ All tasks must satisfy the frozen Definition of Done. Architecture changes disco
 ## Frontend
 
 Any UI implemented in this sprint must follow `FRONTEND-UI-SPEC-FROZEN.md`. Backend authorization/business rules remain authoritative regardless of UI visibility.
+
+## Implemented 3C/3D checkpoint
+
+The reviewed implementation checkpoint adds the Sales foundation required for
+the first authoritative Commerce transaction without changing the frozen
+product semantics:
+
+- `orders`, `order_items`, and `payments` are server-trusted, tenant-scoped
+  persistence. Completed Physical Store records are update-immutable; tenant
+  root cleanup remains an administrative cascade and is not available to the
+  application roles.
+- The public Sales operation is `CompletePhysicalSale`. It owns one
+  `TransactionManager.withinActorTransaction` boundary and consumes the
+  transaction-bound Catalog Commerce reader and Inventory fulfillment writer.
+- The idempotency namespace is `sales.complete-physical-sale`; the successful
+  transactional outbox event is `sales.physical_sale_completed.v1`.
+- `Order.totalAmount` and actual applied `Payment` rows are the only persisted
+  payment facts. `paidAmount`, `outstandingAmount`, and `paymentStatus` are
+  derived in Sales. Payment amounts are PHP, positive, and exact.
+- Physical Store checkout requires a positive total and exact `PAY_NOW`
+  applied payment. Zero-total/free-sale behavior is intentionally outside this
+  workflow; it does not create a zero Payment.
+- Cashier results omit `unitCostSnapshot`; internal COGS remains in the
+  historical OrderItem snapshot. No POS UI, Wholesale workflow, later payment
+  collection, refunds, returns, analytics, or AI was added at this checkpoint.
