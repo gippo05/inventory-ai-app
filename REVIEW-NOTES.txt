@@ -1,0 +1,113 @@
+SPRINT 3E POS ARCHITECTURE REVIEW NOTES
+
+Repository:
+D:\PROJECTS\Next JS projects\inventory-ai-app
+
+Branch:
+sprint-3/commerce-core
+
+HEAD:
+c159bfb238b288799be609a863c286a93ac0ec09
+
+Git status --short snapshot before collection artifacts:
+ M src/app/globals.css
+ M src/app/presentation/app-shell.tsx
+ M src/app/presentation/icons.tsx
+?? src/app/actions/pos-actions.ts
+?? src/app/pos/loading.tsx
+?? src/app/pos/page.tsx
+?? src/app/presentation/pos/index.ts
+?? src/app/presentation/pos/pos-presentation.ts
+?? src/app/presentation/pos/pos-view-model-adapter.ts
+?? src/app/presentation/pos/pos-view-model.ts
+?? src/app/presentation/pos/pos-workspace.tsx
+?? src/app/server/pos-query.ts
+?? tests/e2e/pos.spec.ts
+?? tests/unit/pos-presentation.test.ts
+?? tests/unit/pos-view-model-adapter.test.ts
+
+Git diff --stat snapshot:
+ src/app/globals.css                | 180 +++++++++++++++++++++++++++++++++++++
+ src/app/presentation/app-shell.tsx |  18 ++--
+ src/app/presentation/icons.tsx     |   2 +
+ 3 files changed, 195 insertions(+), 5 deletions(-)
+
+Complete list of uncommitted Sprint 3E files:
+src/app/globals.css
+src/app/presentation/app-shell.tsx
+src/app/presentation/icons.tsx
+src/app/actions/pos-actions.ts
+src/app/pos/loading.tsx
+src/app/pos/page.tsx
+src/app/presentation/pos/index.ts
+src/app/presentation/pos/pos-presentation.ts
+src/app/presentation/pos/pos-view-model-adapter.ts
+src/app/presentation/pos/pos-view-model.ts
+src/app/presentation/pos/pos-workspace.tsx
+src/app/server/pos-query.ts
+tests/e2e/pos.spec.ts
+tests/unit/pos-presentation.test.ts
+tests/unit/pos-view-model-adapter.test.ts
+
+POS route:
+src/app/pos/page.tsx
+
+POS server action:
+completePhysicalSaleAction in src/app/actions/pos-actions.ts
+
+POS search/query capabilities:
+loadPosWorkspaceViewModel in src/app/server/pos-query.ts; it composes Catalog listProducts/listBundles and Inventory snapshot into the POS projection.
+
+Backend 3C/3D production file changed:
+NO
+
+Migration added:
+NO
+
+Unfinished carts persisted:
+NO. Cart state is client-side temporary checkout state and is cleared after successful New Sale.
+
+POS UI supports:
+Retail: YES
+Technician: YES
+fixed-PHP manual discount: YES, Owner/Manager only
+CASH: YES
+GCASH: YES
+MAYA: YES
+BANK_TRANSFER: YES
+CARD: YES
+
+POS UI exposes:
+COD: NO
+CREDIT_AR: NO
+split tender: NO
+partial payment: NO
+acquisition cost: NO
+COGS: NO
+margin: NO
+profit: NO
+
+Tendered/change persisted:
+NO. Cash tendered and change are transient presentation facts; the applied payment is the checkout total.
+
+Authoritative cart/order totals sent from browser:
+NO. The browser sends typed line inputs and an applied payment amount; CompletePhysicalSale remains authoritative for pricing and order totals.
+
+CompletePhysicalSale invoked only server-side:
+YES. completePhysicalSaleAction is a server action and calls the server-side sales runtime.
+
+One idempotency key survives duplicate submit/retry:
+YES. The key is retained for the checkout attempt, including retry/error handling, and is regenerated only after success or an explicit new attempt.
+
+Latest validation summary:
+unit: 126/126 passed
+integration: 85/85 passed
+E2E: 16/16 passed
+existing E2E regression: 9/9 passed
+audit: 0 vulnerabilities
+
+Architecture checks:
+PASS. No architecture-check file was changed specifically for POS.
+
+Collection scope:
+No production implementation or test behavior was changed by collection. Review notes and the ZIP are collection artifacts only.

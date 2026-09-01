@@ -66,7 +66,7 @@ function Navigation({
   readonly role: ShellRole;
   readonly compact?: boolean;
   readonly selection?: { readonly businessId: string; readonly locationId: string };
-  readonly activePath?: "catalog" | "inventory";
+  readonly activePath?: "catalog" | "inventory" | "pos";
 }) {
   return (
     <nav className="shell-navigation" aria-label="Primary navigation">
@@ -80,8 +80,16 @@ function Navigation({
               const contents = <><Icon name={item.icon} /><span>{item.label}</span></>;
               const href = item.label === "Inventory" && selection
                 ? `/inventory?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`
+                : item.label === "POS" && selection
+                  ? `/pos?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`
                 : item.label === "Products" ? "/" : undefined;
-              const isActive = item.label === "Products" ? activePath === "catalog" : item.label === "Inventory" ? activePath === "inventory" : false;
+              const isActive = item.label === "Products"
+                ? activePath === "catalog"
+                : item.label === "Inventory"
+                  ? activePath === "inventory"
+                  : item.label === "POS"
+                    ? activePath === "pos"
+                    : false;
               const className = `navigation-link${isActive ? " is-active" : ""}`;
               return href ? (
                 <Link key={item.label} className={className} href={href} aria-current={isActive ? "page" : undefined} title={compact ? item.label : undefined}>
@@ -127,7 +135,7 @@ export function AppShell({
   readonly actor: CatalogActorViewModel;
   readonly businessName: string;
   readonly selection?: { readonly businessId: string; readonly locationId: string };
-  readonly activePath?: "catalog" | "inventory";
+  readonly activePath?: "catalog" | "inventory" | "pos";
   readonly children: ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -169,9 +177,9 @@ export function AppShell({
           <Button className="mobile-menu-button" aria-label="Open navigation" onPress={() => setMobileNavigationOpen(true)}>
             <Icon name="menu" />
           </Button>
-          <div className="global-search is-unavailable" aria-label="Global search is not available in Sprint 1">
+          <div className="global-search is-unavailable" aria-label="Global search is not available in this workspace">
             <Icon name="search" />
-            <span>Use Catalog search below</span>
+            <span>{activePath === "pos" ? "Use POS search below" : "Use Catalog search below"}</span>
           </div>
           <div className="topbar-context">
             <span className="business-context">{businessName}</span>

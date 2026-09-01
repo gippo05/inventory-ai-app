@@ -8,6 +8,7 @@ export type IconName =
   | "bell"
   | "box"
   | "bundle"
+  | "check"
   | "chevron"
   | "collapse"
   | "dashboard"
@@ -33,6 +34,7 @@ const paths: Record<IconName, React.ReactNode> = {
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
   box: <><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" /><path d="m4 7.5 8 4.5 8-4.5M12 12v9" /></>,
   bundle: <><path d="m8 4 4 2.2L8 8.5 4 6.2 8 4ZM16 4l4 2.2-4 2.3-4-2.3L16 4ZM8 13l4 2.2L8 17.5l-4-2.3L8 13ZM16 13l4 2.2-4 2.3-4-2.3 4-2.2Z" /></>,
+  check: <><path d="m5 12 4 4L19 6" /></>,
   chevron: <><path d="m9 18 6-6-6-6" /></>,
   collapse: <><path d="m14 18-6-6 6-6" /></>,
   dashboard: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
