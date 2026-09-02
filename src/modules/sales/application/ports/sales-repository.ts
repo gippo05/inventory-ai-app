@@ -3,7 +3,9 @@ import type { Money } from "../../../../shared/primitives/money";
 import type { TransactionContext } from "../../../../shared/primitives/transaction";
 import type {
   FulfillmentStatus,
+  Order,
   OrderItemSnapshot,
+  PaymentRecord,
   PaymentMethod,
   PaymentTerms,
   SalesChannel,
@@ -77,6 +79,10 @@ export interface SalesRepository {
   createOrder(input: SalesOrderInsert): Promise<void>;
   createOrderItems(input: readonly SalesOrderItemInsert[]): Promise<void>;
   createPayments(input: readonly SalesPaymentInsert[]): Promise<void>;
+  lockOrderForWholesale(businessId: BusinessId, locationId: LocationId, orderId: OrderId): Promise<Order | null>;
+  listOrderPayments(businessId: BusinessId, orderId: OrderId): Promise<readonly PaymentRecord[]>;
+  markWholesaleFulfilled(businessId: BusinessId, locationId: LocationId, orderId: OrderId, fulfilledAt: Date): Promise<void>;
+  markWholesaleCancelled(businessId: BusinessId, locationId: LocationId, orderId: OrderId): Promise<void>;
   appendOutboxEvent(input: SalesOutboxInsert): Promise<void>;
 }
 

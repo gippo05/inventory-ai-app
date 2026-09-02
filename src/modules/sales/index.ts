@@ -18,6 +18,7 @@ export {
   type Order,
   type OrderItem,
   type OrderItemSnapshot,
+  type BundleComponentSnapshot,
   type OrderItemTargetType,
   type PaymentDerivation,
   type Payment,
@@ -51,6 +52,35 @@ export {
   type CompletePhysicalSalePaymentResult,
   type CompletePhysicalSaleResult,
 } from "./application/commands/complete-physical-sale";
+export {
+  CREATE_WHOLESALE_ORDER_OPERATION_NAMESPACE,
+  WHOLESALE_ORDER_RESERVED_EVENT_TYPE,
+  CreateWholesaleOrder,
+  CreateWholesaleOrderError,
+  type CreateWholesaleOrderCommand,
+  type CreateWholesaleOrderErrorCode,
+  type CreateWholesaleOrderItemResult,
+  type CreateWholesaleOrderLine,
+  type CreateWholesaleOrderPayment,
+  type CreateWholesaleOrderPaymentResult,
+  type CreateWholesaleOrderResult,
+} from "./application/commands/create-wholesale-order";
+export {
+  CANCEL_WHOLESALE_ORDER_OPERATION_NAMESPACE,
+  FULFILL_WHOLESALE_ORDER_OPERATION_NAMESPACE,
+  WHOLESALE_ORDER_CANCELLED_EVENT_TYPE,
+  WHOLESALE_ORDER_FULFILLED_EVENT_TYPE,
+  CancelWholesaleOrder,
+  CancelWholesaleOrderError,
+  FulfillWholesaleOrder,
+  FulfillWholesaleOrderError,
+  type CancelWholesaleOrderCommand,
+  type CancelWholesaleOrderResult,
+  type FulfillWholesaleOrderCommand,
+  type FulfillWholesaleOrderResult,
+  type WholesaleOrderLifecycleCommand,
+  type WholesaleOrderLifecycleErrorCode,
+} from "./application/commands/wholesale-order-lifecycle";
 export {
   SalesRepositoryError,
   type ClaimSalesIdempotencyInput,

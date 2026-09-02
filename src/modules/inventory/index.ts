@@ -110,3 +110,19 @@ export {
   type InventoryRequestRuntime,
   type InventoryRequestSelection,
 } from "./infrastructure/inventory-request-runtime";
+export {
+  FULFILL_WHOLESALE_OPERATION_MARKER,
+  RELEASE_WHOLESALE_OPERATION_MARKER,
+  RESERVE_WHOLESALE_OPERATION_MARKER,
+  TransactionBoundWholesaleInventoryCommerceWriterFactory,
+  WholesaleInventoryCommerceWriterError,
+  WHOLESALE_RESERVATION_SOURCE_NAMESPACE,
+  type FulfillWholesaleReservationsCommand,
+  type ReleaseWholesaleReservationsCommand,
+  type ReserveWholesaleStockCommand,
+  type WholesaleInventoryCommerceWriter,
+  type WholesaleInventoryCommerceWriterErrorCode,
+  type WholesaleInventoryCommerceWriterFactory,
+  type WholesaleReservationCommitment,
+  type WholesaleReservationDemand,
+} from "./application/commands/wholesale-reservations";

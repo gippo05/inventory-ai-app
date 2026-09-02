@@ -11,6 +11,8 @@ import {
   type SalesOrderInsert,
   type SalesPaymentInsert,
   type SalesOutboxInsert,
+  type Order,
+  type PaymentRecord,
   SalesRepositoryError,
 } from "../../src/modules/sales";
 import type { CatalogCommerceReader, CatalogCommerceReaderFactory, CatalogCommerceProductTarget } from "../../src/modules/catalog";
@@ -89,6 +91,22 @@ class FakeSalesRepository implements SalesRepository {
 
   async createPayments(input: readonly SalesPaymentInsert[]): Promise<void> {
     this.payments.push(...input);
+  }
+
+  async lockOrderForWholesale(): Promise<Order | null> {
+    return null;
+  }
+
+  async listOrderPayments(): Promise<readonly PaymentRecord[]> {
+    return [];
+  }
+
+  async markWholesaleFulfilled(): Promise<void> {
+    throw new SalesRepositoryError("INVALID_STATE");
+  }
+
+  async markWholesaleCancelled(): Promise<void> {
+    throw new SalesRepositoryError("INVALID_STATE");
   }
 
   async appendOutboxEvent(input: SalesOutboxInsert): Promise<void> {

@@ -1,113 +1,285 @@
-SPRINT 3E POS ARCHITECTURE REVIEW NOTES
+SPRINT 3F WHOLESALE ARCHITECTURE REVIEW NOTES
 
 Repository:
 D:\PROJECTS\Next JS projects\inventory-ai-app
+
+Collection date:
+2026-09-02 Asia/Shanghai
 
 Branch:
 sprint-3/commerce-core
 
 HEAD:
-c159bfb238b288799be609a863c286a93ac0ec09
+bf083288c3d69c5f8b6b825e1bbe54dbd8c2aae9
 
-Git status --short snapshot before collection artifacts:
- M src/app/globals.css
- M src/app/presentation/app-shell.tsx
- M src/app/presentation/icons.tsx
-?? src/app/actions/pos-actions.ts
-?? src/app/pos/loading.tsx
-?? src/app/pos/page.tsx
-?? src/app/presentation/pos/index.ts
-?? src/app/presentation/pos/pos-presentation.ts
-?? src/app/presentation/pos/pos-view-model-adapter.ts
-?? src/app/presentation/pos/pos-view-model.ts
-?? src/app/presentation/pos/pos-workspace.tsx
-?? src/app/server/pos-query.ts
-?? tests/e2e/pos.spec.ts
-?? tests/unit/pos-presentation.test.ts
-?? tests/unit/pos-view-model-adapter.test.ts
+3E committed at:
+bf083288c3d69c5f8b6b825e1bbe54dbd8c2aae9
 
-Git diff --stat snapshot:
- src/app/globals.css                | 180 +++++++++++++++++++++++++++++++++++++
- src/app/presentation/app-shell.tsx |  18 ++--
- src/app/presentation/icons.tsx     |   2 +
- 3 files changed, 195 insertions(+), 5 deletions(-)
-
-Complete list of uncommitted Sprint 3E files:
-src/app/globals.css
-src/app/presentation/app-shell.tsx
-src/app/presentation/icons.tsx
-src/app/actions/pos-actions.ts
-src/app/pos/loading.tsx
-src/app/pos/page.tsx
-src/app/presentation/pos/index.ts
-src/app/presentation/pos/pos-presentation.ts
-src/app/presentation/pos/pos-view-model-adapter.ts
-src/app/presentation/pos/pos-view-model.ts
-src/app/presentation/pos/pos-workspace.tsx
-src/app/server/pos-query.ts
-tests/e2e/pos.spec.ts
-tests/unit/pos-presentation.test.ts
-tests/unit/pos-view-model-adapter.test.ts
-
-POS route:
-src/app/pos/page.tsx
-
-POS server action:
-completePhysicalSaleAction in src/app/actions/pos-actions.ts
-
-POS search/query capabilities:
-loadPosWorkspaceViewModel in src/app/server/pos-query.ts; it composes Catalog listProducts/listBundles and Inventory snapshot into the POS projection.
-
-Backend 3C/3D production file changed:
+3F commit:
 NO
 
-Migration added:
+Push:
 NO
 
-Unfinished carts persisted:
-NO. Cart state is client-side temporary checkout state and is cleared after successful New Sale.
+git status --short snapshot before collection artifacts:
+ M src/modules/inventory/application/commands/stock-reservations.ts
+ M src/modules/inventory/index.ts
+ M src/modules/inventory/infrastructure/drizzle-inventory-repository.ts
+ M src/modules/organization/domain/authorization.ts
+ M src/modules/sales/application/ports/sales-repository.ts
+ M src/modules/sales/domain/entities.ts
+ M src/modules/sales/index.ts
+ M src/modules/sales/infrastructure/drizzle-sales-repository.ts
+ M src/modules/sales/infrastructure/sales-request-runtime.ts
+ M tests/integration/organization-bootstrap.integration.test.ts
+ M tests/unit/complete-physical-sale.test.ts
+ M tests/unit/organization-authorization.test.ts
+?? src/modules/inventory/application/commands/wholesale-reservations.ts
+?? src/modules/sales/application/commands/create-wholesale-order.ts
+?? src/modules/sales/application/commands/wholesale-order-lifecycle.ts
+?? supabase/migrations/20260901000000_sprint_3f_wholesale_workflow.sql
+?? tests/integration/wholesale-workflow.integration.test.ts
+?? tests/unit/wholesale-workflow.test.ts
 
-POS UI supports:
-Retail: YES
-Technician: YES
-fixed-PHP manual discount: YES, Owner/Manager only
-CASH: YES
-GCASH: YES
-MAYA: YES
-BANK_TRANSFER: YES
-CARD: YES
+git diff --stat snapshot before collection artifacts:
+ .../application/commands/stock-reservations.ts     |   5 +
+ src/modules/inventory/index.ts                     |  16 ++
+ .../infrastructure/drizzle-inventory-repository.ts |  24 +++
+ src/modules/organization/domain/authorization.ts   |   2 +
+ .../sales/application/ports/sales-repository.ts    |   6 +
+ src/modules/sales/domain/entities.ts               |  21 +++
+ src/modules/sales/index.ts                         |  30 ++++
+ .../infrastructure/drizzle-sales-repository.ts     | 169 ++++++++++++++++++++-
+ .../sales/infrastructure/sales-request-runtime.ts  |  31 ++++
+ .../organization-bootstrap.integration.test.ts     |   6 +-
+ tests/unit/complete-physical-sale.test.ts          |  18 +++
+ tests/unit/organization-authorization.test.ts      |   3 +
+ 12 files changed, 327 insertions(+), 4 deletions(-)
 
-POS UI exposes:
-COD: NO
-CREDIT_AR: NO
-split tender: NO
-partial payment: NO
-acquisition cost: NO
-COGS: NO
-margin: NO
-profit: NO
+Complete list of uncommitted Sprint 3F files:
+src/modules/inventory/application/commands/stock-reservations.ts
+src/modules/inventory/index.ts
+src/modules/inventory/infrastructure/drizzle-inventory-repository.ts
+src/modules/organization/domain/authorization.ts
+src/modules/sales/application/ports/sales-repository.ts
+src/modules/sales/domain/entities.ts
+src/modules/sales/index.ts
+src/modules/sales/infrastructure/drizzle-sales-repository.ts
+src/modules/sales/infrastructure/sales-request-runtime.ts
+tests/integration/organization-bootstrap.integration.test.ts
+tests/unit/complete-physical-sale.test.ts
+tests/unit/organization-authorization.test.ts
+src/modules/inventory/application/commands/wholesale-reservations.ts
+src/modules/sales/application/commands/create-wholesale-order.ts
+src/modules/sales/application/commands/wholesale-order-lifecycle.ts
+supabase/migrations/20260901000000_sprint_3f_wholesale_workflow.sql
+tests/integration/wholesale-workflow.integration.test.ts
+tests/unit/wholesale-workflow.test.ts
 
-Tendered/change persisted:
-NO. Cash tendered and change are transient presentation facts; the applied payment is the checkout total.
+Application use case paths:
+- CreateWholesaleOrder:
+  src/modules/sales/application/commands/create-wholesale-order.ts
+- FulfillWholesaleOrder:
+  src/modules/sales/application/commands/wholesale-order-lifecycle.ts
+- CancelWholesaleOrder:
+  src/modules/sales/application/commands/wholesale-order-lifecycle.ts
 
-Authoritative cart/order totals sent from browser:
-NO. The browser sends typed line inputs and an applied payment amount; CompletePhysicalSale remains authoritative for pricing and order totals.
+Wholesale-specific command/result/error/fingerprint/idempotency material:
+- CreateWholesaleOrder command, result, validation, error mapping, canonical request fingerprint,
+  and idempotent outcome decoding are in create-wholesale-order.ts.
+- FulfillWholesaleOrder and CancelWholesaleOrder command/result types, safe errors,
+  lifecycle fingerprinting, and idempotent outcome decoding are in wholesale-order-lifecycle.ts.
+- SalesRepository exposes the changed idempotency, order locking, payment loading, lifecycle
+  update, and outbox contracts used by these commands.
+- Inventory wholesale-reservations.ts exposes the transaction-bound reservation writer, its
+  command/result contracts, error definitions, source linkage, and marker lifecycle.
 
-CompletePhysicalSale invoked only server-side:
-YES. completePhysicalSaleAction is a server action and calls the server-side sales runtime.
+Inventory Commerce capabilities added/changed:
+- WholesaleInventoryCommerceWriter.reserveWholesale reserves Product demand for a caller-owned
+  transaction without opening a nested transaction or claiming Sales idempotency.
+- WholesaleInventoryCommerceWriter.fulfillWholesaleReservations consumes the exact active
+  reservations and writes SALE_SHIPMENT movements in the caller-owned transaction.
+- WholesaleInventoryCommerceWriter.releaseWholesaleReservations releases the exact active
+  reservations without physical movement.
+- StockReservationRepository.lockReservationsBySource locks all reservations for a tenant,
+  source namespace, and source reference with deterministic ordering.
+- Inventory position locks aggregate Product demand and sort Product IDs ascending before
+  validation and mutation.
+- Inventory markers are request.inventory_internal_operation values:
+  inventory.reserve-wholesale,
+  inventory.fulfill-wholesale-reservation,
+  inventory.release-wholesale-reservation.
 
-One idempotency key survives duplicate submit/retry:
-YES. The key is retained for the checkout attempt, including retry/error handling, and is regenerated only after success or an explicit new attempt.
+Sales repository operations added:
+- lockOrderForWholesale(businessId, locationId, orderId)
+- listOrderPayments(businessId, orderId)
+- markWholesaleFulfilled(businessId, locationId, orderId, fulfilledAt)
+- markWholesaleCancelled(businessId, locationId, orderId)
+- createOrderItems persists bundle_components_snapshot as JSONB with exact quantities.
+- Lifecycle updates are tenant/location scoped and only permit the guarded RESERVED to terminal
+  transition through the matching internal operation marker.
 
-Latest validation summary:
-unit: 126/126 passed
-integration: 85/85 passed
-E2E: 16/16 passed
-existing E2E regression: 9/9 passed
-audit: 0 vulnerabilities
+Capability:
+- MANAGE_WHOLESALE mapping:
+  OWNER: YES
+  MANAGER: YES
+  CASHIER: NO
 
-Architecture checks:
-PASS. No architecture-check file was changed specifically for POS.
+Wholesale pricing:
+- negotiated price authoritative: YES. The negotiated nonnegative PHP per-unit price supplied
+  by the authorized command is the OrderItem price basis.
+- selectedPriceTier persisted NULL: YES. Wholesale does not select or persist Retail or
+  Technician pricing tiers.
+- Retail/Technician used as authority: NO.
+- manual discount: optional fixed PHP per-unit discount, validated as nonnegative and no greater
+  than the negotiated unit price; the final unit price and line total are snapshotted.
+- Product and Bundle target identity is typed, so equal UUID values remain distinct targets.
 
-Collection scope:
-No production implementation or test behavior was changed by collection. Review notes and the ZIP are collection artifacts only.
+Reservation linkage:
+CreateWholesaleOrder generates the Order ID and every OrderItem ID before reserving stock. It
+calls the Inventory writer with sourceNamespace sales.wholesale-order and sourceReference equal
+to the generated Order ID. A Product line uses its OrderItem ID as sourceLineReference. A Bundle
+line expands the authoritative Catalog composition into Product demands whose source line
+references are <OrderItemId>:component:<ProductId>. The same Order ID and OrderItem IDs are then
+persisted in Orders and OrderItems after reservation succeeds. StockReservation rows therefore
+carry the durable tenant, location, source namespace, source Order ID, and source line linkage.
+All reservation, order, item, payment, outbox, and Sales idempotency writes share one transaction;
+failure rolls back the reservation and order together.
+
+Bundle lifecycle:
+- ORIGINAL RESERVATIONS.
+- Bundle composition is snapshotted at creation and expanded into Product reservations once.
+- Fulfillment and cancellation load and lock those original StockReservation rows by the
+  Wholesale source linkage. They do not re-read or re-expand the current Catalog composition.
+- A later Catalog component change does not change the quantities fulfilled or released.
+
+Fulfillment:
+- legal source state: Wholesale Order with fulfillmentStatus RESERVED, tenant/location matched,
+  and an authorized Owner or Manager under the fulfillment operation marker.
+- resulting state: FULFILLED with fulfilledAt set.
+- physical movement: one SALE_SHIPMENT StockMovement per original reservation.
+- exact reservation consumption: each active reservation is consumed for its exact quantity;
+  On Hand and Reserved decrease by that quantity, with all transitions planned and validated
+  before final persistence.
+- Payment does not gate fulfillment; unpaid, partially paid, and fully paid Wholesale orders may
+  be fulfilled within the defined command scope.
+
+Cancellation:
+- legal source state: Wholesale Order with fulfillmentStatus RESERVED, tenant/location matched,
+  and an authorized Owner or Manager under the cancellation operation marker.
+- resulting state: CANCELLED.
+- physical movement: none.
+- Payment mutation/refund behavior: no Payment row is changed, deleted, reversed, or refunded;
+  existing actual Payments remain intact.
+- Each original active reservation is released for its exact quantity.
+
+Payment:
+- PAY_NOW: actual applied Payments must total exactly the Order total; underpayment and
+  overpayment are rejected.
+- COD: zero, partial, or full actual Payments are allowed.
+- CREDIT_AR: zero, partial, or full actual Payments are allowed.
+- fake Payments created: NO. Deferred payment terms do not create synthetic payment rows.
+- partial actual Payments supported: YES, represented only by actual Payment rows and derived
+  payment state.
+
+Concurrency:
+- deterministic Inventory lock order: aggregate demand and lock Product IDs in ascending
+  lexical order; lock reservation rows by Product ID, source line reference with NULLS FIRST,
+  then reservation ID.
+- Fulfill/Fulfill: the tenant/location Order row and exact reservations are locked; one legal
+  RESERVED transition wins and a repeat is rejected or returned only through the same-key
+  idempotent replay.
+- Cancel/Cancel: the same row/reservation locking and same-key replay rules apply.
+- Fulfill/Cancel: the Order row lock makes the transition winner deterministic; the loser cannot
+  mutate a terminal order or its reservations.
+- Reserve operations validate all aggregate transitions before saving positions, preventing
+  partial reservation state on insufficient Available or downstream failure.
+
+Idempotency namespaces:
+- create: sales.create-wholesale-order
+- fulfill: sales.fulfill-wholesale-order
+- cancel: sales.cancel-wholesale-order
+- Inventory does not claim Sales idempotency; it uses stable per-reservation movement keys
+  under the caller-owned Sales transaction.
+
+Database:
+- forward migration:
+  supabase/migrations/20260901000000_sprint_3f_wholesale_workflow.sql
+- old migrations changed: NO. Applied migrations 00003-00006 were not modified.
+- lifecycle guard: RLS and triggers require the internal Sales marker, active Owner/Manager
+  authorization, immutable identity/financial fields, and only Wholesale RESERVED to FULFILLED
+  or RESERVED to CANCELLED transitions with matching timestamps.
+- Cashier marker bypass prevented: YES. Capability checks, RLS policies, and trigger guards
+  reject Cashier Wholesale inserts, lifecycle updates, and forged internal markers.
+- direct browser mutation prevented: YES. Order, OrderItem, Payment, and lifecycle mutation
+  policies require the authorized server-side operation context; direct authenticated writes are
+  denied or trigger-rejected.
+- The migration grants only the required orders UPDATE capability to inventory_app for the
+  semantic lifecycle repository path; the immutable lifecycle trigger remains authoritative.
+
+Markers:
+- Sales marker restoration: request.sales_internal_operation is set to the operation namespace
+  inside the caller-owned transaction and restored after successful/domain failure paths; an
+  already-aborted transaction is not queried again.
+- Inventory marker restoration: request.inventory_internal_operation is set for reserve, fulfill,
+  and release and restored under the same transaction-abort rule.
+- same-transaction tests: PASS. PostgreSQL coverage verifies marker restoration, direct RLS and
+  trigger denial, and rollback atomicity using the same transaction context.
+
+Tests included:
+- tests/unit/wholesale-workflow.test.ts
+- tests/integration/wholesale-workflow.integration.test.ts
+- tests/unit/organization-authorization.test.ts
+- tests/integration/organization-bootstrap.integration.test.ts
+- tests/unit/complete-physical-sale.test.ts (SalesRepository compatibility contract update)
+
+Real PostgreSQL integration coverage includes:
+- PAY_NOW, COD, CREDIT_AR, negotiated pricing, manual discounts, selectedPriceTier NULL.
+- Product and Bundle reservations, same-UUID Product plus Bundle identity, exact source linkage,
+  insufficient Available rollback, cross-tenant denial.
+- Idempotency replay/conflict, concurrent identical key, last-Available race, reverse-order
+  Product concurrency.
+- Fulfillment, cancellation, Fulfill/Fulfill, Cancel/Cancel, Fulfill/Cancel, exact movement and
+  reservation math, and Catalog composition changes after reservation.
+- RLS/database defense, Cashier denial, same-transaction marker restoration, and outbox/
+  rollback atomicity.
+
+Catalog Commerce boundary:
+- Catalog Commerce contracts and implementation were unchanged by Sprint 3F.
+- The existing transaction-bound Catalog Commerce reader is used to snapshot Product identity,
+  Bundle identity, Bundle components, and current cost; unchanged Catalog files are excluded.
+
+Latest validation:
+- db reset: PASS. True local reset reapplied the forward migration through
+  20260901000000_sprint_3f_wholesale_workflow.sql.
+- unit: PASS, 22 files, 140 tests.
+- integration: PASS, 13 files, 103 tests.
+- E2E: PASS, 16/16.
+- build: PASS.
+- validate: PASS; lint, typecheck, unit, architecture, integration, and build all passed.
+- audit: PASS, npm audit --omit=dev found 0 vulnerabilities.
+- git diff --check: PASS.
+
+Explicitly absent:
+- Orders UI
+- AddPayment/later collection
+- refunds
+- returns
+- CRM
+- partial fulfillment
+- Wholesale Catalog tier
+- logistics
+- marketplace
+- settlement/accounting
+- credit limits/statements/aging/collections
+
+Architecture Decisions Required:
+NONE
+
+Package collection scope:
+- Collection artifacts are REVIEW-NOTES.txt and sprint-3f-wholesale-review.zip.
+- No production implementation, tests, migrations, dependencies, deployment, or version-control
+  state was changed by the collection task.
+- Do not include node_modules, .next, env files, credentials, database dumps, screenshots,
+  temporary archives, unrelated Sprint 0-2 source, unrelated POS frontend files, or the full
+  repository.

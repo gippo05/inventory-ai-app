@@ -88,6 +88,11 @@ export interface ReservationCreation {
 
 export interface StockReservationRepository extends InventoryRepository {
   findReservationBySource(input: FindReservationBySourceInput): Promise<StockReservationRecord | null>;
+  lockReservationsBySource(input: {
+    readonly businessId: BusinessId;
+    readonly sourceNamespace: string;
+    readonly sourceReference: string;
+  }): Promise<readonly StockReservationRecord[]>;
   createReservation(input: CreateReservationInput): Promise<ReservationCreation>;
   lockReservation(businessId: BusinessId, reservationId: StockReservationId): Promise<StockReservationRecord | null>;
   updateReservationStatus(

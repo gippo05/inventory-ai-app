@@ -287,6 +287,30 @@ export class DrizzleInventoryRepository implements InventoryRepository, Inventor
     }
   }
 
+  async lockReservationsBySource(input: {
+    readonly businessId: string;
+    readonly sourceNamespace: string;
+    readonly sourceReference: string;
+  }): Promise<readonly StockReservationRecord[]> {
+    try {
+      const rows = await this.transaction.query(
+        `select id, business_id, inventory_position_id, product_id, location_id,
+                quantity, source_namespace, source_reference, source_line_reference,
+                status, consumed_stock_movement_id, actor_id
+           from public.stock_reservations
+          where business_id = $1::uuid
+            and source_namespace = $2
+            and source_reference = $3
+          order by product_id, source_line_reference nulls first, id
+          for update`,
+        [input.businessId, input.sourceNamespace, input.sourceReference],
+      );
+      return rows.map(mapReservation);
+    } catch (error) {
+      mapDatabaseError(error);
+    }
+  }
+
   async createReservation(input: CreateReservationInput): Promise<ReservationCreation> {
     try {
       const rows = await this.transaction.query(

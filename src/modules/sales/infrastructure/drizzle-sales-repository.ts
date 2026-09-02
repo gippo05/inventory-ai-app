@@ -3,6 +3,17 @@ import { postgresErrorCode } from "../../../shared/infrastructure/database/postg
 import {
   SalesRepositoryError,
 } from "../application/ports/sales-repository";
+import {
+  FULFILLMENT_STATUSES,
+  PAYMENT_METHODS,
+  PAYMENT_TERMS,
+  SALES_CHANNELS,
+  type Order,
+  type PaymentRecord,
+} from "../domain/entities";
+import { asOrderId, type OrderId } from "../domain/identifiers";
+import type { BusinessId, LocationId } from "../../../shared/primitives/identifiers";
+import { Money } from "../../../shared/primitives/money";
 import type {
   ClaimSalesIdempotencyInput,
   SalesIdempotencyClaim,
@@ -112,12 +123,13 @@ export class DrizzleSalesRepository implements SalesRepository {
              manual_discount_per_unit_minor, manual_discount_per_unit_currency,
              final_unit_price_minor, final_unit_price_currency,
              line_total_minor, line_total_currency,
+             bundle_components_snapshot,
              unit_cost_snapshot_minor, unit_cost_snapshot_currency, created_at
            ) values (
              $1::uuid, $2::uuid, $3::uuid, $4::public.order_item_target_type,
              $5::uuid, $6, $7, $8::bigint, $9::public.price_tier,
              $10::bigint, $11, $12::bigint, $13, $14::bigint, $15,
-             $16::bigint, $17, $18::bigint, $19, $20::timestamptz
+             $16::bigint, $17, $18::jsonb, $19::bigint, $20, $21::timestamptz
            )`,
           [
             item.id,
@@ -137,6 +149,12 @@ export class DrizzleSalesRepository implements SalesRepository {
             item.finalUnitPrice.currency,
             item.lineTotal.minorUnits,
             item.lineTotal.currency,
+            item.bundleComponentsSnapshot === null
+              ? null
+              : JSON.stringify(item.bundleComponentsSnapshot.map((component) => ({
+                productId: component.productId,
+                requiredQuantity: component.requiredQuantity.toString(),
+              }))),
             item.unitCostSnapshot?.minorUnits ?? null,
             item.unitCostSnapshot?.currency ?? null,
             item.createdAt.toISOString(),
@@ -173,6 +191,96 @@ export class DrizzleSalesRepository implements SalesRepository {
           ],
         );
       }
+    } catch (error) {
+      mapDatabaseError(error);
+    }
+  }
+
+  async lockOrderForWholesale(businessId: BusinessId, locationId: LocationId, orderId: OrderId): Promise<Order | null> {
+    try {
+      const rows = await this.transaction.query(
+        `select id, business_id, location_id, channel::text, payment_terms::text,
+                fulfillment_status::text, total_amount_minor, total_amount_currency,
+                created_by, created_at, fulfilled_at
+           from public.orders
+          where id = $1::uuid
+            and business_id = $2::uuid
+            and location_id = $3::uuid
+          for update`,
+        [orderId, businessId, locationId],
+      );
+      return rows[0] ? mapOrder(rows[0]) : null;
+    } catch (error) {
+      mapDatabaseError(error);
+    }
+  }
+
+  async listOrderPayments(businessId: BusinessId, orderId: OrderId): Promise<readonly PaymentRecord[]> {
+    try {
+      const rows = await this.transaction.query(
+        `select method::text, amount_minor, amount_currency, external_reference
+           from public.payments
+          where business_id = $1::uuid and order_id = $2::uuid
+          order by recorded_at, id`,
+        [businessId, orderId],
+      );
+      return rows.map((row) => {
+        const method = asPaymentMethod(asString(row, "method"));
+        return {
+          method,
+          amount: Money.fromMinorUnits(asBigInt(row, "amount_minor"), asString(row, "amount_currency")),
+          externalReference: asNullableString(row, "external_reference"),
+        };
+      });
+    } catch (error) {
+      mapDatabaseError(error);
+    }
+  }
+
+  async markWholesaleFulfilled(
+    businessId: BusinessId,
+    locationId: LocationId,
+    orderId: OrderId,
+    fulfilledAt: Date,
+  ): Promise<void> {
+    try {
+      const rows = await this.transaction.query(
+        `update public.orders
+            set fulfillment_status = 'FULFILLED'::public.order_fulfillment_status,
+                fulfilled_at = $4::timestamptz
+          where id = $1::uuid
+            and business_id = $2::uuid
+            and location_id = $3::uuid
+            and channel = 'WHOLESALE'::public.sales_channel
+            and fulfillment_status = 'RESERVED'::public.order_fulfillment_status
+          returning id`,
+        [orderId, businessId, locationId, fulfilledAt.toISOString()],
+      );
+      if (rows.length !== 1) throw new SalesRepositoryError("INVALID_STATE");
+    } catch (error) {
+      mapDatabaseError(error);
+    }
+  }
+
+  async markWholesaleCancelled(
+    businessId: BusinessId,
+    locationId: LocationId,
+    orderId: OrderId,
+  ): Promise<void> {
+    try {
+      const rows = await this.transaction.query(
+        `update public.orders
+            set fulfillment_status = 'CANCELLED'::public.order_fulfillment_status,
+                fulfilled_at = null
+          where id = $1::uuid
+            and business_id = $2::uuid
+            and location_id = $3::uuid
+            and channel = 'WHOLESALE'::public.sales_channel
+            and fulfillment_status = 'RESERVED'::public.order_fulfillment_status
+          returning id`,
+        [orderId, businessId, locationId],
+      );
+      if (rows.length !== 1) throw new SalesRepositoryError("INVALID_STATE");
     } catch (error) {
       mapDatabaseError(error);
     }
@@ -216,6 +324,65 @@ function asString(row: Record<string, unknown> | undefined, column: string): str
   const value = row?.[column];
   if (typeof value !== "string") throw new SalesRepositoryError("INVALID_STATE");
   return value;
+}
+
+function asNullableString(row: Record<string, unknown>, column: string): string | null {
+  const value = row[column];
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") throw new SalesRepositoryError("INVALID_STATE");
+  return value;
+}
+
+function asBigInt(row: Record<string, unknown>, column: string): bigint {
+  const value = row[column];
+  if (typeof value === "bigint") return value;
+  if (typeof value === "string" || typeof value === "number") return BigInt(value);
+  throw new SalesRepositoryError("INVALID_STATE");
+}
+
+function asDate(row: Record<string, unknown>, column: string): Date {
+  const value = row[column];
+  if (value instanceof Date && !Number.isNaN(value.valueOf())) return value;
+  if (typeof value === "string") {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.valueOf())) return parsed;
+  }
+  throw new SalesRepositoryError("INVALID_STATE");
+}
+
+function asSalesChannel(value: string): Order["channel"] {
+  if ((SALES_CHANNELS as readonly string[]).includes(value)) return value as Order["channel"];
+  throw new SalesRepositoryError("INVALID_STATE");
+}
+
+function asPaymentTerms(value: string): Order["paymentTerms"] {
+  if ((PAYMENT_TERMS as readonly string[]).includes(value)) return value as Order["paymentTerms"];
+  throw new SalesRepositoryError("INVALID_STATE");
+}
+
+function asFulfillmentStatus(value: string): Order["fulfillmentStatus"] {
+  if ((FULFILLMENT_STATUSES as readonly string[]).includes(value)) return value as Order["fulfillmentStatus"];
+  throw new SalesRepositoryError("INVALID_STATE");
+}
+
+function asPaymentMethod(value: string): PaymentRecord["method"] {
+  if ((PAYMENT_METHODS as readonly string[]).includes(value)) return value as PaymentRecord["method"];
+  throw new SalesRepositoryError("INVALID_STATE");
+}
+
+function mapOrder(row: Record<string, unknown>): Order {
+  return {
+    id: asOrderId(asString(row, "id")),
+    businessId: asString(row, "business_id") as BusinessId,
+    locationId: asString(row, "location_id") as LocationId,
+    channel: asSalesChannel(asString(row, "channel")),
+    paymentTerms: asPaymentTerms(asString(row, "payment_terms")),
+    fulfillmentStatus: asFulfillmentStatus(asString(row, "fulfillment_status")),
+    totalAmount: Money.fromMinorUnits(asBigInt(row, "total_amount_minor"), asString(row, "total_amount_currency")),
+    createdBy: asString(row, "created_by"),
+    createdAt: asDate(row, "created_at"),
+    fulfilledAt: row.fulfilled_at === null || row.fulfilled_at === undefined ? null : asDate(row, "fulfilled_at"),
+  };
 }
 
 function mapDatabaseError(error: unknown): never {

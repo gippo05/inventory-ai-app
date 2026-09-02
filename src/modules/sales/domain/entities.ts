@@ -70,6 +70,13 @@ export interface OrderItemSnapshot {
   readonly finalUnitPrice: Money;
   readonly lineTotal: Money;
   readonly unitCostSnapshot: Money | null;
+  /** Historical virtual-bundle composition used to derive reservations. */
+  readonly bundleComponentsSnapshot: readonly BundleComponentSnapshot[] | null;
+}
+
+export interface BundleComponentSnapshot {
+  readonly productId: string;
+  readonly requiredQuantity: bigint;
 }
 
 export interface OrderItem extends OrderItemSnapshot {
@@ -117,6 +124,7 @@ export function calculateOrderItemSnapshot(input: {
   readonly baseUnitPrice: Money;
   readonly manualDiscountPerUnit?: Money | null;
   readonly unitCostSnapshot: Money | null;
+  readonly bundleComponentsSnapshot?: readonly BundleComponentSnapshot[] | null;
 }): OrderItemSnapshot {
   if (input.quantity <= BigInt(0)) throw new SalesDomainError("INVALID_QUANTITY");
   assertOperatingMoney(input.baseUnitPrice);
@@ -128,6 +136,18 @@ export function calculateOrderItemSnapshot(input: {
     throw new SalesDomainError("INVALID_MANUAL_DISCOUNT");
   }
   if (input.unitCostSnapshot !== null) assertOperatingMoney(input.unitCostSnapshot);
+  const bundleComponentsSnapshot = input.bundleComponentsSnapshot ?? null;
+  if (input.targetType === "BUNDLE" && bundleComponentsSnapshot !== null) {
+    if (bundleComponentsSnapshot.length === 0) throw new SalesDomainError("INVALID_ORDER_STATE");
+    for (const component of bundleComponentsSnapshot) {
+      if (!component.productId.trim() || component.requiredQuantity <= BigInt(0)) {
+        throw new SalesDomainError("INVALID_ORDER_STATE");
+      }
+    }
+  }
+  if (input.targetType === "PRODUCT" && bundleComponentsSnapshot !== null) {
+    throw new SalesDomainError("INVALID_ORDER_STATE");
+  }
 
   const finalUnitPrice = input.baseUnitPrice.minus(discount);
   const lineTotal = finalUnitPrice.times(input.quantity);
@@ -136,6 +156,7 @@ export function calculateOrderItemSnapshot(input: {
     manualDiscountPerUnit: discount,
     finalUnitPrice,
     lineTotal,
+    bundleComponentsSnapshot,
   };
 }
 

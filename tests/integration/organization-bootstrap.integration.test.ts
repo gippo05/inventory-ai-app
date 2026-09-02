@@ -229,11 +229,11 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                  'public.bundles'
                ) and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
                or (kind = 'table' and object_name = 'public.catalog_price_history' and privilege_type = 'SELECT')
-                or (kind = 'table' and object_name in (
+               or (kind = 'table' and object_name in (
                   'public.orders',
                   'public.order_items',
                   'public.payments'
-                ) and privilege_type in ('SELECT', 'INSERT'))
+                ) and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
                or (kind = 'function' and object_name in (
                  'current_user_has_active_membership(uuid)',
                  'current_user_has_any_business_role(uuid,business_membership_role[])',
@@ -245,7 +245,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
              ))::int as unexpected
       from direct_grants
     `;
-    expect(directAcl).toEqual([{ total: 63, unexpected: 0 }]);
+    expect(directAcl).toEqual([{ total: 64, unexpected: 0 }]);
 
     const dependencyAllowList = await database().sql`
       select count(*)::int as total,
