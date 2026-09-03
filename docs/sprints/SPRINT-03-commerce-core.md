@@ -90,3 +90,37 @@ product semantics:
 - Cashier results omit `unitCostSnapshot`; internal COGS remains in the
   historical OrderItem snapshot. No POS UI, Wholesale workflow, later payment
   collection, refunds, returns, analytics, or AI was added at this checkpoint.
+
+## Implemented 3G checkpoint
+
+Sprint 3G adds the read-side Orders workspace, the Owner/Manager Wholesale
+workspace, and later actual Payment collection without changing the frozen
+Sales ownership or lifecycle contract:
+
+- `SalesOrderQueryService` owns tenant/location-scoped, server-paginated Order
+  list and detail projections. It requires `VIEW_TRANSACTION_HISTORY` and
+  returns derived paid/outstanding/payment status from immutable actual
+  Payments. Cashier detail projections omit the unit-cost snapshot and expose
+  no cost/COGS/margin data; Owner/Manager may receive the cost-safe projection.
+- Wholesale creation remains the accepted `CreateWholesaleOrder` boundary.
+  The UI keeps only a transient typed `PRODUCT:<id>`/`BUNDLE:<id>` draft,
+  derives exact PHP preview totals for interaction, shows server-projected
+  Product/Bundle Available quantities, and may submit at most one actual
+  initial Payment. Deferred COD/CREDIT_AR terms never create fake Payment
+  rows.
+- The accepted `FulfillWholesaleOrder` and `CancelWholesaleOrder` use cases
+  are exposed as the only lifecycle actions. The UI offers no edit, partial
+  fulfillment, refund, reversal, or shipment-claim behavior.
+- `RecordOrderPayment` is the authoritative later-collection use case. It
+  supports only Owner/Manager, Wholesale COD/CREDIT_AR Orders in RESERVED or
+  FULFILLED state, positive partial/final applied amounts, no overpayment, and
+  immutable actual Payment plus transactional outbox event
+  `sales.order_payment_recorded.v1`. It claims the
+  `sales.record-order-payment` idempotency namespace and serializes competing
+  claims on the parent Order. The database policy/trigger accepts the same
+  trusted marker and leaves direct authenticated Payment insertion closed.
+- Browser actions resolve the authenticated actor and verified Business /
+  Location context on the server; submitted role, channel, fulfillment, price,
+  availability, and payment fields are never trusted as authority. No
+  production deployment, migration execution, commit, or push is part of this
+  checkpoint.

@@ -1,0 +1,319 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import {
+  asBundleId,
+  asProductId,
+  type CatalogRequestSelection,
+} from "../../modules/catalog";
+import {
+  CancelWholesaleOrderError,
+  CreateWholesaleOrderError,
+  FulfillWholesaleOrderError,
+  RecordOrderPaymentError,
+  asOrderId,
+  createSalesRequestRuntime,
+  type CreateWholesaleOrderCommand,
+  type CreateWholesaleOrderPayment,
+  type RecordOrderPaymentCommand,
+} from "../../modules/sales";
+import { Money, V1_OPERATING_CURRENCY, type MoneySnapshot } from "../../shared/primitives/money";
+import { parseCatalogSelection } from "../server/catalog-selection";
+import { createRequestSupabaseClient } from "../server/supabase";
+import {
+  formatOrderMoney,
+  lifecycleErrorMessage,
+  paymentErrorMessage,
+  wholesaleCreateErrorMessage,
+} from "../presentation/orders/orders-presentation";
+import type {
+  OrderMutationState,
+  WholesaleCreateState,
+} from "../presentation/orders/orders-view-model";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const PAYMENT_METHODS = new Set(["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"]);
+const PAYMENT_TERMS = new Set(["PAY_NOW", "COD", "CREDIT_AR"]);
+const TARGET_TYPES = new Set(["PRODUCT", "BUNDLE"]);
+
+class OrdersInputError extends Error {
+  constructor(readonly code: string = "INVALID_STATE") {
+    super("The Orders action payload is invalid.");
+    this.name = "OrdersInputError";
+  }
+}
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new OrdersInputError();
+  return value as Record<string, unknown>;
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function selection(value: CatalogRequestSelection): CatalogRequestSelection {
+  const candidate = value as unknown as Record<string, unknown>;
+  const parsed = parseCatalogSelection({ businessId: text(candidate.businessId), locationId: text(candidate.locationId) });
+  if (!parsed.ok) throw new OrdersInputError();
+  return parsed.selection;
+}
+
+function parsePayload(formData: FormData): unknown {
+  const raw = formData.get("payload");
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 100_000) throw new OrdersInputError();
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    throw new OrdersInputError();
+  }
+}
+
+function money(value: unknown): Money {
+  const candidate = record(value);
+  const minorUnits = text(candidate.minorUnits);
+  const currency = text(candidate.currency);
+  if (!/^-?\d+$/.test(minorUnits) || currency !== V1_OPERATING_CURRENCY) throw new OrdersInputError("INVALID_CURRENCY");
+  try {
+    return Money.fromSnapshot({ minorUnits, currency: currency as MoneySnapshot["currency"] });
+  } catch {
+    throw new OrdersInputError("INVALID_CURRENCY");
+  }
+}
+
+function positiveQuantity(value: unknown): bigint {
+  const raw = text(value);
+  if (!/^[1-9]\d*$/.test(raw)) throw new OrdersInputError("INVALID_QUANTITY");
+  try {
+    const parsed = BigInt(raw);
+    if (parsed <= BigInt(0)) throw new OrdersInputError("INVALID_QUANTITY");
+    return parsed;
+  } catch (error) {
+    if (error instanceof OrdersInputError) throw error;
+    throw new OrdersInputError("INVALID_QUANTITY");
+  }
+}
+
+function targetId(value: unknown): string {
+  const result = text(value);
+  if (!UUID_PATTERN.test(result)) throw new OrdersInputError("TARGET_NOT_FOUND");
+  return result;
+}
+
+function parseWholesaleCommand(payload: unknown): CreateWholesaleOrderCommand {
+  const candidate = record(payload);
+  const idempotencyKey = text(candidate.idempotencyKey);
+  const paymentTerms = text(candidate.paymentTerms);
+  if (!idempotencyKey || idempotencyKey.length > 200) throw new OrdersInputError();
+  if (!PAYMENT_TERMS.has(paymentTerms)) throw new OrdersInputError("INVALID_PAYMENT_TERMS");
+  if (!Array.isArray(candidate.lines) || candidate.lines.length === 0 || candidate.lines.length > 100) {
+    throw new OrdersInputError("EMPTY_ORDER");
+  }
+  const lines = candidate.lines.map((value) => {
+    const line = record(value);
+    const rawTargetType = text(line.targetType);
+    if (!TARGET_TYPES.has(rawTargetType)) throw new OrdersInputError("TARGET_NOT_FOUND");
+    const id = targetId(line.targetId);
+    const rawDiscount = line.manualDiscountPerUnit;
+    return {
+      targetType: rawTargetType,
+      targetId: rawTargetType === "PRODUCT" ? asProductId(id) : asBundleId(id),
+      quantity: positiveQuantity(line.quantity),
+      negotiatedBaseUnitPrice: money(line.negotiatedBaseUnitPrice),
+      manualDiscountPerUnit: rawDiscount === null || rawDiscount === undefined ? null : money(rawDiscount),
+    } as CreateWholesaleOrderCommand["lines"][number];
+  });
+
+  if (!Array.isArray(candidate.payments) || candidate.payments.length > 1) throw new OrdersInputError("INVALID_STATE");
+  const payments = candidate.payments.map((value) => {
+    const payment = record(value);
+    const method = text(payment.method);
+    if (!PAYMENT_METHODS.has(method)) throw new OrdersInputError("INVALID_PAYMENT_METHOD");
+    const rawReference = payment.externalReference;
+    const externalReference = rawReference === null || rawReference === undefined ? null : text(rawReference);
+    if (externalReference !== null && externalReference.length > 200) throw new OrdersInputError();
+    return {
+      method,
+      amount: money(payment.amount),
+      externalReference: externalReference || null,
+    } as CreateWholesaleOrderPayment;
+  });
+  return { idempotencyKey, paymentTerms: paymentTerms as CreateWholesaleOrderCommand["paymentTerms"], lines, payments };
+}
+
+function parseLifecyclePayload(payload: unknown): { readonly orderId: ReturnType<typeof asOrderId>; readonly idempotencyKey: string } {
+  const candidate = record(payload);
+  const orderId = text(candidate.orderId);
+  const idempotencyKey = text(candidate.idempotencyKey);
+  if (!UUID_PATTERN.test(orderId) || !idempotencyKey || idempotencyKey.length > 200) throw new OrdersInputError();
+  return { orderId: asOrderId(orderId), idempotencyKey };
+}
+
+function parsePaymentPayload(payload: unknown): RecordOrderPaymentCommand {
+  const candidate = record(payload);
+  const orderId = text(candidate.orderId);
+  const idempotencyKey = text(candidate.idempotencyKey);
+  const method = text(candidate.method);
+  const rawReference = candidate.externalReference;
+  const externalReference = rawReference === null || rawReference === undefined ? null : text(rawReference);
+  if (!UUID_PATTERN.test(orderId) || !idempotencyKey || idempotencyKey.length > 200) throw new OrdersInputError();
+  if (!PAYMENT_METHODS.has(method)) throw new OrdersInputError("INVALID_PAYMENT_METHOD");
+  if (externalReference !== null && externalReference.length > 200) throw new OrdersInputError();
+  return {
+    orderId: asOrderId(orderId),
+    idempotencyKey,
+    method: method as RecordOrderPaymentCommand["method"],
+    amount: money(candidate.amount),
+    externalReference: externalReference || null,
+  };
+}
+
+function wholesaleFailure(error: unknown): WholesaleCreateState {
+  const code = error instanceof CreateWholesaleOrderError
+    ? error.code
+    : error instanceof OrdersInputError
+      ? error.code
+      : "PERSISTENCE_FAILED";
+  return { status: "ERROR", code, message: wholesaleCreateErrorMessage(code) };
+}
+
+function lifecycleFailure(error: unknown, action: "FULFILL" | "CANCEL"): OrderMutationState {
+  const code = error instanceof FulfillWholesaleOrderError || error instanceof CancelWholesaleOrderError
+    ? error.code
+    : error instanceof OrdersInputError
+      ? error.code
+      : "PERSISTENCE_FAILED";
+  return { status: "ERROR", code, message: lifecycleErrorMessage(code, action) };
+}
+
+function paymentFailure(error: unknown): OrderMutationState {
+  const code = error instanceof RecordOrderPaymentError
+    ? error.code
+    : error instanceof OrdersInputError
+      ? error.code
+      : "PERSISTENCE_FAILED";
+  return { status: "ERROR", code, message: paymentErrorMessage(code) };
+}
+
+export async function createWholesaleOrderAction(
+  verifiedSelection: CatalogRequestSelection,
+  _previous: WholesaleCreateState,
+  formData: FormData,
+): Promise<WholesaleCreateState> {
+  let runtime: Awaited<ReturnType<typeof createSalesRequestRuntime>> | undefined;
+  try {
+    const selected = selection(verifiedSelection);
+    const command = parseWholesaleCommand(parsePayload(formData));
+    const supabase = await createRequestSupabaseClient();
+    runtime = await createSalesRequestRuntime(supabase, selected);
+    const result = await runtime.createWholesaleOrder.execute(command);
+    try {
+      revalidatePath("/orders");
+      revalidatePath("/orders/new");
+      revalidatePath("/inventory");
+    } catch {
+      // The transaction has already committed; cache invalidation is best-effort.
+    }
+    return { status: "SUCCESS", orderId: result.orderId, message: "Wholesale Order reserved. Review the Order detail for the next legal action." };
+  } catch (error) {
+    return wholesaleFailure(error);
+  } finally {
+    try {
+      await runtime?.close();
+    } catch {
+      // Cleanup must not replace the safe action result.
+    }
+  }
+}
+
+export async function fulfillWholesaleOrderAction(
+  verifiedSelection: CatalogRequestSelection,
+  _previous: OrderMutationState,
+  formData: FormData,
+): Promise<OrderMutationState> {
+  let runtime: Awaited<ReturnType<typeof createSalesRequestRuntime>> | undefined;
+  try {
+    const selected = selection(verifiedSelection);
+    const command = parseLifecyclePayload(parsePayload(formData));
+    const supabase = await createRequestSupabaseClient();
+    runtime = await createSalesRequestRuntime(supabase, selected);
+    await runtime.fulfillWholesaleOrder.execute(command);
+    try {
+      revalidatePath("/orders");
+      revalidatePath(`/orders/${command.orderId}`);
+      revalidatePath("/inventory");
+    } catch {
+      // Cache invalidation is best-effort after the committed transition.
+    }
+    return { status: "SUCCESS", message: "Wholesale Order fulfilled and its reservation was consumed." };
+  } catch (error) {
+    return lifecycleFailure(error, "FULFILL");
+  } finally {
+    try {
+      await runtime?.close();
+    } catch {
+      // Cleanup must not replace the safe action result.
+    }
+  }
+}
+
+export async function cancelWholesaleOrderAction(
+  verifiedSelection: CatalogRequestSelection,
+  _previous: OrderMutationState,
+  formData: FormData,
+): Promise<OrderMutationState> {
+  let runtime: Awaited<ReturnType<typeof createSalesRequestRuntime>> | undefined;
+  try {
+    const selected = selection(verifiedSelection);
+    const command = parseLifecyclePayload(parsePayload(formData));
+    const supabase = await createRequestSupabaseClient();
+    runtime = await createSalesRequestRuntime(supabase, selected);
+    await runtime.cancelWholesaleOrder.execute(command);
+    try {
+      revalidatePath("/orders");
+      revalidatePath(`/orders/${command.orderId}`);
+      revalidatePath("/inventory");
+    } catch {
+      // Cache invalidation is best-effort after the committed transition.
+    }
+    return { status: "SUCCESS", message: "Wholesale Order cancelled and its reservation was released." };
+  } catch (error) {
+    return lifecycleFailure(error, "CANCEL");
+  } finally {
+    try {
+      await runtime?.close();
+    } catch {
+      // Cleanup must not replace the safe action result.
+    }
+  }
+}
+
+export async function recordOrderPaymentAction(
+  verifiedSelection: CatalogRequestSelection,
+  _previous: OrderMutationState,
+  formData: FormData,
+): Promise<OrderMutationState> {
+  let runtime: Awaited<ReturnType<typeof createSalesRequestRuntime>> | undefined;
+  try {
+    const selected = selection(verifiedSelection);
+    const command = parsePaymentPayload(parsePayload(formData));
+    const supabase = await createRequestSupabaseClient();
+    runtime = await createSalesRequestRuntime(supabase, selected);
+    const result = await runtime.recordOrderPayment.execute(command);
+    try {
+      revalidatePath("/orders");
+      revalidatePath(`/orders/${command.orderId}`);
+    } catch {
+      // Cache invalidation is best-effort after the committed payment.
+    }
+    return { status: "SUCCESS", message: `Payment recorded. Outstanding balance: ${formatOrderMoney(result.outstandingAmount.toSnapshot())}.` };
+  } catch (error) {
+    return paymentFailure(error);
+  } finally {
+    try {
+      await runtime?.close();
+    } catch {
+      // Cleanup must not replace the safe action result.
+    }
+  }
+}

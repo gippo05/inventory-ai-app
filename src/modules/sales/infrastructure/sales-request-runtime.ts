@@ -23,7 +23,10 @@ import {
   CancelWholesaleOrder,
   FulfillWholesaleOrder,
 } from "../application/commands/wholesale-order-lifecycle";
+import { RecordOrderPayment } from "../application/commands/record-order-payment";
+import { SalesOrderQueryService } from "../application/queries/order-queries";
 import { DrizzleSalesRepositoryFactory } from "./drizzle-sales-repository";
+import { DrizzleSalesQueryRepositoryFactory } from "./drizzle-sales-query-repository";
 
 export interface SalesRequestSelection {
   readonly businessId: BusinessId;
@@ -35,6 +38,8 @@ export interface SalesRequestRuntime {
   readonly createWholesaleOrder: CreateWholesaleOrder;
   readonly fulfillWholesaleOrder: FulfillWholesaleOrder;
   readonly cancelWholesaleOrder: CancelWholesaleOrder;
+  readonly recordOrderPayment: RecordOrderPayment;
+  readonly orders: SalesOrderQueryService;
   getExecutionContext(): Promise<ExecutionContext>;
   close(): Promise<void>;
 }
@@ -64,33 +69,45 @@ export async function createSalesRequestRuntime(
   const wholesaleInventoryWriterFactory = new TransactionBoundWholesaleInventoryCommerceWriterFactory(
     new DrizzleInventoryRepositoryFactory(),
   );
+  const salesRepositoryFactory = new DrizzleSalesRepositoryFactory();
+  const salesQueryRepositoryFactory = new DrizzleSalesQueryRepositoryFactory();
 
   return {
     completePhysicalSale: new CompletePhysicalSale(
       { getExecutionContext },
       transactions,
-      new DrizzleSalesRepositoryFactory(),
+      salesRepositoryFactory,
       catalogReaderFactory,
       inventoryWriterFactory,
     ),
     createWholesaleOrder: new CreateWholesaleOrder(
       { getExecutionContext },
       transactions,
-      new DrizzleSalesRepositoryFactory(),
+      salesRepositoryFactory,
       catalogReaderFactory,
       wholesaleInventoryWriterFactory,
     ),
     fulfillWholesaleOrder: new FulfillWholesaleOrder(
       { getExecutionContext },
       transactions,
-      new DrizzleSalesRepositoryFactory(),
+      salesRepositoryFactory,
       wholesaleInventoryWriterFactory,
     ),
     cancelWholesaleOrder: new CancelWholesaleOrder(
       { getExecutionContext },
       transactions,
-      new DrizzleSalesRepositoryFactory(),
+      salesRepositoryFactory,
       wholesaleInventoryWriterFactory,
+    ),
+    recordOrderPayment: new RecordOrderPayment(
+      { getExecutionContext },
+      transactions,
+      salesRepositoryFactory,
+    ),
+    orders: new SalesOrderQueryService(
+      { getExecutionContext },
+      transactions,
+      salesQueryRepositoryFactory,
     ),
     getExecutionContext,
     close: () => connection.close(),

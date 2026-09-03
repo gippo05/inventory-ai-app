@@ -7,6 +7,8 @@ import {
   CreateWholesaleOrderError,
   FulfillWholesaleOrder,
   FulfillWholesaleOrderError,
+  RecordOrderPayment,
+  RecordOrderPaymentError,
   type CancelWholesaleOrderCommand,
   type CreateWholesaleOrderCommand,
   type FulfillWholesaleOrderCommand,
@@ -240,7 +242,7 @@ function salesService(
   sales: FakeSalesRepository,
   inventory: FakeWholesaleInventoryWriter,
   transactions = new FakeTransactionManager(),
-): { create: CreateWholesaleOrder; fulfill: FulfillWholesaleOrder; cancel: CancelWholesaleOrder; transactions: FakeTransactionManager } {
+): { create: CreateWholesaleOrder; fulfill: FulfillWholesaleOrder; cancel: CancelWholesaleOrder; record: RecordOrderPayment; transactions: FakeTransactionManager } {
   const { product, bundle } = targets();
   const readers: CatalogCommerceReaderFactory = { forTransaction: () => new FakeCatalogReader(product, bundle) };
   const repositories: SalesRepositoryFactory = { forTransaction: () => sales };
@@ -250,6 +252,7 @@ function salesService(
     create: new CreateWholesaleOrder(contexts, transactions, repositories, readers, inventoryWriters, fixedClock),
     fulfill: new FulfillWholesaleOrder(contexts, transactions, repositories, inventoryWriters, fixedClock),
     cancel: new CancelWholesaleOrder(contexts, transactions, repositories, inventoryWriters, fixedClock),
+    record: new RecordOrderPayment(contexts, transactions, repositories, fixedClock),
     transactions,
   };
 }
@@ -415,5 +418,69 @@ describe("FulfillWholesaleOrder and CancelWholesaleOrder", () => {
 
     expect(second).toEqual(first);
     expect(inventory.fulfillments).toHaveLength(1);
+  });
+});
+
+describe("RecordOrderPayment", () => {
+  it("records a partial then final actual Payment and derives the balance", async () => {
+    const sales = new FakeSalesRepository();
+    const inventory = new FakeWholesaleInventoryWriter();
+    const orderId = seedOrder(sales, "RESERVED");
+    const { record } = salesService("MANAGER", sales, inventory);
+
+    const partial = await record.execute({ orderId, idempotencyKey: "payment-partial", method: "CASH", amount: php(700), externalReference: "receipt-700" });
+    expect(partial).toMatchObject({ paymentTerms: "COD", fulfillmentStatus: "RESERVED", paidAmount: php(700), outstandingAmount: php(300), paymentStatus: "PARTIALLY_PAID" });
+    const final = await record.execute({ orderId, idempotencyKey: "payment-final", method: "BANK_TRANSFER", amount: php(300), externalReference: "bank-300" });
+    expect(final).toMatchObject({ paidAmount: php(1000), outstandingAmount: php(0), paymentStatus: "PAID" });
+    expect(sales.payments).toHaveLength(2);
+    expect(sales.outbox.map((event) => event.eventType)).toEqual(["sales.order_payment_recorded.v1", "sales.order_payment_recorded.v1"]);
+    expect(sales.outbox[0]?.operationNamespace).toBe("sales.record-order-payment");
+  });
+
+  it("denies Cashier access and rejects ineligible Orders without effects", async () => {
+    const cashierSales = new FakeSalesRepository();
+    const cashierInventory = new FakeWholesaleInventoryWriter();
+    const cashierOrderId = seedOrder(cashierSales);
+    await expect(salesService("CASHIER", cashierSales, cashierInventory).record.execute({ orderId: cashierOrderId, idempotencyKey: "cashier-payment", method: "CASH", amount: php(100) })).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    expect(cashierSales.payments).toHaveLength(0);
+
+    const payNowSales = new FakeSalesRepository();
+    const payNowOrderId = seedOrder(payNowSales);
+    const payNow = payNowSales.orders[0]!;
+    payNowSales.orders[0] = { ...payNow, paymentTerms: "PAY_NOW" };
+    await expect(salesService("MANAGER", payNowSales, new FakeWholesaleInventoryWriter()).record.execute({ orderId: payNowOrderId, idempotencyKey: "pay-now-payment", method: "CASH", amount: php(100) })).rejects.toMatchObject({ code: "INVALID_PAYMENT_TERMS" });
+
+    const cancelledSales = new FakeSalesRepository();
+    const cancelledOrderId = seedOrder(cancelledSales, "CANCELLED");
+    await expect(salesService("MANAGER", cancelledSales, new FakeWholesaleInventoryWriter()).record.execute({ orderId: cancelledOrderId, idempotencyKey: "cancelled-payment", method: "CASH", amount: php(100) })).rejects.toMatchObject({ code: "INVALID_FULFILLMENT_STATE" });
+  });
+
+  it("rejects zero, overpay, and already-paid claims while restoring the marker", async () => {
+    const sales = new FakeSalesRepository();
+    const inventory = new FakeWholesaleInventoryWriter();
+    const orderId = seedOrder(sales, "RESERVED", 1000);
+    const { record, transactions } = salesService("OWNER", sales, inventory);
+    await expect(record.execute({ orderId, idempotencyKey: "already-paid", method: "CASH", amount: php(1) })).rejects.toMatchObject({ code: "INVALID_PAYMENT_AMOUNT" });
+    expect(sales.payments).toHaveLength(1);
+    expect(transactions.transaction.salesMarker).toBe("");
+
+    const secondSales = new FakeSalesRepository();
+    const secondOrderId = seedOrder(secondSales);
+    const second = salesService("OWNER", secondSales, new FakeWholesaleInventoryWriter()).record;
+    await expect(second.execute({ orderId: secondOrderId, idempotencyKey: "zero", method: "CASH", amount: php(0) })).rejects.toMatchObject({ code: "INVALID_PAYMENT_AMOUNT" });
+    await expect(second.execute({ orderId: secondOrderId, idempotencyKey: "overpay", method: "CASH", amount: php(1001) })).rejects.toMatchObject({ code: "OVERPAYMENT_NOT_SUPPORTED" });
+    expect(secondSales.payments).toHaveLength(0);
+  });
+
+  it("replays an identical idempotency key without appending another Payment", async () => {
+    const sales = new FakeSalesRepository();
+    const orderId = seedOrder(sales);
+    const { record } = salesService("MANAGER", sales, new FakeWholesaleInventoryWriter());
+    const command = { orderId, idempotencyKey: "payment-replay", method: "GCASH" as const, amount: php(400), externalReference: "same" };
+    const first = await record.execute(command);
+    const replay = await record.execute(command);
+    expect(replay).toEqual(first);
+    expect(sales.payments).toHaveLength(1);
+    await expect(record.execute({ ...command, amount: php(401) })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
   });
 });

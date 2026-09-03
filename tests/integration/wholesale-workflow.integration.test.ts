@@ -7,6 +7,9 @@ import {
   FulfillWholesaleOrder,
   CompletePhysicalSale,
   DrizzleSalesRepositoryFactory,
+  DrizzleSalesQueryRepositoryFactory,
+  RecordOrderPayment,
+  SalesOrderQueryService,
   type CancelWholesaleOrderCommand,
   type CreateWholesaleOrderCommand,
   type FulfillWholesaleOrderCommand,
@@ -73,9 +76,12 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
     };
   }
 
-  function services(role: "OWNER" | "MANAGER" | "CASHIER" = "MANAGER") {
+  function services(
+    role: "OWNER" | "MANAGER" | "CASHIER" = "MANAGER",
+    selectedContext: ExecutionContext = context(role),
+  ) {
     const transactions = new DrizzleTransactionManager(runtimeDatabase());
-    const contexts = { getExecutionContext: async () => context(role) };
+    const contexts = { getExecutionContext: async () => selectedContext };
     const salesRepositories = new DrizzleSalesRepositoryFactory();
     const catalogReaders = new TransactionBoundCatalogCommerceReaderFactory(new DrizzleCatalogRepositoryFactory());
     const wholesaleInventoryWriters = new TransactionBoundWholesaleInventoryCommerceWriterFactory(
@@ -100,6 +106,16 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
         transactions,
         salesRepositories,
         wholesaleInventoryWriters,
+      ),
+      record: new RecordOrderPayment(
+        contexts,
+        transactions,
+        salesRepositories,
+      ),
+      queries: new SalesOrderQueryService(
+        contexts,
+        transactions,
+        new DrizzleSalesQueryRepositoryFactory(),
       ),
     };
   }
@@ -396,6 +412,43 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
     ]);
     expect((await stock(productA)).reserved).toBe("3");
     expect((await database().sql`select count(*)::int as count from public.stock_movements where business_id = ${businessId}::uuid and movement_type::text = 'SALE_SHIPMENT'`)[0]?.count).toBe(0);
+  });
+
+  it("provides server-paginated derived Order reads with role-safe cost projection", async () => {
+    await receive(productA, 2);
+    const created = await services("MANAGER").create.execute(createCommand({
+      idempotencyKey: "order-query-projection",
+      paymentTerms: "COD",
+      lines: [productLine(productA, BigInt(1), 1234, 34)],
+      payments: [],
+    }));
+
+    const page = await services("CASHIER").queries.listOrders({
+      businessId,
+      locationId,
+      page: 1,
+      pageSize: 1,
+      filters: {
+        search: created.orderId,
+        channel: "WHOLESALE",
+        paymentStatus: "UNPAID",
+      },
+    });
+    expect(page).toMatchObject({ page: 1, pageSize: 1, totalRows: 1, hasNextPage: false });
+    expect(page.rows[0]).toMatchObject({
+      id: created.orderId,
+      paymentStatus: "UNPAID",
+      totalAmount: php(1200),
+      paidAmount: php(0),
+      outstandingAmount: php(1200),
+    });
+
+    const ownerDetail = await services("OWNER").queries.getOrderDetail({ businessId, locationId, orderId: created.orderId });
+    const cashierDetail = await services("CASHIER").queries.getOrderDetail({ businessId, locationId, orderId: created.orderId });
+    expect(ownerDetail.canViewCost).toBe(true);
+    expect(ownerDetail.items[0]?.unitCostSnapshot).toEqual(php(600));
+    expect(cashierDetail.canViewCost).toBe(false);
+    expect(cashierDetail.items[0]?.unitCostSnapshot).toBeNull();
   });
 
   it("supports COD and CREDIT_AR with no fake deferred Payment rows and partial actual payment", async () => {
@@ -847,5 +900,87 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
       );
       expect(marker[0]?.value ?? "").toBe("");
     });
+  });
+
+  it("records partial and final later Payments as immutable actual money", async () => {
+    await receive(productA, 3);
+    const created = await services("MANAGER").create.execute(createCommand({ idempotencyKey: "payment-flow-create", paymentTerms: "CREDIT_AR", payments: [] }));
+    const partial = await services("MANAGER").record.execute({ orderId: created.orderId, idempotencyKey: "payment-flow-partial", method: "CASH", amount: php(700), externalReference: "receipt-700" });
+    expect(partial).toMatchObject({ paymentTerms: "CREDIT_AR", paymentStatus: "PARTIALLY_PAID", paidAmount: php(700), outstandingAmount: php(300) });
+    const final = await services("MANAGER").record.execute({ orderId: created.orderId, idempotencyKey: "payment-flow-final", method: "BANK_TRANSFER", amount: php(300), externalReference: "bank-300" });
+    expect(final).toMatchObject({ paymentStatus: "PAID", paidAmount: php(1000), outstandingAmount: php(0) });
+    const rows = await database().sql`
+      select (select count(*)::int from public.payments where order_id = ${created.orderId}::uuid) as payments,
+             (select count(*)::int from public.payments where order_id = ${created.orderId}::uuid and method::text in ('COD', 'CREDIT_AR')) as fake_deferred,
+             (select count(*)::int from public.outbox_events where aggregate_id = ${created.orderId}::uuid and operation_namespace = 'sales.record-order-payment') as payment_events
+    `;
+    expect(rows[0]).toMatchObject({ payments: 2, fake_deferred: 0, payment_events: 2 });
+  });
+
+  it("serializes two competing 700-minor-unit claims so only one can win", async () => {
+    await receive(productA, 2);
+    const created = await services("OWNER").create.execute(createCommand({ idempotencyKey: "payment-race-create", paymentTerms: "COD", payments: [] }));
+    const results = await Promise.allSettled([
+      services("OWNER").record.execute({ orderId: created.orderId, idempotencyKey: "payment-race-a", method: "CASH", amount: php(700) }),
+      services("OWNER").record.execute({ orderId: created.orderId, idempotencyKey: "payment-race-b", method: "CASH", amount: php(700) }),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect((await database().sql`select count(*)::int as count from public.payments where order_id = ${created.orderId}`)[0]?.count).toBe(1);
+    expect((await database().sql`select sum(amount_minor)::bigint as paid from public.payments where order_id = ${created.orderId}`)[0]?.paid).toBe("700");
+    expect((await database().sql`select count(*)::int as count from public.outbox_events where aggregate_id = ${created.orderId} and event_type = 'sales.order_payment_recorded.v1'`)[0]?.count).toBe(1);
+  });
+
+  it("collapses concurrent identical later Payment requests to one immutable row", async () => {
+    await receive(productA, 2);
+    const created = await services("MANAGER").create.execute(createCommand({ idempotencyKey: "same-payment-create", paymentTerms: "COD", payments: [] }));
+    const command = { orderId: created.orderId, idempotencyKey: "same-payment-key", method: "GCASH" as const, amount: php(400), externalReference: "same-reference" };
+    const results = await Promise.all([
+      services("MANAGER").record.execute(command),
+      services("MANAGER").record.execute(command),
+    ]);
+    expect(results[0]).toEqual(results[1]);
+    expect((await database().sql`select count(*)::int as count from public.payments where order_id = ${created.orderId}`)[0]?.count).toBe(1);
+    expect((await database().sql`select count(*)::int as count from public.idempotency_records where business_id = ${businessId}::uuid and operation_namespace = 'sales.record-order-payment'`)[0]?.count).toBe(1);
+  });
+
+  it("rolls back an overpay claim and keeps direct authenticated Payment insertion closed", async () => {
+    await receive(productA, 2);
+    const created = await services("OWNER").create.execute(createCommand({ idempotencyKey: "payment-rollback-create", paymentTerms: "COD", payments: [] }));
+    await expect(services("OWNER").record.execute({ orderId: created.orderId, idempotencyKey: "payment-overpay", method: "CASH", amount: php(1001) })).rejects.toMatchObject({ code: "OVERPAYMENT_NOT_SUPPORTED" });
+    expect(await database().sql`select count(*)::int as count from public.payments where order_id = ${created.orderId}`.then((rows) => rows[0]?.count)).toBe(0);
+    expect(await database().sql`select count(*)::int as count from public.idempotency_records where operation_namespace = 'sales.record-order-payment' and idempotency_key = 'payment-overpay'`.then((rows) => rows[0]?.count)).toBe(0);
+    const acl = await database().sql`
+      select has_table_privilege('authenticated', 'public.payments', 'INSERT') as payments_insert,
+             has_table_privilege('authenticated', 'public.orders', 'SELECT') as orders_select
+    `;
+    expect(acl).toEqual([{ payments_insert: false, orders_select: false }]);
+
+    await expect(runtimeDatabase().sql.begin(async (client) => {
+      await client.unsafe("set local role inventory_app");
+      await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [ownerActor]);
+      await client.unsafe("select set_config('request.sales_internal_operation', 'sales.record-order-payment', true)");
+      await client.unsafe(
+        `update public.orders
+            set fulfilled_at = fulfilled_at
+          where id = $1::uuid and business_id = $2::uuid`,
+        [created.orderId, businessId],
+      );
+    })).rejects.toThrow();
+  });
+
+  it("keeps later payment collection tenant and role scoped", async () => {
+    await receive(productA, 2);
+    const created = await services("MANAGER").create.execute(createCommand({ idempotencyKey: "payment-scope-create", paymentTerms: "COD", payments: [] }));
+    await expect(services("CASHIER").record.execute({ orderId: created.orderId, idempotencyKey: "cashier-later-payment", method: "CASH", amount: php(100) })).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    const foreignContext: ExecutionContext = {
+      actorId: managerActor,
+      businessId: asBusinessId(tenantBId),
+      locationId: asLocationId(tenantBLocationId),
+      membershipId: asMembershipId(tenantBId),
+      role: "OWNER",
+    };
+    await expect(services("OWNER", foreignContext).record.execute({ orderId: created.orderId, idempotencyKey: "wrong-tenant-payment", method: "CASH", amount: php(100) })).rejects.toMatchObject({ code: "ORDER_NOT_FOUND" });
+    expect((await database().sql`select count(*)::int as count from public.payments where order_id = ${created.orderId}`)[0]?.count).toBe(0);
   });
 });

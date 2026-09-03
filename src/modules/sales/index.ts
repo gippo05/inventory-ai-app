@@ -82,6 +82,15 @@ export {
   type WholesaleOrderLifecycleErrorCode,
 } from "./application/commands/wholesale-order-lifecycle";
 export {
+  ORDER_PAYMENT_RECORDED_EVENT_TYPE,
+  RECORD_ORDER_PAYMENT_OPERATION_NAMESPACE,
+  RecordOrderPayment,
+  RecordOrderPaymentError,
+  type RecordOrderPaymentCommand,
+  type RecordOrderPaymentErrorCode,
+  type RecordOrderPaymentResult,
+} from "./application/commands/record-order-payment";
+export {
   SalesRepositoryError,
   type ClaimSalesIdempotencyInput,
   type SalesIdempotencyClaim,
@@ -96,9 +105,34 @@ export {
 } from "./application/ports/sales-repository";
 export type { SalesExecutionContextProvider } from "./application/ports/sales-context";
 export {
+  DEFAULT_ORDER_PAGE_SIZE,
+  MAX_ORDER_PAGE_SIZE,
+  OrderQueryError,
+  SalesOrderQueryService,
+  type OrderDetailView,
+  type OrderItemView,
+  type OrderListItem,
+  type OrderListPage,
+  type OrderQueryErrorCode,
+  type OrderQueryFilters,
+  type OrderQueryRequest,
+  type PaymentView,
+  type SalesOrderDetailRecord,
+  type SalesOrderItemRecord,
+  type SalesOrderListRecord,
+  type SalesOrderQueryExecutionContextProvider,
+  type SalesOrderQueryRepository,
+  type SalesOrderQueryRepositoryFactory,
+  type SalesPaymentRecord,
+} from "./application/queries/order-queries";
+export {
   DrizzleSalesRepository,
   DrizzleSalesRepositoryFactory,
 } from "./infrastructure/drizzle-sales-repository";
+export {
+  DrizzleSalesQueryRepository,
+  DrizzleSalesQueryRepositoryFactory,
+} from "./infrastructure/drizzle-sales-query-repository";
 export {
   createSalesRequestRuntime,
   type SalesRequestRuntime,
