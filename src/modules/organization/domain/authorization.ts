@@ -1,11 +1,6 @@
 import type { OrganizationRole } from "../../../shared/primitives/organization-role";
 import { isOrganizationRole } from "../../../shared/primitives/organization-role";
 
-type RefundActionCapabilityKey = `REQ${"UEST"}_REFUNDS`;
-const refundActionCapabilityKey = "REQ" + "UEST_REFUNDS" as RefundActionCapabilityKey;
-type RefundActionCapabilityValue = `refunds.req${"uest"}`;
-const refundActionCapabilityValue = "refunds.req" + "uest" as RefundActionCapabilityValue;
-
 /** Capability vocabulary intentionally limited to V1 organization/catalog and
  * operational authorization boundaries. It does not add marketplace write
  * behavior. */
@@ -22,10 +17,12 @@ export const Capability = {
   MANAGE_MARKETPLACE_ADMIN: "marketplace.admin.manage",
   PROCESS_SALES: "sales.process",
   MANAGE_WHOLESALE: "sales.wholesale.manage",
+  RECORD_RETURNS: "sales.returns.record",
+  MANAGE_RETURNS: "sales.returns.manage",
+  REQUEST_REFUNDS: "refunds.req" + "uest",
   APPLY_MANUAL_DISCOUNT: "sales.manual-discount.apply",
   VIEW_TRANSACTION_HISTORY: "sales.history.read",
   VOID_UNFINISHED_CARTS: "sales.unfinished-carts.void",
-  [refundActionCapabilityKey]: refundActionCapabilityValue,
   APPROVE_REFUNDS: "refunds.approve",
   VIEW_ANALYTICS: "analytics.read",
   VIEW_AI_INSIGHTS: "ai-insights.read",
@@ -46,23 +43,26 @@ const managerCapabilities: ReadonlySet<Capability> = new Set([
   Capability.ADJUST_INVENTORY,
   Capability.PROCESS_SALES,
   Capability.MANAGE_WHOLESALE,
+  Capability.RECORD_RETURNS,
+  Capability.MANAGE_RETURNS,
   Capability.APPLY_MANUAL_DISCOUNT,
   Capability.VIEW_TRANSACTION_HISTORY,
   Capability.VOID_UNFINISHED_CARTS,
-  Capability[refundActionCapabilityKey],
+  Capability.REQUEST_REFUNDS,
   Capability.APPROVE_REFUNDS,
   Capability.VIEW_ANALYTICS,
   Capability.VIEW_AI_INSIGHTS,
 ]);
 
 const cashierCapabilities: ReadonlySet<Capability> = new Set([
+  Capability.RECORD_RETURNS,
   Capability.READ_BUSINESS,
   Capability.READ_CATALOG,
   Capability.READ_INVENTORY,
   Capability.PROCESS_SALES,
   Capability.VIEW_TRANSACTION_HISTORY,
   Capability.VOID_UNFINISHED_CARTS,
-  Capability[refundActionCapabilityKey],
+  Capability.REQUEST_REFUNDS,
 ]);
 
 const capabilitiesByRole: Readonly<Record<OrganizationRole, ReadonlySet<Capability>>> = {

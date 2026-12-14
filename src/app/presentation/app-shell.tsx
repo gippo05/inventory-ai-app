@@ -66,7 +66,7 @@ function Navigation({
   readonly role: ShellRole;
   readonly compact?: boolean;
   readonly selection?: { readonly businessId: string; readonly locationId: string };
-  readonly activePath?: "catalog" | "inventory" | "orders" | "pos";
+  readonly activePath?: "catalog" | "inventory" | "orders" | "pos" | "returns";
 }) {
   return (
     <nav className="shell-navigation" aria-label="Primary navigation">
@@ -80,6 +80,8 @@ function Navigation({
               const contents = <><Icon name={item.icon} /><span>{item.label}</span></>;
               const href = item.label === "Inventory" && selection
                 ? `/inventory?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`
+                : item.label === "Returns" && selection
+                  ? `/returns?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`
                 : item.label === "Orders" && selection
                   ? `/orders?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`
                 : item.label === "POS" && selection
@@ -91,6 +93,8 @@ function Navigation({
                   ? activePath === "inventory"
                   : item.label === "Orders"
                     ? activePath === "orders"
+                    : item.label === "Returns"
+                      ? activePath === "returns"
                     : item.label === "POS"
                       ? activePath === "pos"
                       : false;
@@ -139,7 +143,7 @@ export function AppShell({
   readonly actor: CatalogActorViewModel;
   readonly businessName: string;
   readonly selection?: { readonly businessId: string; readonly locationId: string };
-  readonly activePath?: "catalog" | "inventory" | "orders" | "pos";
+  readonly activePath?: "catalog" | "inventory" | "orders" | "pos" | "returns";
   readonly children: ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -183,7 +187,7 @@ export function AppShell({
           </Button>
           <div className="global-search is-unavailable" aria-label="Global search is not available in this workspace">
             <Icon name="search" />
-            <span>{activePath === "pos" ? "Use POS search below" : activePath === "orders" ? "Use Order filters below" : "Use Catalog search below"}</span>
+            <span>{activePath === "pos" ? "Use POS search below" : activePath === "returns" ? "Use Return filters below" : activePath === "orders" ? "Use Order filters below" : "Use Catalog search below"}</span>
           </div>
           <div className="topbar-context">
             <span className="business-context">{businessName}</span>

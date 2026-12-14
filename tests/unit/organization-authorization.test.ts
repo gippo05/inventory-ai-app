@@ -34,6 +34,10 @@ describe("organization capabilities", () => {
     expect(hasCapability("MANAGER", Capability.MANAGE_CASHIERS)).toBe(true);
     expect(hasCapability("OWNER", Capability.MANAGE_WHOLESALE)).toBe(true);
     expect(hasCapability("MANAGER", Capability.MANAGE_WHOLESALE)).toBe(true);
+    expect(hasCapability("OWNER", Capability.MANAGE_RETURNS)).toBe(true);
+    expect(hasCapability("MANAGER", Capability.MANAGE_RETURNS)).toBe(true);
+    expect(hasCapability("CASHIER", Capability.RECORD_RETURNS)).toBe(true);
+    expect(hasCapability("CASHIER", Capability.MANAGE_RETURNS)).toBe(false);
     expect(hasCapability("MANAGER", Capability.MANAGE_MEMBERSHIPS)).toBe(false);
     expect(hasCapability("MANAGER", Capability.MANAGE_BUSINESS)).toBe(false);
 

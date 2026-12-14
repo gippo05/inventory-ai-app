@@ -352,9 +352,9 @@ function mapImage(row: typeof productImages.$inferSelect): ProductImageView {
 function mapDatabaseError(error: unknown): never {
   if (error instanceof CatalogRepositoryError) throw error;
   const code = postgresErrorCode(error) ?? "";
-  if (code === "23505") throw new CatalogRepositoryError("CONFLICT");
-  if (code === "23503") throw new CatalogRepositoryError("INVALID_REFERENCE");
-  if (code === "23514" || code === "22P02") throw new CatalogRepositoryError("INVALID_STATE");
-  if (code === "42501") throw new CatalogRepositoryError("NOT_AUTHORIZED");
-  throw new CatalogRepositoryError("PERSISTENCE_FAILED");
+  if (code === "23505") throw new CatalogRepositoryError("CONFLICT", true);
+  if (code === "23503") throw new CatalogRepositoryError("INVALID_REFERENCE", true);
+  if (code === "23514" || code === "22P02") throw new CatalogRepositoryError("INVALID_STATE", true);
+  if (code === "42501") throw new CatalogRepositoryError("NOT_AUTHORIZED", true);
+  throw new CatalogRepositoryError("PERSISTENCE_FAILED", true);
 }

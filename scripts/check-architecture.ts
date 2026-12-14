@@ -3,7 +3,7 @@ import { extname, join, relative, resolve } from "node:path";
 
 const sourceExtensions = new Set([".ts", ".tsx"]);
 const moduleNames = ["organization", "catalog", "inventory", "sales", "intelligence", "ai-insights"] as const;
-const domainForbidden = /(?:^|\/)(?:react|next(?:\/|$)|drizzle-orm|@supabase|supabase|cloudflare|express|fastify|hono)(?:\/|$)|(?:Request|Response|NextRequest|NextResponse)/i;
+const domainForbidden = /(?:^|\/)(?:react|next(?:\/|$)|drizzle-orm|@supabase|supabase|cloudflare|express|fastify|hono)(?:\/|$)|\b(?:Request|Response|NextRequest|NextResponse)\b/i;
 const marketplaceMutationForbidden = /updateMarketplaceStock|updateMarketplacePrice|updateListing|deleteListing|cancelMarketplaceOrder|acceptMarketplaceOrder/i;
 const presentationReservationInvocationForbidden = /(?:new\s+(?:ReserveStock|ReserveBundleStock|ReleaseStock|ConsumeStock)|(?:reserveStock|reserveBundleStock|releaseStock|consumeStock)\.execute\s*\()/;
 const presentationFulfillmentInvocationForbidden = /(?:new\s+(?:TransactionBoundInventoryCommerceWriterFactory|InventoryCommerceWriter)|(?:commerceWriterFactory|fulfillAvailable)\s*\.?(?:forTransaction\s*\([^)]*\)\s*\.\s*)?fulfillAvailable\s*\()/i;

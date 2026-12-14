@@ -24,7 +24,7 @@ PaymentTerms/SettlementMode represents when payment is expected:
 COD and CREDIT_AR are not PaymentMethods and must not create Payment records for money that has not been received. Deferred collection creates a later actual Payment using a supported PaymentMethod. Optional external/reference identifiers may be retained; provider API integrations and sensitive card data are not part of V1.
 
 ## DG-004 Refund approval credential policy
-PIN/auth method, hashing, failed attempts, cooldown; must resolve to real approver identity.
+**Resolved/Approved on 2026-09-06 by the architecture owner.** Use the existing authenticated Owner/Manager session and persist durable requester/approver identities and timestamps. No refund PIN, second authentication system, or two-person requirement. Cashier may request but cannot approve/execute refunds or inspect/disposition Returns. Approval atomically creates the immutable actual Refund. See the Sprint 4 contract.
 
 ## DG-005 Analytics thresholds
 Analysis windows, fast/slow thresholds, minimum samples.
@@ -112,3 +112,12 @@ V1 has no percentage or arbitrary Order-level manual discount. Discount limits, 
 **Resolved/Approved on 2026-08-25 by the architecture owner.** Wholesale uses an explicitly negotiated per-unit PHP base price on each OrderItem. It does not automatically use Retail or Technician, and V1 does not add a persistent Wholesale Catalog price tier. Owner and Manager may create/manage Wholesale orders and negotiated pricing; Cashier may not create arbitrary negotiated-price Wholesale orders or receive a generic price-override capability.
 
 The minimal authoritative Wholesale fulfillment states are `RESERVED`, `FULFILLED`, and `CANCELLED`. RESERVED creates an Order and reservation without reducing On Hand. FULFILLED consumes the existing reservation, reduces On Hand, and creates immutable `SALE_SHIPMENT`. CANCELLED is only for an unfulfilled reservation, releases it, leaves On Hand unchanged, and creates no physical stock-out movement. Payment and fulfillment remain orthogonal; deferred Wholesale may be unpaid or partially paid after creation/fulfillment, and later collection creates actual Payments. No new StockMovement vocabulary, logistics module, or Sprint 4 refund/return semantics is introduced.
+
+## DG-021 Refund financial representation
+**Resolved/Approved on 2026-09-06.** Immutable Order-linked actual Refund facts follow PENDING request approval, with no negative Payments or per-Payment allocation. Gross payment and outstanding semantics remain unchanged; refunded/net-paid/refundable are separate derived facts. See `docs/sprints/SPRINT-04-refunds-returns-inspection.md`.
+
+## DG-022 ReturnItem lifecycle and mixed disposition
+**Resolved/Approved on 2026-09-06.** Fixed quantity RECORDED -> RECEIVED -> INSPECTED, whole receipt, mixed sellable/unsellable quantities summing exactly to recorded quantity, serialized aggregate sold-quantity guard. Cashier may record/receive but not inspect. See the Sprint 4 contract.
+
+## DG-023 Whole-Bundle historical Returns
+**Resolved/Approved on 2026-09-06.** Whole historical Bundle units only, prospective POS snapshot capture authorized. Legacy evidence may reconstruct components only when immutable and unambiguous; otherwise positive sellable restock fails closed while Return, Refund and unsellable disposition remain possible. See the Sprint 4 contract.

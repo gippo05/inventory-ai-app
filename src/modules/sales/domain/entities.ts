@@ -79,6 +79,47 @@ export interface BundleComponentSnapshot {
   readonly requiredQuantity: bigint;
 }
 
+export const MAX_PERSISTED_QUANTITY = BigInt("9223372036854775807");
+
+/**
+ * Canonicalizes the immutable Bundle composition stored with an OrderItem.
+ *
+ * The returned array and component objects are new values. This matters at
+ * the application boundary: a Catalog projection is mutable working data,
+ * while the OrderItem snapshot must be a detached, deterministically ordered
+ * historical fact.
+ */
+export function normalizeBundleComponentsSnapshot(
+  components: readonly BundleComponentSnapshot[] | null | undefined,
+): readonly BundleComponentSnapshot[] | null {
+  if (components === null || components === undefined) return null;
+  if (components.length === 0) throw new SalesDomainError("INVALID_ORDER_STATE");
+
+  const seen = new Set<string>();
+  const normalized = components.map((component) => {
+    if (!component || typeof component.productId !== "string"
+      || component.productId.length === 0 || component.productId.trim() !== component.productId
+      || seen.has(component.productId) || typeof component.requiredQuantity !== "bigint"
+      || component.requiredQuantity <= BigInt(0) || component.requiredQuantity > MAX_PERSISTED_QUANTITY) {
+      throw new SalesDomainError("INVALID_ORDER_STATE");
+    }
+    seen.add(component.productId);
+    return { productId: component.productId, requiredQuantity: component.requiredQuantity };
+  });
+
+  return normalized.sort((left, right) => left.productId.localeCompare(right.productId));
+}
+
+/** Exact bigint multiplication for quantities persisted in PostgreSQL bigint columns. */
+export function multiplyPersistedQuantities(left: bigint, right: bigint): bigint {
+  if (typeof left !== "bigint" || typeof right !== "bigint"
+    || left <= BigInt(0) || right <= BigInt(0) || left > MAX_PERSISTED_QUANTITY || right > MAX_PERSISTED_QUANTITY
+    || left > MAX_PERSISTED_QUANTITY / right) {
+    throw new SalesDomainError("INVALID_QUANTITY");
+  }
+  return left * right;
+}
+
 export interface OrderItem extends OrderItemSnapshot {
   readonly id: OrderItemId;
   readonly orderId: OrderId;
@@ -126,7 +167,9 @@ export function calculateOrderItemSnapshot(input: {
   readonly unitCostSnapshot: Money | null;
   readonly bundleComponentsSnapshot?: readonly BundleComponentSnapshot[] | null;
 }): OrderItemSnapshot {
-  if (input.quantity <= BigInt(0)) throw new SalesDomainError("INVALID_QUANTITY");
+  if (input.quantity <= BigInt(0) || input.quantity > MAX_PERSISTED_QUANTITY) {
+    throw new SalesDomainError("INVALID_QUANTITY");
+  }
   assertOperatingMoney(input.baseUnitPrice);
   if (input.baseUnitPrice.isNegative()) throw new SalesDomainError("INVALID_MANUAL_DISCOUNT");
 
@@ -136,14 +179,9 @@ export function calculateOrderItemSnapshot(input: {
     throw new SalesDomainError("INVALID_MANUAL_DISCOUNT");
   }
   if (input.unitCostSnapshot !== null) assertOperatingMoney(input.unitCostSnapshot);
-  const bundleComponentsSnapshot = input.bundleComponentsSnapshot ?? null;
-  if (input.targetType === "BUNDLE" && bundleComponentsSnapshot !== null) {
-    if (bundleComponentsSnapshot.length === 0) throw new SalesDomainError("INVALID_ORDER_STATE");
-    for (const component of bundleComponentsSnapshot) {
-      if (!component.productId.trim() || component.requiredQuantity <= BigInt(0)) {
-        throw new SalesDomainError("INVALID_ORDER_STATE");
-      }
-    }
+  const bundleComponentsSnapshot = normalizeBundleComponentsSnapshot(input.bundleComponentsSnapshot);
+  if (input.targetType === "BUNDLE" && bundleComponentsSnapshot === null) {
+    throw new SalesDomainError("INVALID_ORDER_STATE");
   }
   if (input.targetType === "PRODUCT" && bundleComponentsSnapshot !== null) {
     throw new SalesDomainError("INVALID_ORDER_STATE");

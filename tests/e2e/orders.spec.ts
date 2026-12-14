@@ -280,7 +280,7 @@ test.describe("Sprint 3G Orders, Wholesale UI, and later Payment acceptance", ()
     await dialog.getByRole("button", { name: "Cancel Order" }).click();
     await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
     await expect(page.getByText("PHP 5.00 · Cash", { exact: true })).toBeVisible();
-    await expect(page.getByText("retained its actual Payment history", { exact: false })).toBeVisible();
+    await expect(page.getByText("retains its actual Payment history", { exact: false })).toBeVisible();
     await expect(page.getByRole("button", { name: "Fulfill Order" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Cancel Order" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Record actual Payment" })).toHaveCount(0);

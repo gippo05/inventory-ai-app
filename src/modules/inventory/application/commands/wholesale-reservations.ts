@@ -2,6 +2,7 @@ import { Capability, hasCapability } from "../../../organization";
 import type { ProductId } from "../../../catalog";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import type { TransactionContext } from "../../../../shared/primitives/transaction";
+import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
 import {
   InventoryPosition,
   type InventoryPositionSnapshot,
@@ -361,6 +362,7 @@ class TransactionBoundWholesaleInventoryCommerceWriter implements WholesaleInven
       return await work();
     } catch (error) {
       if (error instanceof InventoryRepositoryError) transactionAborted = error.transactionAborted;
+      else transactionAborted = isPostgresError(error);
       throw error;
     } finally {
       if (markerSet && !transactionAborted) {

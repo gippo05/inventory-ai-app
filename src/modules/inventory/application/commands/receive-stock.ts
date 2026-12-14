@@ -5,6 +5,7 @@ import { Capability, hasCapability } from "../../../organization";
 import type { ActorId, BusinessId, LocationId } from "../../../../shared/primitives/identifiers";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
+import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
 import { InventoryPosition, type InventoryPositionState } from "../../domain/inventory-position";
 import type { InventoryPositionId, OutboxEventId, StockMovementId } from "../../domain/identifiers";
 import type { ProductId } from "../../../catalog";
@@ -12,7 +13,7 @@ import type { ProductId } from "../../../catalog";
 export const RECEIVE_STOCK_OPERATION_NAMESPACE = "inventory.receive-stock" as const;
 export const RECEIVE_STOCK_EVENT_TYPE = "inventory.stock_received.v1" as const;
 
-export type StockMovementType = "STOCK_RECEIVED" | "ADJUSTMENT_GAIN" | "ADJUSTMENT_LOSS" | "DAMAGE" | "SALE_SHIPMENT" | "SALE_FULFILLMENT";
+export type StockMovementType = "STOCK_RECEIVED" | "ADJUSTMENT_GAIN" | "ADJUSTMENT_LOSS" | "DAMAGE" | "SALE_SHIPMENT" | "SALE_FULFILLMENT" | "RETURN_RESTOCK";
 
 const MAX_PERSISTED_QUANTITY = BigInt("9223372036854775807");
 
@@ -77,6 +78,11 @@ export interface AppendStockMovementInput {
   readonly reservedAfter: bigint;
   readonly availableAfter: bigint;
   readonly movementType: StockMovementType;
+  readonly sourceReturnId?: string;
+  readonly sourceReturnItemId?: string;
+  readonly sourceOrderId?: string;
+  readonly sourceOrderItemId?: string;
+  readonly historicalBundleSource?: "ORDER_ITEM_SNAPSHOT" | "LEGACY_SALE_MOVEMENTS" | null;
   readonly actorId: ActorId;
   readonly operationNamespace: string;
   readonly idempotencyKey: string;
@@ -196,6 +202,18 @@ export class ReceiveStock {
 
     try {
       return await this.transactions.withinActorTransaction(context.actorId, async (transaction) => {
+        const previousMarker = await readOperationMarker(transaction);
+        let markerSet = false;
+        let transactionAborted = false;
+        try {
+          // Physical quantity changes are paired with a StockMovement by the
+          // Sprint 4G database boundary. Keep the marker transaction-local so
+          // the command remains the only authority that can enter that path.
+          await transaction.query("select set_config($1, $2, true)", [
+            "request.inventory_internal_operation",
+            RECEIVE_STOCK_OPERATION_NAMESPACE,
+          ]);
+          markerSet = true;
         const inventory = this.inventoryRepositories.forTransaction(transaction);
         const catalog = this.catalogRepositories.forTransaction(transaction);
         const claim = await inventory.claimIdempotency({
@@ -301,6 +319,25 @@ export class ReceiveStock {
         });
         await inventory.completeIdempotency(claim.recordId, outcome);
         return mapOutcome(outcome);
+        } catch (error) {
+          if (error instanceof InventoryRepositoryError) {
+            transactionAborted = error.transactionAborted;
+          } else if (error instanceof CatalogRepositoryError) {
+            transactionAborted = error.transactionAborted;
+          } else if (!(error instanceof ReceiveStockError) && isPostgresError(error)) {
+            // Unknown provider errors may have aborted the transaction; do not
+            // issue follow-up SQL against an aborted caller-owned transaction.
+            transactionAborted = true;
+          }
+          throw error;
+        } finally {
+          if (markerSet && !transactionAborted) {
+            await transaction.query("select set_config($1, $2, true)", [
+              "request.inventory_internal_operation",
+              previousMarker ?? "",
+            ]);
+          }
+        }
       });
     } catch (error) {
       if (error instanceof ReceiveStockError) throw error;
@@ -318,6 +355,14 @@ export class ReceiveStock {
       throw new ReceiveStockError("PERSISTENCE_FAILED");
     }
   }
+}
+
+async function readOperationMarker(transaction: TransactionContext): Promise<string | null> {
+  const rows = await transaction.query("select current_setting($1, true) as value", [
+    "request.inventory_internal_operation",
+  ]);
+  const value = rows[0]?.value;
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 function validateCommand(command: ReceiveStockCommand): void {

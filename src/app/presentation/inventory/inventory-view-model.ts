@@ -33,7 +33,7 @@ export interface InventoryBundleViewModel {
 export interface InventoryMovementViewModel {
   readonly id: string;
   readonly productName: string;
-  readonly movementType: "STOCK_RECEIVED" | "ADJUSTMENT_GAIN" | "ADJUSTMENT_LOSS" | "DAMAGE" | "SALE_SHIPMENT" | "SALE_FULFILLMENT";
+  readonly movementType: "STOCK_RECEIVED" | "ADJUSTMENT_GAIN" | "ADJUSTMENT_LOSS" | "DAMAGE" | "SALE_SHIPMENT" | "SALE_FULFILLMENT" | "RETURN_RESTOCK";
   readonly quantityDelta: string;
   readonly onHandAfter: string;
   readonly reservedAfter: string;

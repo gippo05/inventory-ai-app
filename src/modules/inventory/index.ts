@@ -1,4 +1,14 @@
 export {
+  RESTOCK_RETURNED_OPERATION_MARKER,
+  InventoryReturnWriterError,
+  TransactionBoundInventoryReturnWriterFactory,
+  type RestockReturnedCommand,
+  type RestockedProduct,
+  type InventoryReturnWriter,
+  type InventoryReturnWriterFactory,
+  type InventoryReturnWriterErrorCode,
+} from "./application/commands/restock-returned";
+export {
   InventoryPosition,
   type InventoryPositionError,
   type InventoryPositionIdentity,

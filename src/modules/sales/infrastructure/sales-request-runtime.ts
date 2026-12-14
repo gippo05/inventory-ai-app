@@ -15,6 +15,7 @@ import {
 import {
   DrizzleInventoryRepositoryFactory,
   TransactionBoundInventoryCommerceWriterFactory,
+  TransactionBoundInventoryReturnWriterFactory,
   TransactionBoundWholesaleInventoryCommerceWriterFactory,
 } from "../../inventory";
 import { CompletePhysicalSale } from "../application/commands/complete-physical-sale";
@@ -24,9 +25,20 @@ import {
   FulfillWholesaleOrder,
 } from "../application/commands/wholesale-order-lifecycle";
 import { RecordOrderPayment } from "../application/commands/record-order-payment";
+import {
+  ApproveRefund,
+  CreateReturn,
+  InspectReturn,
+  ReceiveReturn,
+  RejectRefund,
+  RequestRefund,
+} from "../application/commands/return-workflow";
 import { SalesOrderQueryService } from "../application/queries/order-queries";
+import { SalesReturnQueryService } from "../application/queries/return-queries";
 import { DrizzleSalesRepositoryFactory } from "./drizzle-sales-repository";
 import { DrizzleSalesQueryRepositoryFactory } from "./drizzle-sales-query-repository";
+import { DrizzleReturnRepositoryFactory } from "./drizzle-return-repository";
+import { DrizzleReturnQueryRepositoryFactory } from "./drizzle-return-query-repository";
 
 export interface SalesRequestSelection {
   readonly businessId: BusinessId;
@@ -40,6 +52,13 @@ export interface SalesRequestRuntime {
   readonly cancelWholesaleOrder: CancelWholesaleOrder;
   readonly recordOrderPayment: RecordOrderPayment;
   readonly orders: SalesOrderQueryService;
+  readonly createReturn: CreateReturn;
+  readonly receiveReturn: ReceiveReturn;
+  readonly inspectReturn: InspectReturn;
+  readonly requestRefund: RequestRefund;
+  readonly approveRefund: ApproveRefund;
+  readonly rejectRefund: RejectRefund;
+  readonly returns: SalesReturnQueryService;
   getExecutionContext(): Promise<ExecutionContext>;
   close(): Promise<void>;
 }
@@ -66,11 +85,17 @@ export async function createSalesRequestRuntime(
   const inventoryWriterFactory = new TransactionBoundInventoryCommerceWriterFactory(
     new DrizzleInventoryRepositoryFactory(),
   );
+  const inventoryReturnWriterFactory = new TransactionBoundInventoryReturnWriterFactory(
+    new DrizzleInventoryRepositoryFactory(),
+  );
   const wholesaleInventoryWriterFactory = new TransactionBoundWholesaleInventoryCommerceWriterFactory(
     new DrizzleInventoryRepositoryFactory(),
   );
   const salesRepositoryFactory = new DrizzleSalesRepositoryFactory();
   const salesQueryRepositoryFactory = new DrizzleSalesQueryRepositoryFactory();
+  const returnRepositoryFactory = new DrizzleReturnRepositoryFactory();
+  const returnQueryRepositoryFactory = new DrizzleReturnQueryRepositoryFactory();
+  const returnContextProvider = { getExecutionContext };
 
   return {
     completePhysicalSale: new CompletePhysicalSale(
@@ -108,6 +133,47 @@ export async function createSalesRequestRuntime(
       { getExecutionContext },
       transactions,
       salesQueryRepositoryFactory,
+    ),
+    createReturn: new CreateReturn(
+      returnContextProvider,
+      transactions,
+      returnRepositoryFactory,
+      inventoryReturnWriterFactory,
+    ),
+    receiveReturn: new ReceiveReturn(
+      returnContextProvider,
+      transactions,
+      returnRepositoryFactory,
+      inventoryReturnWriterFactory,
+    ),
+    inspectReturn: new InspectReturn(
+      returnContextProvider,
+      transactions,
+      returnRepositoryFactory,
+      inventoryReturnWriterFactory,
+    ),
+    requestRefund: new RequestRefund(
+      returnContextProvider,
+      transactions,
+      returnRepositoryFactory,
+      inventoryReturnWriterFactory,
+    ),
+    approveRefund: new ApproveRefund(
+      returnContextProvider,
+      transactions,
+      returnRepositoryFactory,
+      inventoryReturnWriterFactory,
+    ),
+    rejectRefund: new RejectRefund(
+      returnContextProvider,
+      transactions,
+      returnRepositoryFactory,
+      inventoryReturnWriterFactory,
+    ),
+    returns: new SalesReturnQueryService(
+      returnContextProvider,
+      transactions,
+      returnQueryRepositoryFactory,
     ),
     getExecutionContext,
     close: () => connection.close(),

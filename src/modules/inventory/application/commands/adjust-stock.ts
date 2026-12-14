@@ -8,7 +8,8 @@ import {
 import { Capability, hasCapability } from "../../../organization";
 import type { ActorId, BusinessId, LocationId } from "../../../../shared/primitives/identifiers";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
-import type { TransactionManager } from "../../../../shared/primitives/transaction";
+import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
+import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
 import {
   InventoryPosition,
   type InventoryPositionState,
@@ -128,6 +129,18 @@ export class AdjustStock {
 
     try {
       return await this.transactions.withinActorTransaction(context.actorId, async (transaction) => {
+        const previousMarker = await readOperationMarker(transaction);
+        let markerSet = false;
+        let transactionAborted = false;
+        try {
+          // Physical quantity changes are paired with a StockMovement by the
+          // Sprint 4G database boundary. Keep the marker transaction-local so
+          // the command remains the only authority that can enter that path.
+          await transaction.query("select set_config($1, $2, true)", [
+            "request.inventory_internal_operation",
+            ADJUST_STOCK_OPERATION_NAMESPACE,
+          ]);
+          markerSet = true;
         const inventory = this.inventoryRepositories.forTransaction(transaction);
         const catalog = this.catalogRepositories.forTransaction(transaction);
         const claim = await inventory.claimIdempotency({
@@ -235,6 +248,25 @@ export class AdjustStock {
         });
         await inventory.completeIdempotency(claim.recordId, outcome);
         return mapOutcome(outcome);
+        } catch (error) {
+          if (error instanceof InventoryRepositoryError) {
+            transactionAborted = error.transactionAborted;
+          } else if (error instanceof CatalogRepositoryError) {
+            transactionAborted = error.transactionAborted;
+          } else if (!(error instanceof AdjustStockError) && isPostgresError(error)) {
+            // Unknown provider errors may have aborted the transaction; do not
+            // issue follow-up SQL against an aborted caller-owned transaction.
+            transactionAborted = true;
+          }
+          throw error;
+        } finally {
+          if (markerSet && !transactionAborted) {
+            await transaction.query("select set_config($1, $2, true)", [
+              "request.inventory_internal_operation",
+              previousMarker ?? "",
+            ]);
+          }
+        }
       });
     } catch (error) {
       if (error instanceof AdjustStockError) throw error;
@@ -252,6 +284,14 @@ export class AdjustStock {
       throw new AdjustStockError("PERSISTENCE_FAILED");
     }
   }
+}
+
+async function readOperationMarker(transaction: TransactionContext): Promise<string | null> {
+  const rows = await transaction.query("select current_setting($1, true) as value", [
+    "request.inventory_internal_operation",
+  ]);
+  const value = rows[0]?.value;
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 function validateCommand(command: AdjustStockCommand): void {

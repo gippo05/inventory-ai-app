@@ -393,11 +393,13 @@ export class DrizzleInventoryRepository implements InventoryRepository, Inventor
            business_id, inventory_position_id, product_id, location_id,
            movement_type, quantity_delta, on_hand_before, on_hand_after,
            reserved_after, available_after, actor_id, operation_namespace,
-           idempotency_key
+           idempotency_key, source_return_id, source_return_item_id,
+           source_order_id, source_order_item_id, historical_bundle_source
          ) values (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid,
            $5::public.stock_movement_type, $6::bigint, $7::bigint,
-           $8::bigint, $9::bigint, $10::bigint, $11::uuid, $12, $13
+           $8::bigint, $9::bigint, $10::bigint, $11::uuid, $12, $13,
+           $14::uuid, $15::uuid, $16::uuid, $17::uuid, $18
          ) returning id`,
         [
           input.businessId,
@@ -413,6 +415,11 @@ export class DrizzleInventoryRepository implements InventoryRepository, Inventor
           input.actorId,
           input.operationNamespace,
           input.idempotencyKey,
+          input.sourceReturnId ?? null,
+          input.sourceReturnItemId ?? null,
+          input.sourceOrderId ?? null,
+          input.sourceOrderItemId ?? null,
+          input.historicalBundleSource ?? null,
         ],
       );
       const row = rows[0];
@@ -481,7 +488,9 @@ function asDate(row: Record<string, unknown>, column: string): Date {
 }
 
 function asMovementType(value: string): StockMovementQueryView["movementType"] {
-  if (value === "STOCK_RECEIVED" || value === "ADJUSTMENT_GAIN" || value === "ADJUSTMENT_LOSS" || value === "DAMAGE" || value === "SALE_SHIPMENT" || value === "SALE_FULFILLMENT") return value;
+  if (value === "STOCK_RECEIVED" || value === "ADJUSTMENT_GAIN" || value === "ADJUSTMENT_LOSS"
+    || value === "DAMAGE" || value === "SALE_SHIPMENT" || value === "SALE_FULFILLMENT"
+    || value === "RETURN_RESTOCK") return value;
   throw new InventoryRepositoryError("INVALID_STATE");
 }
 

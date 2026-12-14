@@ -352,6 +352,8 @@ Wholesale Orders may show `PAY_NOW`, `COD`, or `CREDIT_AR` where permitted, alon
 
 # 10. Returns & Inspection
 
+**Approved Sprint 4 amendment — 2026-09-06:** Internal ReturnItem states are RECORDED, RECEIVED and INSPECTED. Receipt accepts the full recorded quantity. Inspection accepts whole-unit sellable/unsellable quantities summing to that quantity; Bundle quantities represent whole Bundle units, never individual components. Cashier may record Returns, receipt and refund requests but cannot inspect or approve refunds. Owner/Manager approval confirms the actual financial Refund. Show gross Paid, Refunded, Net Paid and Outstanding separately; refund never reopens receivables. Missing unambiguous historical Bundle composition blocks positive sellable restock and explains the need for manual reconciliation outside this workflow. Preserve existing navigation and avoid adding a shipping workflow for the In Transit tab. See the binding Sprint 4 contract.
+
 Returns is a first-class screen because it contains required human decisions.
 
 Tabs:

@@ -6,6 +6,7 @@ import type { Clock } from "../../../../shared/primitives/clock";
 import { systemClock } from "../../../../shared/primitives/clock";
 import { Money, V1_OPERATING_CURRENCY } from "../../../../shared/primitives/money";
 import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
+import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
 import {
   derivePaymentState,
   SalesDomainError,
@@ -222,6 +223,7 @@ export class RecordOrderPayment {
       return mapOutcome(outcome);
     } catch (error) {
       if (error instanceof SalesRepositoryError) transactionAborted = error.transactionAborted;
+      else transactionAborted = isPostgresError(error);
       throw error;
     } finally {
       if (markerSet && !transactionAborted) {

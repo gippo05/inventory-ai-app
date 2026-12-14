@@ -266,6 +266,8 @@ Stores provider financial line types and normalized categories such as Commissio
 
 ## 5.5 Refunds and Returns
 
+**Approved amendment — 2026-09-06, DG-004/DG-021/DG-022/DG-023:** The detailed binding contract is `docs/sprints/SPRINT-04-refunds-returns-inspection.md`. RefundRequest PENDING becomes APPROVED (atomically creates an immutable Order-linked Refund) or REJECTED. Approvers use existing Owner/Manager authentication, without PIN or two-person approval. Gross paidAmount/paymentStatus/outstandingAmount retain their existing meanings; refundedAmount, netPaidAmount and refundableAmount are separate derived facts. ReturnItem is fixed-quantity RECORDED -> RECEIVED -> INSPECTED, with complete receipt and sellableQuantity + unsellableQuantity = recorded quantity. Bundle disposition uses whole historical Bundle units. Prospective POS snapshots are authorized; legacy SELLABLE restock fails closed when immutable original transaction evidence cannot unambiguously reconstruct components. Return, Refund and Restock remain separate facts.
+
 Refund and Return remain separate concepts.
 
 A marketplace return lifecycle may be imported automatically, but physical inventory only changes after:

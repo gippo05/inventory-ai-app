@@ -789,6 +789,11 @@ kbd {
 .status-reserved, .status-unpaid { color: var(--amber); background: var(--amber-soft); }
 .status-fulfilled, .status-paid { color: var(--green); background: var(--green-soft); }
 .status-cancelled { color: var(--red); background: var(--red-soft); }
+.status-recorded, .status-pending, .status-partially-paid, .status-partially-refunded { color: var(--amber); background: var(--amber-soft); }
+.status-received { color: #175cd3; background: var(--blue-soft); }
+.status-inspected, .status-approved, .status-refunded { color: var(--green); background: var(--green-soft); }
+.status-rejected, .status-invalid { color: var(--red); background: var(--red-soft); }
+.status-none { color: #475467; background: #f2f4f7; }
 .orders-pagination { display: flex; gap: 14px; align-items: center; justify-content: space-between; padding: 13px 16px; border-top: 1px solid var(--line); }
 .orders-pagination > span { color: var(--muted); font-size: 10px; }
 .orders-pagination > div { display: flex; gap: 7px; }
@@ -941,4 +946,74 @@ kbd {
   .order-detail-actions .secondary-button, .order-detail-actions .archive-button { width: 100%; }
   .wholesale-draft-lines { padding-inline: 12px; }
   .wholesale-create-form { padding-inline: 12px; }
+}
+
+/* Returns reuses the frozen shell, type scale, surfaces, and table treatment. */
+.returns-lookup, .returns-search { display: flex; align-items: end; gap: 16px; padding: 20px; margin-bottom: 20px; }
+.returns-lookup .form-field, .returns-search .form-field { flex: 1; }
+.returns-tabs { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 20px 0; }
+.returns-tabs .is-active { background: #e9f1ff; color: #2359b5; border-color: #b4c9ed; }
+.returns-financial { margin-bottom: 24px; }
+.returns-financial-status { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; color: var(--muted); font-size: 10px; }
+.returns-financial-status > span { white-space: nowrap; }
+.returns-money-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; padding: 0 24px; }
+.returns-money-grid dt { color: #687487; font-size: 12px; }
+.returns-money-grid dd { margin: 6px 0 0; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.returns-financial > .form-help { padding: 0 24px 20px; }
+.returns-form { padding: 20px 24px; }
+.returns-form .form-field input, .returns-form .form-field select, .returns-form .form-field textarea, .returns-lookup input, .returns-search input, .returns-quantity { border: 1px solid #d6dce5; border-radius: 7px; padding: 10px 12px; background: white; font: inherit; min-width: 0; }
+.returns-form textarea { min-height: 70px; resize: vertical; }
+.returns-quantity { max-width: 96px; }
+.returns-impact { background: #f3f6fa; border-radius: 8px; padding: 16px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.returns-impact p { margin: 8px 0 0; }
+.returns-impact ul { margin: 8px 0 0; padding-left: 20px; }
+.returns-confirm { display: flex; align-items: start; gap: 10px; font-size: 13px; line-height: 1.6; }
+.returns-confirm input { margin-top: 5px; }
+.returns-order-items { margin-bottom: 18px; }
+.returns-order-items .is-zero { color: var(--muted); }
+.returns-item { padding: 24px; border-top: 1px solid #e6eaf0; display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
+.returns-item-copy { flex: 1 1 auto; min-width: 0; }
+.returns-item-action { flex: 0 1 440px; min-width: 260px; }
+.returns-item-action > .returns-form { padding: 0; }
+.returns-item-heading { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; }
+.returns-item-heading h3 { margin: 0; color: var(--navy); font-size: 15px; }
+.returns-item-heading p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+.returns-item-facts dl, .returns-record-meta { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)); gap: 12px 20px; margin: 18px 0 0; }
+.returns-item-facts dl div, .returns-record-meta div { display: grid; gap: 4px; min-width: 0; }
+.returns-item-facts dt, .returns-record-meta dt { color: var(--muted); font-size: 9px; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; }
+.returns-item-facts dd, .returns-record-meta dd { margin: 0; color: #344054; font-size: 11px; overflow-wrap: anywhere; }
+.returns-disposition-summary { margin: 14px 0 0; color: var(--navy); font-size: 12px; font-weight: 750; }
+.returns-note { margin: 14px 0 0; padding: 10px 12px; color: #344054; background: var(--surface-soft); border-radius: 6px; font-size: 11px; line-height: 1.5; }
+.returns-history-context { margin-top: 16px; padding: 11px 12px; color: #344054; background: var(--blue-soft); border: 1px solid #b2ddff; border-radius: 7px; font-size: 11px; line-height: 1.45; }
+.returns-history-context.is-warning { color: #7a2e0b; background: var(--amber-soft); border-color: #fedf89; }
+.returns-history-context p { margin: 4px 0 0; }
+.returns-warning-copy { display: block; margin-top: 4px; color: #b54708; font-size: 9px; line-height: 1.35; white-space: normal; }
+.returns-form-feedback { display: grid; gap: 5px; }
+.returns-form-feedback.is-error .form-message { margin-bottom: 0; }
+.returns-error-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.returns-refund-request { overflow-wrap: anywhere; }
+.returns-refund-request > div { width: 100%; }
+.returns-refund-request small { display: block; margin: 6px 0; }
+.returns-request-heading { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.returns-request-heading > span { color: var(--muted); font-size: 10px; }
+.returns-request-heading a { color: var(--blue); font-size: 10px; font-weight: 700; }
+.returns-refund-request p { margin: 8px 0; color: #344054; font-size: 11px; line-height: 1.45; }
+.returns-decision { display: grid; grid-template-columns: 1fr auto; align-items: end; }
+.returns-decision .returns-form { padding: 16px 0; }
+.returns-detail-summary { overflow: visible; }
+.order-returns-summary { margin-top: 18px; }
+.order-returns-request-note { padding: 0 18px 18px; }
+.returns-pagination { display: flex; gap: 20px; padding: 20px 24px; justify-content: end; }
+.returns-table { min-width: 900px; }
+@media (max-width: 760px) {
+  .returns-financial-status { align-items: flex-start; justify-content: flex-start; }
+  .returns-money-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0 16px; }
+  .returns-money-grid dd { font-size: 17px; }
+  .returns-financial > .form-help { padding-inline: 16px; }
+  .returns-item, .returns-lookup, .returns-search { flex-direction: column; align-items: stretch; }
+  .returns-item-action { width: 100%; min-width: 0; }
+  .returns-item-facts dl, .returns-record-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .returns-decision { display: block; }
+  .returns-pagination { align-items: stretch; flex-direction: column; }
+  .returns-pagination .secondary-button { text-align: center; }
 }

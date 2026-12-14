@@ -1,4 +1,5 @@
 import type { MoneySnapshot } from "../../../shared/primitives/money";
+import type { RefundRequestView, ReturnableItem } from "../../../modules/sales";
 
 export type OrderChannel = "PHYSICAL_STORE" | "WHOLESALE" | "SHOPEE" | "LAZADA" | "TIKTOK_SHOP";
 export type OrderFulfillmentStatus = "RESERVED" | "FULFILLED" | "CANCELLED";
@@ -66,6 +67,9 @@ export interface PaymentViewModel {
 }
 
 export interface OrderDetailViewModel extends OrderListRowViewModel {
+  readonly refundSummary?: import("../../../modules/sales/application/queries/return-queries").RefundSummary;
+  readonly returnableItems: readonly ReturnableItem[];
+  readonly refundRequests: readonly RefundRequestView[];
   readonly businessId: string;
   readonly locationId: string;
   readonly items: readonly OrderItemViewModel[];

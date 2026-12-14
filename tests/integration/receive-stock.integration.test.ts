@@ -326,6 +326,10 @@ describe("ReceiveStock PostgreSQL transaction", () => {
       const first = await service.execute(command("receive-success"));
       const duplicate = await service.execute(command("receive-success"));
       expect(duplicate).toEqual(first);
+      const marker = await client.unsafe(
+        "select current_setting('request.inventory_internal_operation', true) as value",
+      );
+      expect(marker).toEqual([{ value: "" }]);
 
       const positions = await client.unsafe(
         `select on_hand_quantity, reserved_quantity
@@ -397,7 +401,17 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     const result = await observeRolledBackTransaction(managerActor, managerContext(), async (client, _service, adjustStock) => {
       const first = await adjustStock.execute(adjustCommand("adjust-gain", BigInt(9)));
       expect(await adjustStock.execute(adjustCommand("adjust-gain", BigInt(9)))).toEqual(first);
+      await expect(adjustStock.execute(adjustCommand("adjust-invalid", BigInt(-10))))
+        .rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+      const markerAfterDomainFailure = await client.unsafe(
+        "select current_setting('request.inventory_internal_operation', true) as value",
+      );
+      expect(markerAfterDomainFailure).toEqual([{ value: "" }]);
       const second = await adjustStock.execute(adjustCommand("adjust-loss", BigInt(-4)));
+      const marker = await client.unsafe(
+        "select current_setting('request.inventory_internal_operation', true) as value",
+      );
+      expect(marker).toEqual([{ value: "" }]);
 
       const movements = await client.unsafe(
         `select movement_type, quantity_delta, on_hand_before, on_hand_after,
@@ -458,6 +472,10 @@ describe("ReceiveStock PostgreSQL transaction", () => {
       expect(await reserveStock.execute(reserveCommand("reserve-one"))).toEqual(reserved);
       const released = await releaseStock.execute(releaseCommand("release-one", reserved.reservationId));
       expect(await releaseStock.execute(releaseCommand("release-one", reserved.reservationId))).toEqual(released);
+      const marker = await client.unsafe(
+        "select current_setting('request.inventory_internal_operation', true) as value",
+      );
+      expect(marker).toEqual([{ value: "" }]);
 
       const position = await client.unsafe(
         `select on_hand_quantity, reserved_quantity
@@ -710,6 +728,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
 
   it("rolls back the position, movement, and idempotency claim when the outbox write conflicts", async () => {
     await expect(observeRolledBackTransaction(managerActor, managerContext(), async (client, service) => {
+      await client.unsafe("select set_config('request.inventory_internal_operation', 'inventory.receive-stock', true)");
       await client.unsafe(
         `insert into public.outbox_events (
            id, business_id, aggregate_type, aggregate_id, event_type, payload,

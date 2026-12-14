@@ -153,8 +153,18 @@ export async function loadOrderDetailViewModel(input: {
       locationId: context.locationId,
       orderId: asOrderId(input.orderId),
     });
+    const refundSummary = await runtime.returns.getOrderReturnable({
+      businessId: context.businessId,
+      locationId: context.locationId,
+      orderId: input.orderId,
+    });
     return {
-      viewModel: createOrderDetailViewModel({ context, actorDisplayName: input.actorDisplayName, order }),
+      viewModel: {
+        ...createOrderDetailViewModel({ context, actorDisplayName: input.actorDisplayName, order }),
+        refundSummary,
+        returnableItems: refundSummary.items,
+        refundRequests: refundSummary.refundRequests,
+      },
       actor: actorViewModel(
         context,
         input.actorDisplayName,

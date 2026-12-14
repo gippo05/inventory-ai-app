@@ -115,6 +115,8 @@ function detailView(order: OrderDetailView): OrderDetailViewModel {
       recordedAt: payment.recordedAt.toISOString(),
       recordedByLabel: payment.recordedByLabel,
     })),
+    returnableItems: [],
+    refundRequests: [],
     canViewCost: order.canViewCost,
   };
 }
@@ -287,6 +289,8 @@ export function createOrderDetailErrorViewModel(message: string): OrderDetailVie
     createdByLabel: "Operator",
     items: [],
     payments: [],
+    returnableItems: [],
+    refundRequests: [],
     canViewCost: false,
   };
 }

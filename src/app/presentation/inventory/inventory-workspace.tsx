@@ -14,6 +14,7 @@ function MovementType({ type }: { readonly type: InventoryWorkspaceViewModel["mo
     DAMAGE: "Damage",
     SALE_SHIPMENT: "Shipment",
     SALE_FULFILLMENT: "Physical sale",
+    RETURN_RESTOCK: "Return restock",
   } as const;
   return <span className={`inventory-event inventory-event-${type.toLocaleLowerCase()}`}>{labels[type]}</span>;
 }

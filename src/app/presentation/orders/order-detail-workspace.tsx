@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button, Dialog, Input, Label, Modal, ModalOverlay, TextField } from "react-aria-components";
 import { useRouter } from "next/navigation";
 import { AppShell } from "../app-shell";
+import { RefundFinancialSummary } from "../returns/returns-workspace";
 import { Icon } from "../icons";
 import {
   dateTimeLabel,
@@ -19,6 +20,7 @@ import {
   orderPaymentStatusLabel,
   orderPaymentTermsLabel,
   orderStatusClass,
+  orderTargetLabel,
   parseOrderMoneyInput,
   paymentCollectionEligible,
 } from "./orders-presentation";
@@ -147,8 +149,17 @@ function OrderItems({ order }: { readonly order: OrderDetailViewModel }) {
   return <section className="orders-surface" aria-labelledby="order-items-title"><div className="orders-section-heading"><div><p className="section-kicker">Immutable snapshot</p><h2 id="order-items-title">Order Items</h2></div><span>{order.itemCount} line{order.itemCount === 1 ? "" : "s"}</span></div><div className="table-scroll-region" tabIndex={0} aria-label="Order items, horizontally scrollable"><table className="order-items-table"><thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Unit price</th><th scope="col">Discount / unit</th>{order.canViewCost ? <th scope="col">Cost / unit</th> : null}<th scope="col">Line total</th></tr></thead><tbody>{order.items.map((item) => <tr key={item.id}><td><div className="order-item-identity"><span className={`orders-id-mark${item.targetType === "BUNDLE" ? " is-bundle" : ""}`}><Icon name={item.targetType === "BUNDLE" ? "bundle" : "products"} /></span><span><strong>{item.name}</strong><small className="mono">{item.sku} · {item.targetType}</small>{item.bundleComponentsSnapshot ? <small className="orders-subline">{item.bundleComponentsSnapshot.length} component snapshots retained</small> : null}</span></div></td><td className="mono">{formatOrderQuantity(item.quantity)}</td><td className="money-value"><span>{formatOrderMoney(item.finalUnitPrice)}</span>{item.selectedPriceTier ? <small className="orders-subline">{item.selectedPriceTier}</small> : <small className="orders-subline">Negotiated</small>}</td><td className="money-value">{formatOrderMoney(item.manualDiscountPerUnit)}</td>{order.canViewCost ? <td className="money-value">{formatOrderMoney(item.unitCostSnapshot)}</td> : null}<td className="money-value">{formatOrderMoney(item.lineTotal)}</td></tr>)}</tbody></table></div></section>;
 }
 
+function OrderReturnsSummary({ order }: { readonly order: OrderDetailViewModel }) {
+  const returnedItems = order.returnableItems.filter((item) => item.returnedQuantity !== "0");
+  return <section className="orders-surface order-returns-summary" aria-labelledby="order-returns-summary-title">
+    <div className="orders-section-heading"><div><p className="section-kicker">Sprint 4 operational facts</p><h2 id="order-returns-summary-title">Returns & refunds</h2></div><Link className="secondary-button" href={`/returns?businessId=${encodeURIComponent(order.businessId)}&locationId=${encodeURIComponent(order.locationId)}&orderId=${encodeURIComponent(order.id)}`}>Open Return records</Link></div>
+    {returnedItems.length === 0 ? <p className="orders-empty-copy">No returned quantity is recorded for this Order. Refund capacity remains shown in the financial summary above.</p> : <div className="table-scroll-region" tabIndex={0} aria-label="Order return quantities, horizontally scrollable"><table className="order-items-table"><thead><tr><th scope="col">Item</th><th scope="col">Type</th><th scope="col">Sold</th><th scope="col">Returned</th><th scope="col">Remaining returnable</th></tr></thead><tbody>{returnedItems.map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small className="orders-subline">{item.sku}</small></td><td>{orderTargetLabel(item.targetType)}</td><td className="mono">{formatOrderQuantity(item.soldQuantity)}</td><td className="mono">{formatOrderQuantity(item.returnedQuantity)}</td><td className="mono">{formatOrderQuantity(item.remainingQuantity)}</td></tr>)}</tbody></table></div>}
+    {order.refundRequests.length > 0 ? <p className="form-help order-returns-request-note">{order.refundRequests.length} Refund request{order.refundRequests.length === 1 ? "" : "s"} linked to this Order. Approval status is independent from physical Return state.</p> : null}
+  </section>;
+}
+
 function PaymentHistory({ order }: { readonly order: OrderDetailViewModel }) {
-  return <section className="orders-surface" aria-labelledby="order-payments-title"><div className="orders-section-heading"><div><p className="section-kicker">Immutable actual money</p><h2 id="order-payments-title">Payment History</h2></div><span>{order.payments.length} record{order.payments.length === 1 ? "" : "s"}</span></div>{order.payments.length === 0 ? <p className="orders-empty-copy">No actual Payment has been applied to this Order.</p> : <ol className="order-payment-history">{order.payments.map((payment) => <li key={payment.id}><span className="payment-history-mark"><Icon name="check" /></span><div><strong>{formatOrderMoney(payment.amount)} · {orderPaymentMethodLabel(payment.method)}</strong><span>{dateTimeLabel(payment.recordedAt)} · {payment.recordedByLabel}</span>{payment.externalReference ? <small>Reference: {payment.externalReference}</small> : null}</div><code>{payment.id}</code></li>)}</ol>}{order.fulfillmentStatus === "CANCELLED" && order.payments.length > 0 ? <p className="form-message">This cancelled Order has retained its actual Payment history. Refund or reversal is outside Sprint 3G.</p> : null}</section>;
+  return <section className="orders-surface" aria-labelledby="order-payments-title"><div className="orders-section-heading"><div><p className="section-kicker">Immutable actual money</p><h2 id="order-payments-title">Payment History</h2></div><span>{order.payments.length} record{order.payments.length === 1 ? "" : "s"}</span></div>{order.payments.length === 0 ? <p className="orders-empty-copy">No actual Payment has been applied to this Order.</p> : <ol className="order-payment-history">{order.payments.map((payment) => <li key={payment.id}><span className="payment-history-mark"><Icon name="check" /></span><div><strong>{formatOrderMoney(payment.amount)} · {orderPaymentMethodLabel(payment.method)}</strong><span>{dateTimeLabel(payment.recordedAt)} · {payment.recordedByLabel}</span>{payment.externalReference ? <small>Reference: {payment.externalReference}</small> : null}</div><code>{payment.id}</code></li>)}</ol>}{order.fulfillmentStatus === "CANCELLED" && order.payments.length > 0 ? <p className="form-message">This cancelled Order retains its actual Payment history. Use Refund requests to record an authorized financial refund.</p> : null}</section>;
 }
 
 export function OrderDetailWorkspace({ order, actor, actions, errorMessage }: { readonly order: OrderDetailViewModel; readonly actor: OrdersActorViewModel; readonly actions?: OrderDetailActions; readonly errorMessage?: string }) {
@@ -156,6 +167,9 @@ export function OrderDetailWorkspace({ order, actor, actions, errorMessage }: { 
   return <AppShell actor={actor} businessName={`Business · ${order.businessId.slice(0, 8)}`} selection={{ businessId: order.businessId, locationId: order.locationId }} activePath="orders">
     <header className="page-heading order-detail-page-heading"><div><Link className="back-link" href={`/orders?businessId=${encodeURIComponent(order.businessId)}&locationId=${encodeURIComponent(order.locationId)}`}><Icon name="chevron" />Back to Orders</Link><p className="page-eyebrow">Commerce · {orderChannelLabel(order.channel)}</p><h1 className="mono">{order.id}</h1><p>Created {dateTimeLabel(order.createdAt)} by {order.createdByLabel}.</p></div><div className="order-detail-heading-side"><StatusBadges order={order} /><LifecycleActions order={order} actor={actor} actions={actions} /></div></header>
     <OrderSummary order={order} />
+    {order.refundSummary ? <RefundFinancialSummary summary={order.refundSummary} compact /> : null}
+    <div className="order-detail-actions"><Link className="secondary-button" href={`/returns?businessId=${encodeURIComponent(order.businessId)}&locationId=${encodeURIComponent(order.locationId)}&orderId=${encodeURIComponent(order.id)}`}>{order.fulfillmentStatus === "FULFILLED" ? "Returns & refunds" : "Refund requests"}</Link></div>
+    <OrderReturnsSummary order={order} />
     <div className="order-detail-columns"><OrderItems order={order} /><PaymentHistory order={order} /></div>
     <PaymentCollection order={order} action={actions?.recordOrderPayment} />
   </AppShell>;

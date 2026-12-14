@@ -10,6 +10,7 @@ import { Capability, hasCapability } from "../../../organization";
 import type { ActorId, BusinessId, LocationId } from "../../../../shared/primitives/identifiers";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
+import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
 import {
   InventoryPosition,
   type InventoryPositionState,
@@ -47,6 +48,47 @@ async function markInternalReservationOperation(
     "select set_config($1, $2, true)",
     [INTERNAL_RESERVATION_OPERATION_SETTING, operationNamespace],
   );
+}
+
+async function withInternalReservationOperation<T>(
+  transaction: TransactionContext,
+  operationNamespace: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const previous = await readOperationMarker(transaction);
+  let markerSet = false;
+  let transactionAborted = false;
+  try {
+    await markInternalReservationOperation(transaction, operationNamespace);
+    markerSet = true;
+    return await work();
+  } catch (error) {
+    if (error instanceof InventoryRepositoryError) {
+      transactionAborted = error.transactionAborted;
+    } else if (error instanceof CatalogRepositoryError) {
+      transactionAborted = error.transactionAborted;
+    } else if (!(error instanceof StockReservationError) && isPostgresError(error)) {
+      // Unknown provider errors may have aborted the transaction; do not issue
+      // follow-up SQL against an aborted caller-owned transaction.
+      transactionAborted = true;
+    }
+    throw error;
+  } finally {
+    if (markerSet && !transactionAborted) {
+      await transaction.query("select set_config($1, $2, true)", [
+        INTERNAL_RESERVATION_OPERATION_SETTING,
+        previous ?? "",
+      ]);
+    }
+  }
+}
+
+async function readOperationMarker(transaction: TransactionContext): Promise<string | null> {
+  const rows = await transaction.query("select current_setting($1, true) as value", [
+    INTERNAL_RESERVATION_OPERATION_SETTING,
+  ]);
+  const value = rows[0]?.value;
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 export type StockReservationStatus = "ACTIVE" | "RELEASED" | "CONSUMED";
@@ -272,24 +314,24 @@ export class ReserveStock {
 
     try {
       return await this.transactions.withinActorTransaction(context.actorId, async (transaction) => {
-        await markInternalReservationOperation(transaction, RESERVE_STOCK_OPERATION_NAMESPACE);
-        const inventory = this.repositories.forTransaction(transaction);
-        const claim = await inventory.claimIdempotency({
+        return withInternalReservationOperation(transaction, RESERVE_STOCK_OPERATION_NAMESPACE, async () => {
+          const inventory = this.repositories.forTransaction(transaction);
+          const claim = await inventory.claimIdempotency({
           businessId: normalized.businessId,
           operationNamespace: RESERVE_STOCK_OPERATION_NAMESPACE,
           idempotencyKey: normalized.idempotencyKey,
           requestFingerprint,
           actorId: context.actorId,
         });
-        if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
+          if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
 
-        const existing = await inventory.findReservationBySource({
+          const existing = await inventory.findReservationBySource({
           businessId: normalized.businessId,
           sourceNamespace: normalized.sourceNamespace,
           sourceReference: normalized.sourceReference,
           sourceLineReference: normalized.sourceLineReference,
         });
-        if (existing) {
+          if (existing) {
           if (!sameReserveIdentity(existing, normalized) || existing.status !== "ACTIVE") {
             throw new StockReservationError("RESERVATION_CONFLICT");
           }
@@ -305,24 +347,24 @@ export class ReserveStock {
           return mapOutcome(outcome);
         }
 
-        const catalog = this.catalogs.forTransaction(transaction);
-        const product = await catalog.getProduct(normalized.businessId, normalized.productId);
+          const catalog = this.catalogs.forTransaction(transaction);
+          const product = await catalog.getProduct(normalized.businessId, normalized.productId);
         if (!product || product.status !== "ACTIVE" || product.archivedAt) {
           throw new StockReservationError("NOT_FOUND");
         }
 
-        const locked = await inventory.lockOrCreatePosition({
+          const locked = await inventory.lockOrCreatePosition({
           businessId: normalized.businessId,
           locationId: normalized.locationId,
           productId: normalized.productId,
           onHandQuantity: BigInt(0),
           reservedQuantity: BigInt(0),
         });
-        const current = rehydratePosition(locked.state);
+          const current = rehydratePosition(locked.state);
         const transitioned = current.reserve(normalized.quantity);
         if (!transitioned.ok) throw new StockReservationError("VALIDATION_FAILED");
-        const after = transitioned.value.snapshot;
-        const creation = await inventory.createReservation({
+          const after = transitioned.value.snapshot;
+          const creation = await inventory.createReservation({
           businessId: normalized.businessId,
           inventoryPositionId: locked.id,
           productId: normalized.productId,
@@ -333,7 +375,7 @@ export class ReserveStock {
           sourceLineReference: normalized.sourceLineReference,
           actorId: context.actorId,
         });
-        if (!creation.created) {
+          if (!creation.created) {
           if (!sameReserveIdentity(creation.record, normalized) || creation.record.status !== "ACTIVE") {
             throw new StockReservationError("RESERVATION_CONFLICT");
           }
@@ -342,7 +384,7 @@ export class ReserveStock {
           return mapOutcome(outcome);
         }
 
-        await inventory.savePosition({
+          await inventory.savePosition({
           id: locked.id,
           state: {
             businessId: after.businessId,
@@ -352,10 +394,11 @@ export class ReserveStock {
             reservedQuantity: after.reservedQuantity,
           },
         });
-        const outcome = createOutcome(creation.record, after, RESERVE_STOCK_OPERATION_NAMESPACE, normalized.idempotencyKey, context.actorId);
-        await appendReservationEvent(inventory, outcome, RESERVE_STOCK_EVENT_TYPE);
-        await inventory.completeIdempotency(claim.recordId, outcome);
-        return mapOutcome(outcome);
+          const outcome = createOutcome(creation.record, after, RESERVE_STOCK_OPERATION_NAMESPACE, normalized.idempotencyKey, context.actorId);
+          await appendReservationEvent(inventory, outcome, RESERVE_STOCK_EVENT_TYPE);
+          await inventory.completeIdempotency(claim.recordId, outcome);
+          return mapOutcome(outcome);
+        });
       });
     } catch (error) {
       throw mapReservationFailure(error);
@@ -378,25 +421,25 @@ export class ReserveBundleStock {
 
     try {
       return await this.transactions.withinActorTransaction(context.actorId, async (transaction) => {
-        await markInternalReservationOperation(transaction, RESERVE_BUNDLE_OPERATION_NAMESPACE);
-        const inventory = this.repositories.forTransaction(transaction);
-        const catalog = this.catalogs.forTransaction(transaction);
-        const claim = await inventory.claimIdempotency({
+        return withInternalReservationOperation(transaction, RESERVE_BUNDLE_OPERATION_NAMESPACE, async () => {
+          const inventory = this.repositories.forTransaction(transaction);
+          const catalog = this.catalogs.forTransaction(transaction);
+          const claim = await inventory.claimIdempotency({
           businessId: normalized.businessId,
           operationNamespace: RESERVE_BUNDLE_OPERATION_NAMESPACE,
           idempotencyKey: normalized.idempotencyKey,
           requestFingerprint,
           actorId: context.actorId,
         });
-        if (claim.kind === "COMMITTED") return decodeBundleOutcome(claim.record, requestFingerprint);
+          if (claim.kind === "COMMITTED") return decodeBundleOutcome(claim.record, requestFingerprint);
 
-        const bundle = await catalog.getBundle(normalized.businessId, normalized.bundleId);
+          const bundle = await catalog.getBundle(normalized.businessId, normalized.bundleId);
         if (!bundle || bundle.status !== "ACTIVE" || bundle.archivedAt || bundle.components.length === 0) {
           throw new StockReservationError("NOT_FOUND");
         }
 
-        const components = [...bundle.components].sort((left, right) => left.productId.localeCompare(right.productId));
-        const results: Array<BundleReservationOutcome["componentReservations"][number]> = [];
+          const components = [...bundle.components].sort((left, right) => left.productId.localeCompare(right.productId));
+          const results: Array<BundleReservationOutcome["componentReservations"][number]> = [];
         for (const component of components) {
           const componentQuantity = normalized.quantity * component.requiredQuantity;
           if (componentQuantity <= BigInt(0) || componentQuantity > MAX_PERSISTED_QUANTITY) {
@@ -463,7 +506,7 @@ export class ReserveBundleStock {
           results.push(bundleComponentOutcome(creation.record, after, sourceLineReference));
         }
 
-        const outcome: BundleReservationOutcome = {
+          const outcome: BundleReservationOutcome = {
           kind: "BUNDLE_RESERVATION",
           businessId: normalized.businessId,
           locationId: normalized.locationId,
@@ -477,8 +520,8 @@ export class ReserveBundleStock {
           idempotencyKey: normalized.idempotencyKey,
           actorId: context.actorId,
         };
-        const eventId = randomUUID() as OutboxEventId;
-        await inventory.appendOutboxEvent({
+          const eventId = randomUUID() as OutboxEventId;
+          await inventory.appendOutboxEvent({
           id: eventId,
           businessId: normalized.businessId,
           aggregateType: "STOCK_RESERVATION_BUNDLE",
@@ -503,8 +546,9 @@ export class ReserveBundleStock {
             occurredAt: new Date().toISOString(),
           },
         });
-        await inventory.completeIdempotency(claim.recordId, outcome);
-        return mapBundleOutcome(outcome);
+          await inventory.completeIdempotency(claim.recordId, outcome);
+          return mapBundleOutcome(outcome);
+        });
       });
     } catch (error) {
       throw mapReservationFailure(error);
@@ -526,21 +570,21 @@ export class ReleaseStock {
 
     try {
       return await this.transactions.withinActorTransaction(context.actorId, async (transaction) => {
-        await markInternalReservationOperation(transaction, RELEASE_STOCK_OPERATION_NAMESPACE);
-        const inventory = this.repositories.forTransaction(transaction);
-        const claim = await inventory.claimIdempotency({
+        return withInternalReservationOperation(transaction, RELEASE_STOCK_OPERATION_NAMESPACE, async () => {
+          const inventory = this.repositories.forTransaction(transaction);
+          const claim = await inventory.claimIdempotency({
           businessId: command.businessId,
           operationNamespace: RELEASE_STOCK_OPERATION_NAMESPACE,
           idempotencyKey: command.idempotencyKey,
           requestFingerprint,
           actorId: context.actorId,
         });
-        if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
+          if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
 
-        const reservation = await inventory.lockReservation(command.businessId, command.reservationId);
+          const reservation = await inventory.lockReservation(command.businessId, command.reservationId);
         if (!reservation) throw new StockReservationError("NOT_FOUND");
         if (reservation.locationId !== command.locationId) throw new StockReservationError("NOT_AUTHORIZED");
-        const locked = await inventory.lockOrCreatePosition({
+          const locked = await inventory.lockOrCreatePosition({
           businessId: reservation.businessId,
           locationId: reservation.locationId,
           productId: reservation.productId,
@@ -565,10 +609,11 @@ export class ReleaseStock {
           "RELEASED",
           null,
         );
-        const outcome = createOutcome(released, after, RELEASE_STOCK_OPERATION_NAMESPACE, command.idempotencyKey, context.actorId);
-        await appendReservationEvent(inventory, outcome, RELEASE_STOCK_EVENT_TYPE);
-        await inventory.completeIdempotency(claim.recordId, outcome);
-        return mapOutcome(outcome);
+          const outcome = createOutcome(released, after, RELEASE_STOCK_OPERATION_NAMESPACE, command.idempotencyKey, context.actorId);
+          await appendReservationEvent(inventory, outcome, RELEASE_STOCK_EVENT_TYPE);
+          await inventory.completeIdempotency(claim.recordId, outcome);
+          return mapOutcome(outcome);
+        });
       });
     } catch (error) {
       throw mapReservationFailure(error);
@@ -590,21 +635,21 @@ export class ConsumeStock {
 
     try {
       return await this.transactions.withinActorTransaction(context.actorId, async (transaction) => {
-        await markInternalReservationOperation(transaction, CONSUME_STOCK_OPERATION_NAMESPACE);
-        const inventory = this.repositories.forTransaction(transaction);
-        const claim = await inventory.claimIdempotency({
+        return withInternalReservationOperation(transaction, CONSUME_STOCK_OPERATION_NAMESPACE, async () => {
+          const inventory = this.repositories.forTransaction(transaction);
+          const claim = await inventory.claimIdempotency({
           businessId: command.businessId,
           operationNamespace: CONSUME_STOCK_OPERATION_NAMESPACE,
           idempotencyKey: command.idempotencyKey,
           requestFingerprint,
           actorId: context.actorId,
         });
-        if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
+          if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
 
-        const reservation = await inventory.lockReservation(command.businessId, command.reservationId);
+          const reservation = await inventory.lockReservation(command.businessId, command.reservationId);
         if (!reservation) throw new StockReservationError("NOT_FOUND");
         if (reservation.locationId !== command.locationId) throw new StockReservationError("NOT_AUTHORIZED");
-        const locked = await inventory.lockOrCreatePosition({
+          const locked = await inventory.lockOrCreatePosition({
           businessId: reservation.businessId,
           locationId: reservation.locationId,
           productId: reservation.productId,
@@ -645,10 +690,11 @@ export class ConsumeStock {
           "CONSUMED",
           stockMovementId,
         );
-        const outcome = createOutcome(consumed, after, CONSUME_STOCK_OPERATION_NAMESPACE, command.idempotencyKey, context.actorId);
-        await appendReservationEvent(inventory, outcome, CONSUME_STOCK_EVENT_TYPE);
-        await inventory.completeIdempotency(claim.recordId, outcome);
-        return mapOutcome(outcome);
+          const outcome = createOutcome(consumed, after, CONSUME_STOCK_OPERATION_NAMESPACE, command.idempotencyKey, context.actorId);
+          await appendReservationEvent(inventory, outcome, CONSUME_STOCK_EVENT_TYPE);
+          await inventory.completeIdempotency(claim.recordId, outcome);
+          return mapOutcome(outcome);
+        });
       });
     } catch (error) {
       throw mapReservationFailure(error);

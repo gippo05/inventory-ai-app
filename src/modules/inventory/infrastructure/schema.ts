@@ -14,7 +14,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 /** Infrastructure mirrors for the authoritative Sprint 2 ReceiveStock migration. */
-export const stockMovementType = pgEnum("stock_movement_type", ["STOCK_RECEIVED", "ADJUSTMENT_GAIN", "ADJUSTMENT_LOSS", "DAMAGE", "SALE_SHIPMENT", "SALE_FULFILLMENT"]);
+export const stockMovementType = pgEnum("stock_movement_type", ["STOCK_RECEIVED", "ADJUSTMENT_GAIN", "ADJUSTMENT_LOSS", "DAMAGE", "SALE_SHIPMENT", "SALE_FULFILLMENT", "RETURN_RESTOCK"]);
 export const stockReservationStatus = pgEnum("stock_reservation_status", ["ACTIVE", "RELEASED", "CONSUMED"]);
 
 export const inventoryPositions = pgTable("inventory_positions", {
@@ -44,6 +44,11 @@ export const stockMovements = pgTable("stock_movements", {
   productId: uuid("product_id").notNull(),
   locationId: uuid("location_id").notNull(),
   movementType: stockMovementType("movement_type").notNull(),
+  sourceReturnId: uuid("source_return_id"),
+  sourceReturnItemId: uuid("source_return_item_id"),
+  sourceOrderId: uuid("source_order_id"),
+  sourceOrderItemId: uuid("source_order_item_id"),
+  historicalBundleSource: text("historical_bundle_source"),
   quantityDelta: bigint("quantity_delta", { mode: "bigint" }).notNull(),
   onHandBefore: bigint("on_hand_before", { mode: "bigint" }).notNull(),
   onHandAfter: bigint("on_hand_after", { mode: "bigint" }).notNull(),

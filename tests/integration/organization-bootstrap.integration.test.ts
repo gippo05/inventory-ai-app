@@ -222,6 +222,14 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                   and privilege_type in ('SELECT', 'INSERT'))
                 or (kind = 'table' and object_name = 'public.stock_reservations'
                   and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
+               or (kind = 'table' and object_name = 'public.returns'
+                 and privilege_type in ('SELECT', 'INSERT'))
+               or (kind = 'table' and object_name = 'public.return_items'
+                 and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
+               or (kind = 'table' and object_name = 'public.refund_requests'
+                 and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
+               or (kind = 'table' and object_name = 'public.refunds'
+                 and privilege_type in ('SELECT', 'INSERT'))
                or (kind = 'table' and object_name = 'public.business_memberships'
                  and privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
                or (kind = 'table' and object_name in (
@@ -240,12 +248,14 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                  'current_user_is_business_creator(uuid)',
                  'current_user_can_bootstrap_business(uuid)',
                  'lock_catalog_product_for_commerce(uuid,uuid)',
-                 'lock_catalog_bundle_for_commerce(uuid,uuid)'
+                 'lock_catalog_bundle_for_commerce(uuid,uuid)',
+                 'return_historical_components(uuid,uuid)',
+                 'sprint_4g_audit_operation_allowed(uuid,text)'
                ) and privilege_type = 'EXECUTE')
              ))::int as unexpected
       from direct_grants
     `;
-    expect(directAcl).toEqual([{ total: 64, unexpected: 0 }]);
+    expect(directAcl).toEqual([{ total: 76, unexpected: 0 }]);
 
     const dependencyAllowList = await database().sql`
       select count(*)::int as total,
@@ -281,6 +291,10 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                     'public.idempotency_records'::regclass,
                     'public.outbox_events'::regclass,
                     'public.stock_reservations'::regclass,
+                    'public.returns'::regclass,
+                    'public.return_items'::regclass,
+                    'public.refund_requests'::regclass,
+                    'public.refunds'::regclass,
                     'public.orders'::regclass,
                     'public.order_items'::regclass,
                     'public.payments'::regclass
@@ -291,7 +305,9 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
                    'public.current_user_is_business_creator(uuid)'::regprocedure,
                    'public.current_user_can_bootstrap_business(uuid)'::regprocedure,
                    'public.lock_catalog_product_for_commerce(uuid,uuid)'::regprocedure,
-                   'public.lock_catalog_bundle_for_commerce(uuid,uuid)'::regprocedure
+                   'public.lock_catalog_bundle_for_commerce(uuid,uuid)'::regprocedure,
+                   'public.return_historical_components(uuid,uuid)'::regprocedure,
+                   'public.sprint_4g_audit_operation_allowed(uuid,text)'::regprocedure
                  ))
                )
              ))::int as unexpected
@@ -301,7 +317,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
         and dependency.deptype in ('o', 'a')
         and role_info.rolname = 'inventory_app'
     `;
-    expect(dependencyAllowList).toEqual([{ total: 34, unexpected: 0 }]);
+    expect(dependencyAllowList).toEqual([{ total: 40, unexpected: 0 }]);
 
     const policyRoles = await database().sql`
       select count(*)::int as covered

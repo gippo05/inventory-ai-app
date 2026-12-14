@@ -10,6 +10,7 @@ import type { Clock } from "../../../../shared/primitives/clock";
 import { systemClock } from "../../../../shared/primitives/clock";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
+import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
 import { Money } from "../../../../shared/primitives/money";
 import type { OrderId } from "../../domain/identifiers";
 import { asOrderId } from "../../domain/identifiers";
@@ -327,6 +328,14 @@ async function executeInTransaction(
   } catch (error) {
     if (error instanceof SalesRepositoryError) transactionAborted = error.transactionAborted;
     if (error instanceof WholesaleInventoryCommerceWriterError) transactionAborted = error.transactionAborted;
+    if (!(error instanceof WholesaleOrderLifecycleError)
+      && !(error instanceof SalesRepositoryError)
+      && !(error instanceof WholesaleInventoryCommerceWriterError)
+      && isPostgresError(error)) {
+      // Unknown provider errors may have aborted the transaction; do not
+      // issue follow-up SQL against an aborted caller-owned transaction.
+      transactionAborted = true;
+    }
     throw error;
   } finally {
     if (markerSet && !transactionAborted) {

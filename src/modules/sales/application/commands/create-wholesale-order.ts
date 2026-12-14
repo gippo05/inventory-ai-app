@@ -25,6 +25,7 @@ import {
   V1_OPERATING_CURRENCY,
 } from "../../../../shared/primitives/money";
 import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
+import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
 import type { BundleId, ProductId } from "../../../catalog";
 import {
   calculateOrderItemSnapshot,
@@ -327,6 +328,16 @@ export class CreateWholesaleOrder {
     } catch (error) {
       if (error instanceof SalesRepositoryError) transactionAborted = error.transactionAborted;
       if (error instanceof WholesaleInventoryCommerceWriterError) transactionAborted = error.transactionAborted;
+      if (error instanceof CatalogRepositoryError) transactionAborted = error.transactionAborted;
+      if (!(error instanceof CreateWholesaleOrderError)
+        && !(error instanceof SalesRepositoryError)
+        && !(error instanceof WholesaleInventoryCommerceWriterError)
+        && !(error instanceof CatalogRepositoryError)
+        && isPostgresError(error)) {
+        // Unknown provider errors may have aborted the transaction; do not
+        // issue follow-up SQL against an aborted caller-owned transaction.
+        transactionAborted = true;
+      }
       throw error;
     } finally {
       if (markerSet && !transactionAborted) {

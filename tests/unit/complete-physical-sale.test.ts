@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CompletePhysicalSale,
   CompletePhysicalSaleError,
+  calculateOrderItemSnapshot,
   type CompletePhysicalSaleCommand,
   type SalesIdempotencyClaim,
   type SalesRepository,
@@ -21,7 +22,7 @@ import type { ExecutionContext } from "../../src/shared/primitives/execution-con
 import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
 import { Money } from "../../src/shared/primitives/money";
 import type { TransactionContext, TransactionManager } from "../../src/shared/primitives/transaction";
-import { asProductId } from "../../src/modules/catalog";
+import { asProductId, asBundleId } from "../../src/modules/catalog";
 
 const actorId = asActorId("11111111-1111-1111-1111-111111111111");
 const businessId = asBusinessId("22222222-2222-2222-2222-222222222222");
@@ -46,11 +47,13 @@ class FakeTransactionManager implements TransactionManager {
 class FakeTransaction implements TransactionContext {
   readonly kind = "transaction" as const;
   readonly driver = {};
-  private marker = "";
+  marker = "";
 
-  async query(statement: string): Promise<readonly Record<string, unknown>[]> {
+  async query(statement: string, parameters: readonly unknown[] = []): Promise<readonly Record<string, unknown>[]> {
     if (statement.includes("current_setting")) return [{ value: this.marker }];
-    if (statement.includes("set_config")) return [];
+    if (statement.includes("set_config")) {
+      this.marker = String(parameters[1] ?? "");
+    }
     return [];
   }
 }
@@ -179,6 +182,49 @@ function service(role: "OWNER" | "MANAGER" | "CASHIER", sales: FakeSalesReposito
 }
 
 describe("CompletePhysicalSale", () => {
+  it("captures immutable historical Bundle composition used by the original fulfillment", async () => {
+    const sales = new FakeSalesRepository();
+    const inventory = new FakeInventoryWriter();
+    const bundleId = asBundleId("99999999-9999-9999-9999-999999999999");
+    const components = [{ productId, requiredQuantity: BigInt(3) }];
+    const execution = new CompletePhysicalSale(
+      { getExecutionContext: async () => context("CASHIER") }, new FakeTransactionManager(),
+      { forTransaction: () => sales },
+      { forTransaction: () => ({
+        resolveProduct: async () => product(), resolvePrice: async () => null,
+        resolveBundle: async () => ({ targetType: "BUNDLE", bundleId, businessId, name: "Historical kit", sku: "KIT",
+          currentRetailPrice: php(1000), currentTechnicianPrice: php(800), currentCost: null, components }),
+      }) },
+      { forTransaction: () => inventory },
+    );
+    await execution.execute(command({ lines: [{ ...command().lines[0]!, targetType: "BUNDLE", targetId: bundleId }] }));
+    components[0]!.requiredQuantity = BigInt(99);
+    expect(sales.items[0]?.bundleComponentsSnapshot).toEqual([{ productId, requiredQuantity: BigInt(3) }]);
+    expect(inventory.demands).toEqual([{ productId, quantity: BigInt(6) }]);
+  });
+
+  it("rejects malformed prospective Bundle snapshots and requires a snapshot for Bundle OrderItems", () => {
+    const base = {
+      targetType: "BUNDLE" as const,
+      targetId: "99999999-9999-9999-9999-999999999999",
+      nameSnapshot: "Bundle",
+      skuSnapshot: "BUNDLE",
+      quantity: BigInt(1),
+      selectedPriceTier: "RETAIL" as const,
+      baseUnitPrice: php(1000),
+      manualDiscountPerUnit: php(0),
+      unitCostSnapshot: null,
+    };
+    expect(() => calculateOrderItemSnapshot({ ...base, bundleComponentsSnapshot: null }))
+      .toThrowError(/INVALID_ORDER_STATE/);
+    expect(() => calculateOrderItemSnapshot({ ...base, bundleComponentsSnapshot: [
+      { productId, requiredQuantity: BigInt(1) },
+      { productId, requiredQuantity: BigInt(2) },
+    ] })).toThrowError(/INVALID_ORDER_STATE/);
+    expect(() => calculateOrderItemSnapshot({ ...base, bundleComponentsSnapshot: [
+      { productId, requiredQuantity: BigInt(0) },
+    ] })).toThrowError(/INVALID_ORDER_STATE/);
+  });
   it("creates a safe paid Product sale and aggregates Product demand", async () => {
     const sales = new FakeSalesRepository();
     const inventory = new FakeInventoryWriter();
@@ -221,10 +267,11 @@ describe("CompletePhysicalSale", () => {
   it("rejects stale prices and payment mismatch without authoritative effects", async () => {
     const sales = new FakeSalesRepository();
     const inventory = new FakeInventoryWriter();
-    const { execution } = service("CASHIER", sales, inventory);
+    const { execution, transactions } = service("CASHIER", sales, inventory);
     await expect(execution.execute(command({
       lines: [{ ...command().lines[0]!, expectedBaseUnitPrice: php(900) }],
     }))).rejects.toMatchObject({ code: "PRICE_CHANGED" });
+    expect(transactions.transaction.marker).toBe("");
     await expect(execution.execute(command({
       idempotencyKey: "sale-2",
       payments: [{ method: "GCASH", amount: php(1000), externalReference: null }],

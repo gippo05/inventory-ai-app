@@ -144,7 +144,7 @@ export interface CatalogRepositoryFactory {
 export type CatalogRepositoryErrorCode = "NOT_AUTHORIZED" | "CONFLICT" | "INVALID_REFERENCE" | "INVALID_STATE" | "PERSISTENCE_FAILED";
 
 export class CatalogRepositoryError extends Error {
-  constructor(readonly code: CatalogRepositoryErrorCode) {
+  constructor(readonly code: CatalogRepositoryErrorCode, readonly transactionAborted = false) {
     super(`Catalog persistence failed: ${code}`);
     this.name = "CatalogRepositoryError";
   }

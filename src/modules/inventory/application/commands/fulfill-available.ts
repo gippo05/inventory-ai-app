@@ -1,6 +1,7 @@
 import { Capability, hasCapability } from "../../../organization";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import type { TransactionContext } from "../../../../shared/primitives/transaction";
+import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
 import {
   InventoryPosition,
   type InventoryPositionSnapshot,
@@ -52,7 +53,10 @@ export type InventoryCommerceWriterErrorCode =
   | "PERSISTENCE_FAILED";
 
 export class InventoryCommerceWriterError extends Error {
-  constructor(readonly code: InventoryCommerceWriterErrorCode) {
+  constructor(
+    readonly code: InventoryCommerceWriterErrorCode,
+    readonly transactionAborted = false,
+  ) {
     super(`Inventory Commerce writer failed: ${code}`);
     this.name = "InventoryCommerceWriterError";
   }
@@ -176,10 +180,12 @@ class TransactionBoundInventoryCommerceWriter implements InventoryCommerceWriter
       if (error instanceof InventoryCommerceWriterError) throw error;
       if (error instanceof InventoryRepositoryError) {
         transactionAborted = error.transactionAborted;
-        if (error.code === "NOT_AUTHORIZED") throw new InventoryCommerceWriterError("NOT_AUTHORIZED");
-        if (error.code === "INVALID_STATE") throw new InventoryCommerceWriterError("INVALID_STATE");
+        if (error.code === "NOT_AUTHORIZED") throw new InventoryCommerceWriterError("NOT_AUTHORIZED", transactionAborted);
+        if (error.code === "INVALID_STATE") throw new InventoryCommerceWriterError("INVALID_STATE", transactionAborted);
+        throw new InventoryCommerceWriterError("PERSISTENCE_FAILED", transactionAborted);
       }
-      throw new InventoryCommerceWriterError("PERSISTENCE_FAILED");
+      transactionAborted = isPostgresError(error);
+      throw new InventoryCommerceWriterError("PERSISTENCE_FAILED", transactionAborted);
     } finally {
       if (operationMarkerSet && !transactionAborted) {
         await this.transaction.query("select set_config($1, $2, true)", [

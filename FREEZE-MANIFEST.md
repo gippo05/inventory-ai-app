@@ -8,6 +8,8 @@ This manifest freezes the product, backend architecture, delivery baseline, and 
 
 ## Amendment history
 
+- Approved post-freeze amendment: **2026-09-06 — DG-004 Refund Approval and DG-021/DG-022/DG-023 Sprint 4 financial, Return lifecycle, and historical Bundle semantics**. The binding implementation contract is `docs/sprints/SPRINT-04-refunds-returns-inspection.md`. Sprint 3 remains accepted/frozen; the amendment authorizes forward-compatible POS Bundle snapshots within Sprint 4.
+
 - Original V1 baseline freeze: **2026-08-20**
 - Approved post-freeze amendment: **2026-08-24 — DG-014 Technician Pricing**
 - Approved post-freeze amendment: **2026-08-25 — DG-003 Payment Support + DG-013 PHP Operating Currency**

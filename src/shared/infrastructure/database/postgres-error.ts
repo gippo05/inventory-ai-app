@@ -10,3 +10,8 @@ export function postgresErrorCode(error: unknown): string | undefined {
 
   return undefined;
 }
+
+export function isPostgresError(error: unknown): boolean {
+  const code = postgresErrorCode(error);
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code);
+}

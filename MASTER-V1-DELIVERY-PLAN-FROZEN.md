@@ -129,7 +129,7 @@ Manual SKU vs generated fallback; barcode V1 vs deferred.
 **Resolved/Approved on 2026-08-25 by the architecture owner.** PaymentMethod records how money was actually received: `CASH`, `GCASH`, `MAYA`, `BANK_TRANSFER`, or `CARD`. PaymentTerms/SettlementMode records when payment is expected: `PAY_NOW`, `COD`, or `CREDIT_AR`. COD and CREDIT_AR are not PaymentMethods and do not create fake Payments; later collection records actual money received through a supported method. Optional external/reference identifiers are allowed. Provider integrations and sensitive card data are out of scope.
 
 ## DG-004 Refund approval credential policy
-PIN/auth method, hashing, failed attempts, cooldown; must resolve to real approver identity.
+**Resolved/Approved on 2026-09-06.** Existing authenticated Owner/Manager session with durable requester/approver identity and timestamps; no PIN or dual-control requirement. Cashier requests never constitute an actual financial Refund. See `docs/sprints/SPRINT-04-refunds-returns-inspection.md` for approved DG-004/DG-021/DG-022/DG-023 implementation semantics.
 
 ## DG-005 Analytics thresholds
 Analysis windows, fast/slow thresholds, minimum samples.
@@ -269,6 +269,8 @@ Key tasks:
 # Sprint 4 - Refunds, Returns & Inspection
 
 Goal: financial refunds and physical return decisions without rewriting original orders.
+
+**Amended/authorized on 2026-09-06:** implement the binding Sprint 4 contract in `docs/sprints/SPRINT-04-refunds-returns-inspection.md`: Order-linked immutable Refund facts following request approval; gross collection balances preserved; fixed-quantity ReturnItem receipt with mixed whole-unit disposition; historical whole-Bundle returns with fail-closed legacy restock. No final independent review is authorized until the architecture owner receives the implementation report.
 
 Key tasks:
 

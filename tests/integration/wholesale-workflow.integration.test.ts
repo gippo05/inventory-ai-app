@@ -656,10 +656,11 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
     `;
     expect(reservation).toEqual([{ status: "CONSUMED", consumed: true }]);
     const movement = await database().sql`
-      select movement_type::text, quantity_delta, on_hand_before, on_hand_after,
-             reserved_after, available_after, operation_namespace
+       select movement_type::text, quantity_delta, on_hand_before, on_hand_after,
+              reserved_after, available_after, operation_namespace
         from public.stock_movements
        where business_id = ${businessId}::uuid and product_id = ${productA}::uuid
+       order by occurred_at, id
     `;
     expect(movement).toEqual([{ movement_type: "STOCK_RECEIVED", quantity_delta: "5", on_hand_before: "0", on_hand_after: "5", reserved_after: "0", available_after: "5", operation_namespace: "inventory.receive-stock" }, { movement_type: "SALE_SHIPMENT", quantity_delta: "-2", on_hand_before: "5", on_hand_after: "3", reserved_after: "0", available_after: "3", operation_namespace: "sales.fulfill-wholesale-order" }]);
     const secondAttempt = await services("MANAGER").fulfill.execute({

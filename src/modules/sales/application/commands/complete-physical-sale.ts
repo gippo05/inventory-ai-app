@@ -4,8 +4,8 @@ import {
   Capability,
   hasCapability,
 } from "../../../organization";
-import type { CatalogCommerceBundleTarget, CatalogCommerceProductTarget, CatalogCommerceReaderFactory } from "../../../catalog";
-import type { InventoryCommerceWriterFactory } from "../../../inventory";
+import { CatalogRepositoryError, type CatalogCommerceBundleTarget, type CatalogCommerceProductTarget, type CatalogCommerceReaderFactory } from "../../../catalog";
+import { InventoryCommerceWriterError, type InventoryCommerceWriterFactory } from "../../../inventory";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import type { Clock } from "../../../../shared/primitives/clock";
 import { systemClock } from "../../../../shared/primitives/clock";
@@ -15,10 +15,12 @@ import {
   V1_OPERATING_CURRENCY,
 } from "../../../../shared/primitives/money";
 import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
+import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
 import type { BundleId, ProductId } from "../../../catalog";
 import {
   calculateOrderItemSnapshot,
   derivePaymentState,
+  multiplyPersistedQuantities,
   requirePhysicalStorePayNow,
   SalesDomainError,
   sumOrderItems,
@@ -210,8 +212,10 @@ export class CompletePhysicalSale {
     requestFingerprint: string,
   ): Promise<CompletePhysicalSaleResult> {
     const previousMarker = await readOperationMarker(transaction);
+    let markerSet = false;
+    let transactionAborted = false;
     await transaction.query("select set_config($1, $2, true)", [INTERNAL_OPERATION_SETTING, SALES_INTERNAL_OPERATION_MARKER]);
-    let success = false;
+    markerSet = true;
     try {
       const sales = this.salesRepositories.forTransaction(transaction);
       const claim = await sales.claimIdempotency({
@@ -222,9 +226,7 @@ export class CompletePhysicalSale {
         actorId: context.actorId,
       });
       if (claim.kind === "COMMITTED") {
-        const replay = decodeOutcome(claim.record, requestFingerprint);
-        success = true;
-        return replay;
+        return decodeOutcome(claim.record, requestFingerprint);
       }
 
       const catalog = this.catalogReaders.forTransaction(transaction);
@@ -299,10 +301,22 @@ export class CompletePhysicalSale {
         idempotencyKey: command.idempotencyKey,
       });
       await sales.completeIdempotency(claim.recordId, outcome);
-      success = true;
       return mapOutcome(outcome);
+    } catch (error) {
+      if (error instanceof SalesRepositoryError) {
+        transactionAborted = error.transactionAborted;
+      } else if (error instanceof InventoryCommerceWriterError) {
+        transactionAborted = error.transactionAborted;
+      } else if (error instanceof CatalogRepositoryError) {
+        transactionAborted = error.transactionAborted;
+      } else if (!(error instanceof CompletePhysicalSaleError)) {
+        // Unknown provider errors may have aborted the transaction; do not
+        // issue follow-up SQL against an aborted caller-owned transaction.
+        transactionAborted = isPostgresError(error);
+      }
+      throw error;
     } finally {
-      if (success) {
+      if (markerSet && !transactionAborted) {
         await transaction.query("select set_config($1, $2, true)", [INTERNAL_OPERATION_SETTING, previousMarker ?? ""]);
       }
     }
@@ -465,6 +479,12 @@ function computeSale(
         baseUnitPrice,
         manualDiscountPerUnit: discount,
         unitCostSnapshot: resolved.cogs,
+        bundleComponentsSnapshot: target.targetType === "BUNDLE"
+          ? target.components.map((component) => ({
+            productId: component.productId,
+            requiredQuantity: component.requiredQuantity,
+          }))
+          : null,
       });
     } catch (error) {
       if (error instanceof Error && error.name === "SalesDomainError") {
@@ -494,7 +514,7 @@ function computeSale(
       addDemand(demandMap, target.productId, line.quantity);
     } else {
       for (const component of target.components) {
-        addDemand(demandMap, component.productId, line.quantity * component.requiredQuantity);
+        addDemand(demandMap, component.productId, multiplyPersistedQuantities(line.quantity, component.requiredQuantity));
       }
     }
   }
