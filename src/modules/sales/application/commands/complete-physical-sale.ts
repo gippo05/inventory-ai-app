@@ -9,7 +9,7 @@ import { InventoryCommerceWriterError, type InventoryCommerceWriterFactory } fro
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import type { Clock } from "../../../../shared/primitives/clock";
 import { systemClock } from "../../../../shared/primitives/clock";
-import type { BusinessId, LocationId } from "../../../../shared/primitives/identifiers";
+import type { BusinessId } from "../../../../shared/primitives/identifiers";
 import {
   Money,
   V1_OPERATING_CURRENCY,
@@ -310,8 +310,7 @@ export class CompletePhysicalSale {
       } else if (error instanceof CatalogRepositoryError) {
         transactionAborted = error.transactionAborted;
       } else if (!(error instanceof CompletePhysicalSaleError)) {
-        // Unknown provider errors may have aborted the transaction; do not
-        // issue follow-up SQL against an aborted caller-owned transaction.
+        // WARNING: Provider errors may abort the caller-owned transaction; do not issue follow-up SQL if aborted.
         transactionAborted = isPostgresError(error);
       }
       throw error;

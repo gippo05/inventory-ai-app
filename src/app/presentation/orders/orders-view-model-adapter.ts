@@ -217,8 +217,7 @@ export function createOrderDetailViewModel(input: {
 }): OrderDetailViewModel {
   return {
     ...detailView(input.order),
-    // The query service already applied the capability-safe projection. Keep
-    // the actor projection separate so UI affordances never become authority.
+    // INVARIANT: The query service applies the capability-safe projection; UI affordances must never become authority.
     canViewCost: input.context.role !== "CASHIER" && input.order.canViewCost,
   };
 }
@@ -271,7 +270,7 @@ export function createOrdersErrorViewModel(message: string): OrdersWorkspaceView
   };
 }
 
-export function createOrderDetailErrorViewModel(message: string): OrderDetailViewModel {
+export function createOrderDetailErrorViewModel(_message: string): OrderDetailViewModel {
   return {
     id: "Unavailable",
     businessId: "" as OrderDetailViewModel["businessId"],

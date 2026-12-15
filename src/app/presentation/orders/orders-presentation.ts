@@ -10,17 +10,12 @@ import type {
   OrderDetailViewModel,
   OrderFulfillmentStatus,
   OrderItemViewModel,
-  OrderListRowViewModel,
   OrderPaymentMethod,
   OrderPaymentStatus,
   OrderPaymentTerms,
   OrderPriceTier,
   OrdersActorViewModel,
-  OrdersChannelFilter,
   OrdersFilterViewModel,
-  OrdersFulfillmentFilter,
-  OrdersPaymentStatusFilter,
-  OrdersPaymentTermsFilter,
   OrderTargetType,
 } from "./orders-view-model";
 
@@ -59,9 +54,9 @@ export function actorViewModel(context: ExecutionContext, displayName: string, c
 export function formatOrderMoney(value: MoneySnapshot | null | undefined): string {
   if (!value || value.currency !== V1_OPERATING_CURRENCY || !/^-?\d+$/.test(value.minorUnits)) return "Not set";
   try {
-    const minorUnits = BigInt(value.minorUnits);
-    const negative = minorUnits < ZERO;
-    const absolute = negative ? -minorUnits : minorUnits;
+    const valueMinorUnits = BigInt(value.minorUnits);
+    const negative = valueMinorUnits < ZERO;
+    const absolute = negative ? -valueMinorUnits : valueMinorUnits;
     const whole = absolute / BigInt(100);
     const fraction = (absolute % BigInt(100)).toString().padStart(2, "0");
     return `${negative ? "-" : ""}PHP ${new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(whole)}.${fraction}`;

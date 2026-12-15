@@ -2,14 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   CancelWholesaleOrder,
-  CancelWholesaleOrderError,
   CreateWholesaleOrder,
   CreateWholesaleOrderError,
   FulfillWholesaleOrder,
-  FulfillWholesaleOrderError,
   RecordOrderPayment,
-  RecordOrderPaymentError,
-  type CancelWholesaleOrderCommand,
   type CreateWholesaleOrderCommand,
   type FulfillWholesaleOrderCommand,
   type SalesIdempotencyClaim,
@@ -19,7 +15,6 @@ import {
   type SalesPaymentInsert,
   type SalesRepository,
   type SalesRepositoryFactory,
-  type SalesRepositoryErrorCode,
   SalesRepositoryError,
 } from "../../src/modules/sales";
 import type {

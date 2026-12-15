@@ -18,7 +18,6 @@ import {
   ReceiveStockError,
   ReserveStock,
   ReserveBundleStock,
-  InventoryQueryError,
   InventoryQueryService,
 } from "../../src/modules/inventory";
 import { DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";

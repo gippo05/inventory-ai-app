@@ -26,7 +26,7 @@ export type IconName =
   | "team"
   | "x";
 
-const paths: Record<IconName, React.ReactNode> = {
+const paths = {
   activity: <><path d="M4 12h3l2-5 4 10 2-5h5" /></>,
   ai: <><path d="m12 3 1.1 3.1L16 7.2l-2.9 1.1L12 12l-1.1-3.7L8 7.2l2.9-1.1L12 3Z" /><path d="m18 14 .7 2.1L21 17l-2.3.9L18 20l-.7-2.1L15 17l2.3-.9L18 14Z" /></>,
   analytics: <><path d="M5 20V10M12 20V4M19 20v-7" /><path d="M3 20h18" /></>,
@@ -51,7 +51,7 @@ const paths: Record<IconName, React.ReactNode> = {
   sort: <><path d="m8 9 4-4 4 4M16 15l-4 4-4-4" /></>,
   team: <><circle cx="9" cy="8" r="3" /><circle cx="17" cy="9" r="2.5" /><path d="M3 20c0-4 2-6 6-6s6 2 6 6M15 15c4 0 6 1.7 6 5" /></>,
   x: <><path d="m6 6 12 12M18 6 6 18" /></>,
-};
+} satisfies Record<IconName, React.ReactNode>;
 
 export function Icon({ name, ...props }: { readonly name: IconName } & SVGProps<SVGSVGElement>) {
   return (

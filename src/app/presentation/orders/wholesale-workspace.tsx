@@ -21,7 +21,6 @@ import {
 import type { MoneySnapshot } from "../../../shared/primitives/money";
 import type {
   OrderTargetType,
-  OrdersActorViewModel,
   WholesaleCreateState,
   WholesaleSellableViewModel,
   WholesaleWorkspaceActions,
@@ -148,7 +147,7 @@ export function WholesaleWorkspace({ viewModel, actions }: { readonly viewModel:
   useEffect(() => {
     if (paymentTerms === "PAY_NOW" && preview.valid) setPaymentAmount(moneyInput(preview.total.minorUnits));
     if (paymentTerms !== "PAY_NOW" && paymentAmount === moneyInput(preview.total.minorUnits)) setPaymentAmount("");
-    // An explicit amount remains a presentation input; the server derives and checks the final total.
+    // INVARIANT: The amount is presentation input; the server derives and checks the final total.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paymentTerms, preview.total.minorUnits, preview.valid]);
 

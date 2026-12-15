@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  InventoryPosition,
   InventoryRepositoryError,
   ReceiveStock,
   ReceiveStockError,
@@ -10,7 +9,6 @@ import {
   type InventoryPositionRecord,
   type InventoryRepository,
   type ReceiveStockCommand,
-  type ReceiveStockEventPayload,
   type ReceiveStockOutcome,
 } from "../../src/modules/inventory";
 import { asProductId } from "../../src/modules/catalog";
@@ -65,6 +63,7 @@ class FakeInventoryRepository implements InventoryRepository {
   saved: InventoryPositionRecord | null = null;
   movementCalls = 0;
   outboxCalls = 0;
+  readonly outboxPayloads: unknown[] = [];
   completeCalls = 0;
   failOutbox = false;
 
@@ -109,18 +108,19 @@ class FakeInventoryRepository implements InventoryRepository {
   async appendOutboxEvent(input: AppendOutboxEventInput): Promise<void> {
     if (this.failOutbox) throw new InventoryRepositoryError("PERSISTENCE_FAILED");
     this.outboxCalls += 1;
-    expect((input.payload as ReceiveStockEventPayload).stockMovementId).toBe(movementId);
+    this.outboxPayloads.push(input.payload);
   }
 }
 
 class FakeTransactions implements TransactionManager {
   calls = 0;
+  readonly scopedActors: (typeof actorId)[] = [];
   async withinTransaction<T>(work: (context: TransactionContext) => Promise<T>): Promise<T> {
     return work({ kind: "transaction", driver: {}, query: async () => [] });
   }
   async withinActorTransaction<T>(scopedActor: typeof actorId, work: (context: TransactionContext) => Promise<T>): Promise<T> {
     this.calls += 1;
-    expect(scopedActor).toBe(actorId);
+    this.scopedActors.push(scopedActor);
     return work({ kind: "transaction", driver: {}, query: async () => [] });
   }
 }
@@ -195,6 +195,8 @@ describe("ReceiveStock", () => {
       availableQuantity: quantity(10),
     });
     expect(transactions.calls).toBe(1);
+    expect(transactions.scopedActors).toEqual([actorId]);
+    expect(inventory.outboxPayloads).toEqual([expect.objectContaining({ stockMovementId: movementId })]);
     expect(inventory.saved?.state).toMatchObject({ onHandQuantity: quantity(10), reservedQuantity: quantity(0) });
     expect(inventory.movementCalls).toBe(1);
     expect(inventory.outboxCalls).toBe(1);
@@ -203,11 +205,13 @@ describe("ReceiveStock", () => {
 
   it("returns the original committed outcome for the same key and canonical command", async () => {
     const inventory = new FakeInventoryRepository();
-    const { service: receiveStock } = service(inventory);
+    const { service: receiveStock, transactions } = service(inventory);
     const first = await receiveStock.execute(command());
     const second = await receiveStock.execute(command());
 
     expect(second).toEqual(first);
+    expect(transactions.scopedActors).toEqual([actorId, actorId]);
+    expect(inventory.outboxPayloads).toEqual([expect.objectContaining({ stockMovementId: movementId })]);
     expect(inventory.movementCalls).toBe(1);
     expect(inventory.outboxCalls).toBe(1);
     expect(inventory.completeCalls).toBe(1);
@@ -215,12 +219,14 @@ describe("ReceiveStock", () => {
 
   it("rejects reuse of a key for a different canonical command", async () => {
     const inventory = new FakeInventoryRepository();
-    const { service: receiveStock } = service(inventory);
+    const { service: receiveStock, transactions } = service(inventory);
     await receiveStock.execute(command());
 
     await expect(receiveStock.execute(command({ quantity: quantity(11) }))).rejects.toMatchObject({
       code: "IDEMPOTENCY_CONFLICT",
     });
+    expect(transactions.scopedActors).toEqual([actorId, actorId]);
+    expect(inventory.outboxPayloads).toEqual([expect.objectContaining({ stockMovementId: movementId })]);
     expect(inventory.movementCalls).toBe(1);
   });
 
@@ -231,15 +237,19 @@ describe("ReceiveStock", () => {
 
     await expect(receiveStock.execute(command())).rejects.toEqual(new ReceiveStockError("NOT_AUTHORIZED"));
     expect(transactions.calls).toBe(0);
+    expect(transactions.scopedActors).toEqual([]);
+    expect(inventory.outboxPayloads).toEqual([]);
     expect(inventory.movementCalls).toBe(0);
   });
 
   it("does not report success when the outbox write fails", async () => {
     const inventory = new FakeInventoryRepository();
     inventory.failOutbox = true;
-    const { service: receiveStock } = service(inventory);
+    const { service: receiveStock, transactions } = service(inventory);
 
     await expect(receiveStock.execute(command())).rejects.toMatchObject({ code: "PERSISTENCE_FAILED" });
+    expect(transactions.scopedActors).toEqual([actorId]);
+    expect(inventory.outboxPayloads).toEqual([]);
     expect(inventory.completeCalls).toBe(0);
   });
 
@@ -250,5 +260,7 @@ describe("ReceiveStock", () => {
     await expect(receiveStock.execute(command({ quantity: quantity(0) }))).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
     await expect(receiveStock.execute(command({ idempotencyKey: " " }))).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
     expect(transactions.calls).toBe(0);
+    expect(transactions.scopedActors).toEqual([]);
+    expect(inventory.outboxPayloads).toEqual([]);
   });
 });

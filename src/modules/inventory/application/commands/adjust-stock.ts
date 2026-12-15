@@ -10,15 +10,11 @@ import type { ActorId, BusinessId, LocationId } from "../../../../shared/primiti
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
 import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
-import {
-  InventoryPosition,
-  type InventoryPositionState,
-} from "../../domain/inventory-position";
+import { InventoryPosition } from "../../domain/inventory-position";
 import type { InventoryPositionId, OutboxEventId, StockMovementId } from "../../domain/identifiers";
 import {
   InventoryRepositoryError,
   type InventoryPositionRecord,
-  type InventoryRepository,
   type InventoryRepositoryFactory,
 } from "./receive-stock";
 
@@ -133,9 +129,7 @@ export class AdjustStock {
         let markerSet = false;
         let transactionAborted = false;
         try {
-          // Physical quantity changes are paired with a StockMovement by the
-          // Sprint 4G database boundary. Keep the marker transaction-local so
-          // the command remains the only authority that can enter that path.
+          // INVARIANT: Sprint 4G pairs physical changes with StockMovement; keep the marker transaction-local to the command.
           await transaction.query("select set_config($1, $2, true)", [
             "request.inventory_internal_operation",
             ADJUST_STOCK_OPERATION_NAMESPACE,
@@ -254,8 +248,7 @@ export class AdjustStock {
           } else if (error instanceof CatalogRepositoryError) {
             transactionAborted = error.transactionAborted;
           } else if (!(error instanceof AdjustStockError) && isPostgresError(error)) {
-            // Unknown provider errors may have aborted the transaction; do not
-            // issue follow-up SQL against an aborted caller-owned transaction.
+            // WARNING: Provider errors may abort the caller-owned transaction; do not issue follow-up SQL if aborted.
             transactionAborted = true;
           }
           throw error;

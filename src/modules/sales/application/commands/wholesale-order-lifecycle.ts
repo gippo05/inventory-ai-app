@@ -17,7 +17,6 @@ import { asOrderId } from "../../domain/identifiers";
 import {
   derivePaymentState,
   SalesDomainError,
-  type FulfillmentStatus,
   type Order,
   type PaymentRecord,
   type PaymentStatus,
@@ -26,7 +25,6 @@ import {
 import {
   SalesRepositoryError,
   type SalesIdempotencyRecord,
-  type SalesRepository,
   type SalesRepositoryFactory,
 } from "../ports/sales-repository";
 import type { SalesExecutionContextProvider } from "../ports/sales-context";
