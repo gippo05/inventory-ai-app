@@ -14,3 +14,6 @@ supabase/.temp/
 supabase/.branches/
 tsconfig.tsbuildinfo
 *.log
+
+# Generated local code-navigation graph
+/graphify-out/

@@ -1,0 +1,49 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "R=\"$(git rev-parse --show-toplevel)\"; [ -f \"$R/.loki/loki.json\" ] || git -C \"$R\" cat-file -e HEAD:.loki/loki.json 2>/dev/null || [ -z \"$(git -C \"$R\" rev-list -1 --all -- .loki/loki.json 2>/dev/null)\" ] || { printf '%s\\n' 'loki: .loki/loki.json is not on this branch; Loki did not check this' >&2; exit 0; }; loki --root \"$R\" protect --harness claude || { printf '%s\\n' 'loki: hook command failed' >&2; exit 2; }",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "R=\"$(git rev-parse --show-toplevel)\" || { printf '%s\\n' 'loki: repository root unavailable' >&2; exit 2; }; [ -f \"$R/.loki/loki.json\" ] || git -C \"$R\" cat-file -e HEAD:.loki/loki.json 2>/dev/null || [ -z \"$(git -C \"$R\" rev-list -1 --all -- .loki/loki.json 2>/dev/null)\" ] || { printf '%s\\n' 'loki: .loki/loki.json is not on this branch; Loki did not check this' >&2; exit 0; }; loki --root \"$R\" shell --harness claude || { printf '%s\\n' 'loki: shell guard failed' >&2; exit 2; }",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "R=\"$(git rev-parse --show-toplevel)\"; [ -f \"$R/.loki/loki.json\" ] || git -C \"$R\" cat-file -e HEAD:.loki/loki.json 2>/dev/null || [ -z \"$(git -C \"$R\" rev-list -1 --all -- .loki/loki.json 2>/dev/null)\" ] || { printf '%s\\n' 'loki: .loki/loki.json is not on this branch; Loki did not check this' >&2; exit 0; }; loki context --root \"$R\" --event UserPromptSubmit || { printf '%s\\n' 'loki: context unavailable' >&2; exit 2; }",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "R=\"$(git rev-parse --show-toplevel)\"; [ -f \"$R/.loki/loki.json\" ] || git -C \"$R\" cat-file -e HEAD:.loki/loki.json 2>/dev/null || [ -z \"$(git -C \"$R\" rev-list -1 --all -- .loki/loki.json 2>/dev/null)\" ] || { printf '%s\\n' 'loki: .loki/loki.json is not on this branch; Loki did not check this' >&2; exit 0; }; loki --root \"$R\" hook --harness claude || { printf '%s\\n' 'loki: hook command failed' >&2; exit 2; }",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -42,12 +42,14 @@
     "sharp": "0.35.6"
   },
   "devDependencies": {
+    "@oxlint/plugins": "1.97.0",
     "@playwright/test": "^1.54.2",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.5.1",
+    "oxlint": "1.97.0",
     "supabase": "^2.115.0",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",

@@ -1,0 +1,25 @@
+{
+  "autoEnableCodemode": false,
+  "mcpServers": {
+    "graphify": {
+      "command": "~/.local/bin/graphify-mcp",
+      "args": [
+        "--graph",
+        "graphify-out/graph.json",
+        "--transport",
+        "stdio"
+      ],
+      "cwd": ".",
+      "env": {
+        "GRAPHIFY_QUERY_LOG_DISABLE": "1"
+      },
+      "description": "Local Inventory code graph. Query for navigation and verify relevant source. Use the default graph; no project_path override.",
+      "exposure": "hidden",
+      "toolExposure": {
+        "query_graph": "direct",
+        "get_node": "direct",
+        "get_neighbors": "direct"
+      }
+    }
+  }
+}

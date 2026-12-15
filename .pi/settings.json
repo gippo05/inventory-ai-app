@@ -1,0 +1,10 @@
+{
+  "packages": [
+    {
+      "source": "git:github.com/backnotprop/pstack@dc4938dcef15a2b1417cc5457a2e3a5b1bdade37",
+      "extensions": [],
+      "prompts": [],
+      "themes": []
+    }
+  ]
+}
