@@ -1,0 +1,15 @@
+[project]
+stitch_version = "0.2.0"
+name = "inventory-domain"
+language = "javascript"
+
+[source]
+path = "../.."
+
+[javascript]
+include = ["inventory-commerce-core"]
+
+[fuzz]
+timeout_ms = 2000
+max_nodes = 24
+jobs = 1
