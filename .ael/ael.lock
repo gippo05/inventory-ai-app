@@ -1,0 +1,332 @@
+{
+  "entities": {
+    "invariant.exact_php_money": {
+      "verifier_files": {
+        "tests/integration/complete-physical-sale.integration.test.ts": {
+          "content_hash": "7d0539c7bc062244cfbec4157c2f7385de83fa6c2b8cf42056f0a8aad37911eb"
+        },
+        "tests/unit/domain-invariants.pbt.test.ts": {
+          "content_hash": "00ce84cbda0f8da3721e81736d13cf349c97ef9f8239aae52fd2657ddfad37c5"
+        },
+        "tests/unit/money.test.ts": {
+          "content_hash": "a5e7a6af6a86616c6363edc09531fed12e1f24a884bbb094d0bed19f25918450"
+        },
+        "tests/unit/sales-domain.test.ts": {
+          "content_hash": "e3f04d875f576e8a2dc6f103eaf5220bcd1d32a1d2bc8caee217ca87c61fe5db"
+        }
+      }
+    },
+    "invariant.idempotent_outbox_atomicity": {
+      "verifier_files": {
+        "tests/integration/complete-physical-sale.integration.test.ts": {
+          "content_hash": "7d0539c7bc062244cfbec4157c2f7385de83fa6c2b8cf42056f0a8aad37911eb"
+        },
+        "tests/integration/receive-stock.integration.test.ts": {
+          "content_hash": "2214bb31a6bc88ec67997dad6fa45c22ec2f73d1999aaf4deb2818e41f9a3787"
+        },
+        "tests/integration/returns-refunds.integration.test.ts": {
+          "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
+        }
+      }
+    },
+    "invariant.no_marketplace_writeback": {
+      "verifier_files": {
+        "tests/architecture/architecture.test.ts": {
+          "content_hash": "f7ba934248b2c87bcf0e72f619ec28fed7e3630b1bd3419e358be256cc009955"
+        }
+      }
+    },
+    "invariant.refund_capacity_and_parent_lock": {
+      "verifier_files": {
+        "specs/quint/order_refund_lock.qnt": {
+          "content_hash": "54d260c6dde8bd5e4a679b0c2c7472282c05d88cd65865fb076f3d0bee2e3dbc"
+        },
+        "tests/integration/return-security.integration.test.ts": {
+          "content_hash": "36fa27eed2e9d4619ca74a734de86f409ec64835c46b30230c821b62529801b7"
+        },
+        "tests/integration/returns-refunds.integration.test.ts": {
+          "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
+        },
+        "tests/unit/returns-domain.test.ts": {
+          "content_hash": "66a16a935bf3f0ddcb74e048058e064a623bf12f2c716bd73b4ce79226429cf4"
+        }
+      }
+    },
+    "invariant.return_historical_bundle_immutability": {
+      "verifier_files": {
+        "tests/integration/returns-refunds.integration.test.ts": {
+          "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
+        },
+        "tests/unit/restock-returned.test.ts": {
+          "content_hash": "cb56b6c92015b53ca728bed49006145235c78ee0450b470ddeb94d3f902a0770"
+        },
+        "tests/unit/returns-domain.test.ts": {
+          "content_hash": "66a16a935bf3f0ddcb74e048058e064a623bf12f2c716bd73b4ce79226429cf4"
+        }
+      }
+    },
+    "invariant.stock_conservation": {
+      "verifier_files": {
+        "tests/integration/inventory-concurrency.integration.test.ts": {
+          "content_hash": "ace04bf5bc63efd73b496608fc74092d1cb05d8287ee829cd9eee3b338a6ac4b"
+        },
+        "tests/integration/return-security.integration.test.ts": {
+          "content_hash": "36fa27eed2e9d4619ca74a734de86f409ec64835c46b30230c821b62529801b7"
+        },
+        "tests/unit/domain-invariants.pbt.test.ts": {
+          "content_hash": "00ce84cbda0f8da3721e81736d13cf349c97ef9f8239aae52fd2657ddfad37c5"
+        },
+        "tests/unit/inventory-position.test.ts": {
+          "content_hash": "86bb9b7595f395d8de59f42162faa7ccfe68e1b18da50b23b38a64afca22c00b"
+        }
+      }
+    },
+    "invariant.tenant_and_capability_isolation": {
+      "verifier_files": {
+        "tests/integration/organization-rls.integration.test.ts": {
+          "content_hash": "def6928a413aee84a0da31cc42922cdf4c566f29432646f30106055192d40987"
+        },
+        "tests/integration/return-security.integration.test.ts": {
+          "content_hash": "36fa27eed2e9d4619ca74a734de86f409ec64835c46b30230c821b62529801b7"
+        },
+        "tests/unit/organization-authorization.test.ts": {
+          "content_hash": "96cec2eb26708391f7979e31e6fd916882f9bfc7e176ca9ef59dcd50f3be9c18"
+        }
+      }
+    },
+    "invariant.wholesale_fulfillment_lifecycle": {
+      "verifier_files": {
+        "tests/integration/wholesale-workflow.integration.test.ts": {
+          "content_hash": "ba0cd400077b84c0b21e80cb3e2d6a782e5b846afc30faf878eb636ebf7f0d5c"
+        },
+        "tests/unit/wholesale-workflow.test.ts": {
+          "content_hash": "5e7a2718241eb7f7114eb6955c7989aae7fb40ac4f363f45f85d4537d11618ce"
+        }
+      }
+    },
+    "component.app": {
+      "verifier_files": {
+        "tests/e2e/health.spec.ts": {
+          "content_hash": "1eec7f91dd119161543db7dbcc96abfb3e508abaebd39d9a143fdb9244c74f94"
+        },
+        "tests/unit/catalog-presentation.test.ts": {
+          "content_hash": "d5b5358fb5a4bf40a60d8fbc4679b9318cbb2b6b660655cec00cdaeb068e22e5"
+        },
+        "tests/unit/orders-presentation.test.ts": {
+          "content_hash": "00c3f8d6e980b74a53a92282f4de467a5ca4c452c87cd0b41e6f305618a81bee"
+        },
+        "tests/unit/pos-actions.test.ts": {
+          "content_hash": "6faf2a712caa73d3059425af5868c2c1a2ffae3698de67e9b1d4d5aae0356cae"
+        }
+      }
+    },
+    "component.catalog_application": {
+      "verifier_files": {
+        "tests/unit/catalog-operations.test.ts": {
+          "content_hash": "9db3dc4561bd94271b98386da5819e59ed899311bacff2d26b94d2d65dfc71e6"
+        },
+        "tests/unit/upload-product-image.test.ts": {
+          "content_hash": "0ebfe93efe7a890a4e0d69520aa0b6845a1fbb15ff56915d62452979bde2e803"
+        }
+      }
+    },
+    "component.catalog_domain": {
+      "signatures": {
+        "src::modules::catalog::domain::bundle-availability::calculateBundleAvailability": {
+          "file": "src/modules/catalog/domain/bundle-availability.ts",
+          "signature_hash": "86809c16d6f48a67a6bfde443606bf075f229fc3c440f671f055f68583955b7f"
+        }
+      },
+      "verifier_files": {
+        "tests/unit/bundle-availability.test.ts": {
+          "content_hash": "4f66f7577c8935bbd41552ba2692866acd01e779542534812ad724d4bd16cf7f"
+        }
+      }
+    },
+    "component.catalog_infrastructure": {
+      "verifier_files": {
+        "tests/integration/catalog-persistence.integration.test.ts": {
+          "content_hash": "e96483b43bf0eda4ac80e073c621cb1bd4d30439b791c152dac185699e41a633"
+        },
+        "tests/integration/catalog-upload.integration.test.ts": {
+          "content_hash": "bd429b3ee5084967440050cb06e3814bd532ffc62a550fd315fd66d7781b4117"
+        }
+      }
+    },
+    "component.inventory_commands": {
+      "verifier_files": {
+        "tests/integration/inventory-concurrency.integration.test.ts": {
+          "content_hash": "ace04bf5bc63efd73b496608fc74092d1cb05d8287ee829cd9eee3b338a6ac4b"
+        },
+        "tests/unit/receive-stock.test.ts": {
+          "content_hash": "01ec55eab3d2b0b56105a43b4495d08051c47accb0af202e0a65a54c33b0e3b1"
+        },
+        "tests/unit/restock-returned.test.ts": {
+          "content_hash": "cb56b6c92015b53ca728bed49006145235c78ee0450b470ddeb94d3f902a0770"
+        }
+      }
+    },
+    "component.inventory_domain": {
+      "signatures": {
+        "src::modules::inventory::domain::inventory-position::InventoryPosition": {
+          "file": "src/modules/inventory/domain/inventory-position.ts",
+          "signature_hash": "fa85fa4098cee545ccdb70c3bc6240e902bb306f6fc93e995abb574aeb3ee3dd"
+        }
+      },
+      "verifier_files": {
+        "tests/unit/inventory-position.test.ts": {
+          "content_hash": "86bb9b7595f395d8de59f42162faa7ccfe68e1b18da50b23b38a64afca22c00b"
+        }
+      }
+    },
+    "component.inventory_infrastructure": {
+      "verifier_files": {
+        "tests/integration/receive-stock.integration.test.ts": {
+          "content_hash": "2214bb31a6bc88ec67997dad6fa45c22ec2f73d1999aaf4deb2818e41f9a3787"
+        },
+        "tests/integration/sprint-3-fulfill-available.integration.test.ts": {
+          "content_hash": "110f55c093bddbfc133eea17cc91d096aa5fbcf5469783b76e25d6627b6a2940"
+        }
+      }
+    },
+    "component.organization_application": {
+      "verifier_files": {
+        "tests/unit/organization-bootstrap.test.ts": {
+          "content_hash": "346fc3e81ffcdde09d894309a0537b35e35583b88bf8b742c82c2d603e3c31be"
+        },
+        "tests/unit/organization-membership-management.test.ts": {
+          "content_hash": "836896f19a3ade824ed2e2479fdab22536c7ecd62d7887a33a59a9a4ae5d97df"
+        }
+      }
+    },
+    "component.organization_domain": {
+      "signatures": {
+        "src::modules::organization::domain::authorization::canManageMembershipRole": {
+          "file": "src/modules/organization/domain/authorization.ts",
+          "signature_hash": "3ec240b4a7176755def60d63ecda6ec1aadfce24729201234eee012f573bf143"
+        },
+        "src::modules::organization::domain::authorization::hasCapability": {
+          "file": "src/modules/organization/domain/authorization.ts",
+          "signature_hash": "7eeace9489b09dd38247fd6045adb0de499ede824d3beb49eedcfbea6c0d6888"
+        },
+        "src::modules::organization::domain::authorization::requireCapability": {
+          "file": "src/modules/organization/domain/authorization.ts",
+          "signature_hash": "e3313a935e244ea06ea311879fe6485962ee80caa83d42ab8a5106c6838f6e74"
+        }
+      },
+      "verifier_files": {
+        "tests/unit/organization-authorization.test.ts": {
+          "content_hash": "96cec2eb26708391f7979e31e6fd916882f9bfc7e176ca9ef59dcd50f3be9c18"
+        }
+      }
+    },
+    "component.organization_infrastructure": {
+      "verifier_files": {
+        "tests/integration/organization-bootstrap.integration.test.ts": {
+          "content_hash": "13bba5de0d7bc00e4bba029a0b9293c05146ccddae5db04b23ff67441e057e7b"
+        },
+        "tests/integration/organization-rls.integration.test.ts": {
+          "content_hash": "def6928a413aee84a0da31cc42922cdf4c566f29432646f30106055192d40987"
+        }
+      }
+    },
+    "component.sales_commands": {
+      "verifier_files": {
+        "tests/integration/returns-refunds.integration.test.ts": {
+          "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
+        },
+        "tests/unit/complete-physical-sale.test.ts": {
+          "content_hash": "0412834d37262b92ade2b14546468de9ad10ad4a0e29facf832fe2e7f1b1a18e"
+        },
+        "tests/unit/wholesale-workflow.test.ts": {
+          "content_hash": "5e7a2718241eb7f7114eb6955c7989aae7fb40ac4f363f45f85d4537d11618ce"
+        }
+      }
+    },
+    "component.sales_domain": {
+      "signatures": {
+        "src::modules::sales::domain::entities::derivePaymentState": {
+          "file": "src/modules/sales/domain/entities.ts",
+          "signature_hash": "c53fe67e27f51e4a8fe39e834e5c4b5d193c145631e34a26612fe79702c29cd8"
+        },
+        "src::modules::sales::domain::returns::deriveRefundState": {
+          "file": "src/modules/sales/domain/returns.ts",
+          "signature_hash": "346cb0ad2fc5ecec8dfee827c2bc1583b9ffa645a088a53dec5fed214bdcc2d3"
+        },
+        "src::modules::sales::domain::returns::expandHistoricalBundleComponents": {
+          "file": "src/modules/sales/domain/returns.ts",
+          "signature_hash": "15e728e8720af1190e14baf6f3369b34d11b17b4228b746666e7da4d062c87ef"
+        }
+      },
+      "verifier_files": {
+        "tests/unit/returns-domain.test.ts": {
+          "content_hash": "66a16a935bf3f0ddcb74e048058e064a623bf12f2c716bd73b4ce79226429cf4"
+        },
+        "tests/unit/sales-domain.test.ts": {
+          "content_hash": "e3f04d875f576e8a2dc6f103eaf5220bcd1d32a1d2bc8caee217ca87c61fe5db"
+        }
+      }
+    },
+    "component.sales_infrastructure": {
+      "verifier_files": {
+        "tests/integration/complete-physical-sale.integration.test.ts": {
+          "content_hash": "7d0539c7bc062244cfbec4157c2f7385de83fa6c2b8cf42056f0a8aad37911eb"
+        },
+        "tests/integration/return-security.integration.test.ts": {
+          "content_hash": "36fa27eed2e9d4619ca74a734de86f409ec64835c46b30230c821b62529801b7"
+        },
+        "tests/integration/wholesale-workflow.integration.test.ts": {
+          "content_hash": "ba0cd400077b84c0b21e80cb3e2d6a782e5b846afc30faf878eb636ebf7f0d5c"
+        }
+      }
+    },
+    "component.shared_config": {
+      "verifier_files": {
+        "tests/unit/env.test.ts": {
+          "content_hash": "759285e6c0fa1658316607b0ce582142de40d5229e722b4dba367451a808c61f"
+        }
+      }
+    },
+    "component.shared_database": {
+      "signatures": {
+        "src::shared::infrastructure::database::transaction-manager::DrizzleTransactionManager": {
+          "file": "src/shared/infrastructure/database/transaction-manager.ts",
+          "signature_hash": "65f69e1f3efc4e8958ba0d8cf0eb11e3ab45d1496b6bbbc429fa2cc82f758a9c"
+        }
+      },
+      "verifier_files": {
+        "tests/integration/database.integration.test.ts": {
+          "content_hash": "470126a075c43d345cb8a7dde7e7f799e79bee517d09e6102c791aac62f5be25"
+        }
+      }
+    },
+    "component.shared_postgres_error": {
+      "signatures": {
+        "src::shared::infrastructure::database::postgres-error::isPostgresError": {
+          "file": "src/shared/infrastructure/database/postgres-error.ts",
+          "signature_hash": "e267dab910b6f9670da0f33276d8ec86d7b707227fd813a2f16de309e4cf72d7"
+        }
+      }
+    },
+    "component.shared_primitives": {
+      "signatures": {
+        "src::shared::primitives::money::Money": {
+          "file": "src/shared/primitives/money.ts",
+          "signature_hash": "eb3cc0459d859bcb8c2c8c7683f2899574815dd33ad14386a32953799b5cf038"
+        },
+        "src::shared::primitives::money::parseDecimalMoney": {
+          "file": "src/shared/primitives/money.ts",
+          "signature_hash": "1facb877ceceeb9da6326d8dbc203763f076fb2fb14b2a36044d78743eeb270d"
+        }
+      },
+      "verifier_files": {
+        "tests/unit/money.test.ts": {
+          "content_hash": "a5e7a6af6a86616c6363edc09531fed12e1f24a884bbb094d0bed19f25918450"
+        },
+        "tests/unit/result.test.ts": {
+          "content_hash": "9cddfb1be19123b0aaad03230c4c5e38062777bc7eb0f3ecbfd40935f6e00ef4"
+        }
+      }
+    }
+  }
+}

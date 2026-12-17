@@ -1,0 +1,120 @@
+name: STITCH++ qualification
+
+on:
+  push:
+    branches: [experiment/stitch-qualification]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: STITCH++ ${{ matrix.control }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        control: [positive, negative]
+    env:
+      CONTROL: ${{ matrix.control }}
+    steps:
+      - name: Set isolated runner directory
+        shell: bash
+        run: echo "STITCH_ROOT=$RUNNER_TEMP/stitch-qualification" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Check runner and install pinned tools
+        shell: bash
+        run: |
+          docker info --format '{{json .SecurityOptions}}' | tee "$RUNNER_TEMP/docker-security.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          options = json.loads((Path(os.environ["RUNNER_TEMP"]) / "docker-security.json").read_text())
+          if any("rootless" in option or "userns" in option for option in options):
+              raise SystemExit("Unsupported Docker UID mapping for this qualification")
+          PY
+          docker buildx version
+          npm ci --ignore-scripts --no-audit --no-fund
+          python3 -m venv "$RUNNER_TEMP/stitch-venv"
+          "$RUNNER_TEMP/stitch-venv/bin/pip" install stitch-fuzz==0.2.0
+          "$RUNNER_TEMP/stitch-venv/bin/stitch" --version
+      - name: Prepare isolated synthetic target
+        shell: bash
+        run: |
+          mkdir -p "$STITCH_ROOT/src/shared" "$STITCH_ROOT/src/modules" "$STITCH_ROOT/node_modules" "$STITCH_ROOT/stitch"
+          cp package.json tsconfig.json "$STITCH_ROOT/"
+          cp -a src/shared/primitives "$STITCH_ROOT/src/shared/"
+          for module in catalog inventory sales; do
+            mkdir -p "$STITCH_ROOT/src/modules/$module"
+            cp -a "src/modules/$module/domain" "$STITCH_ROOT/src/modules/$module/"
+          done
+          cp -a node_modules/typescript "$STITCH_ROOT/node_modules/"
+          mkdir -p "$STITCH_ROOT/stitch/inventory-domain"
+          cp stitch/inventory-domain/{Dockerfile,stitch.toml,.dockerignore,.gitignore} "$STITCH_ROOT/stitch/inventory-domain/"
+          cp -a stitch/inventory-domain/harness "$STITCH_ROOT/stitch/inventory-domain/"
+          if [[ "$CONTROL" == negative ]]; then
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+          path = Path(os.environ["STITCH_ROOT"]) / "src/modules/inventory/domain/inventory-position.ts"
+          source = path.read_text()
+          old = "return this.state.onHandQuantity - this.state.reservedQuantity;"
+          if source.count(old) != 1:
+              raise SystemExit("Mutation target changed; review the negative control")
+          path.write_text(source.replace(old, "return this.state.onHandQuantity - this.state.reservedQuantity + 1n;", 1))
+          PY
+          fi
+      - name: Execute bounded fuzz probe
+        shell: bash
+        run: |
+          stitch="$RUNNER_TEMP/stitch-venv/bin/stitch"
+          project="$STITCH_ROOT/stitch/inventory-domain"
+          "$stitch" -C "$project" check
+          "$stitch" -C "$project" probe --secs 20 --jobs 1 --json | tee "$RUNNER_TEMP/stitch-probe.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          stats = json.loads((Path(os.environ["RUNNER_TEMP"]) / "stitch-probe.json").read_text())
+          if stats["execs"] <= 0 or stats["edges_covered"] <= 0:
+              raise SystemExit("No actual instrumented fuzz execution")
+          if os.environ["CONTROL"] == "positive":
+              if stats["crashes_saved"] != 0 or stats["crashing_execs"] != 0:
+                  raise SystemExit("Unexpected crash on the valid implementation")
+          elif stats["crashes_saved"] <= 0:
+              raise SystemExit("Negative control did not detect the defect")
+          print("Fuzz execution and crash-count control passed")
+          PY
+      - name: Replay the expected negative control
+        if: matrix.control == 'negative'
+        shell: bash
+        run: |
+          stitch="$RUNNER_TEMP/stitch-venv/bin/stitch"
+          project="$STITCH_ROOT/stitch/inventory-domain"
+          "$stitch" -C "$project" crashes probe --json | tee "$RUNNER_TEMP/stitch-crashes.json"
+          crash_id="$(python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          result = json.loads((Path(os.environ["RUNNER_TEMP"]) / "stitch-crashes.json").read_text())
+          expected = "check failed: available equals onHand minus reserved"
+          ids = [b["id"] for b in result["buckets"] if b["kind"] == expected and re.fullmatch(r"c[0-9]+", b["id"])]
+          if not ids:
+              raise SystemExit("Expected invariant failure not reproduced")
+          print(ids[0])
+          PY
+          )"
+          "$stitch" -C "$project" exec "probe:$crash_id" --json | tee "$RUNNER_TEMP/stitch-replay.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "stitch-replay.json").read_text())
+          if not report["crashed"] or report["kind"] != "check failed: available equals onHand minus reserved":
+              raise SystemExit("Replay did not reproduce the intended inventory invariant")
+          print("Expected inventory invariant failure independently replayed")
+          PY

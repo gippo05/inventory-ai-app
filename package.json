@@ -24,7 +24,14 @@
     "db:migration:new": "npx --no-install supabase migration new",
     "functions:serve": "npx --no-install supabase functions serve --env-file .env.local",
     "validate": "npm run lint && npm run typecheck && npm run test:unit && npm run test:architecture && npm run test:integration && npm run build",
-    "ci": "npm run validate"
+    "ci": "npm run validate",
+    "verify:ael": "npx --no-install ael check --no-daemon --strict",
+    "verify:ael:map": "npx --no-install ael map --no-daemon",
+    "verify:ael:workbench": "npx --no-install ael serve --port 5273",
+    "verify:quint": "npx --no-install quint typecheck specs/quint/order_refund_lock.qnt && npx --no-install quint test specs/quint/order_refund_lock.qnt && npx --no-install quint run specs/quint/order_refund_lock.qnt --invariant=allInvariants --max-samples=2000 --max-steps=20 --seed=0x2026 --verbosity=1",
+    "verify:quint:symbolic": "node -e \"const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');const cli=require.resolve('@informalsystems/quint/dist/src/cli.js');const spec=path.resolve('specs/quint/order_refund_lock.qnt');const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'quint-apalache-'));try{const r=cp.spawnSync(process.execPath,[cli,'verify',spec,'--backend=apalache','--apalache-version=0.62.4','--invariant=allInvariants','--max-steps=6','--verbosity=1'],{cwd:tmp,stdio:'inherit'});process.exitCode=r.status??1;}finally{fs.rmSync(tmp,{recursive:true,force:true});}\"",
+    "verify:pbt": "npx --no-install vitest run --config vitest.config.ts tests/unit/domain-invariants.pbt.test.ts",
+    "verify:stitch": "uvx --from stitch-fuzz==0.2.0 stitch -C stitch/inventory-domain check"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1114.0",
@@ -42,6 +49,9 @@
     "sharp": "0.35.6"
   },
   "devDependencies": {
+    "@0xff-ai/ael": "0.2.0",
+    "@anomaly/tear": "0.3.1",
+    "@informalsystems/quint": "0.35.0",
     "@oxlint/plugins": "1.97.0",
     "@playwright/test": "^1.54.2",
     "@types/node": "^22.15.0",
