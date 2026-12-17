@@ -19,8 +19,10 @@ jobs:
         control: [positive, negative]
     env:
       CONTROL: ${{ matrix.control }}
-      STITCH_ROOT: ${{ runner.temp }}/stitch-qualification
     steps:
+      - name: Set isolated runner directory
+        shell: bash
+        run: echo "STITCH_ROOT=$RUNNER_TEMP/stitch-qualification" >> "$GITHUB_ENV"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
