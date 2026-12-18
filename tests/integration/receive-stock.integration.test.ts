@@ -95,8 +95,8 @@ describe("ReceiveStock PostgreSQL transaction", () => {
             withinActorTransaction: async (_scopedActor, transactionWork) => transactionWork(transactionContext),
           };
           const execCtx = { getExecutionContext: async () => context };
-          const invFactory = { forTransaction: () => new DrizzleInventoryRepositoryFactory().forTransaction(transactionContext) };
-          const catFactory = { forTransaction: () => new DrizzleCatalogRepositoryFactory().forTransaction(transactionContext) };
+          const invFactory = new DrizzleInventoryRepositoryFactory();
+          const catFactory = new DrizzleCatalogRepositoryFactory();
           return work(
             client,
             new ReceiveStock(execCtx, transactions, invFactory, catFactory),

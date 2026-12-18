@@ -22,7 +22,7 @@
           "content_hash": "7d0539c7bc062244cfbec4157c2f7385de83fa6c2b8cf42056f0a8aad37911eb"
         },
         "tests/integration/receive-stock.integration.test.ts": {
-          "content_hash": "5505c8bac4e3bd7c54f2d9c88114e01a61fe9a2c24ea22ad61e0e50ce45717ae"
+          "content_hash": "0dd48705e0f092d0e28e30dc0cf055be33f689d55992ef5c6478379fd21543b7"
         },
         "tests/integration/returns-refunds.integration.test.ts": {
           "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
@@ -182,7 +182,7 @@
     "component.inventory_infrastructure": {
       "verifier_files": {
         "tests/integration/receive-stock.integration.test.ts": {
-          "content_hash": "5505c8bac4e3bd7c54f2d9c88114e01a61fe9a2c24ea22ad61e0e50ce45717ae"
+          "content_hash": "0dd48705e0f092d0e28e30dc0cf055be33f689d55992ef5c6478379fd21543b7"
         },
         "tests/integration/sprint-3-fulfill-available.integration.test.ts": {
           "content_hash": "110f55c093bddbfc133eea17cc91d096aa5fbcf5469783b76e25d6627b6a2940"

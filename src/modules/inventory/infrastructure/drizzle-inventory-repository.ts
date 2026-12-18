@@ -1,4 +1,4 @@
-import type { TransactionContext } from "../../../shared/primitives/transaction";
+import { TransactionScopeError, type TransactionContext } from "../../../shared/primitives/transaction";
 import { postgresErrorCode } from "../../../shared/infrastructure/database/postgres-error";
 import {
   InventoryRepositoryError,
@@ -529,8 +529,9 @@ function asNullableString(row: Record<string, unknown>, column: string): string 
 
 function mapDatabaseError(error: unknown): never {
   if (error instanceof InventoryRepositoryError) throw error;
+  if (error instanceof TransactionScopeError) throw error;
   const code = postgresErrorCode(error) ?? "";
-  if (code === "42501") throw new InventoryRepositoryError("NOT_AUTHORIZED", true);
-  if (code === "23514" || code === "22P02") throw new InventoryRepositoryError("INVALID_STATE", true);
-  throw new InventoryRepositoryError("PERSISTENCE_FAILED", true);
+  if (code === "42501") throw new InventoryRepositoryError("NOT_AUTHORIZED", true, { cause: error });
+  if (code === "23514" || code === "22P02") throw new InventoryRepositoryError("INVALID_STATE", true, { cause: error });
+  throw new InventoryRepositoryError("PERSISTENCE_FAILED", true, { cause: error });
 }

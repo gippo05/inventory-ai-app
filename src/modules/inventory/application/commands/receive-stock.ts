@@ -4,8 +4,11 @@ import { type CatalogRepositoryFactory, CatalogRepositoryError } from "../../../
 import { Capability, hasCapability } from "../../../organization";
 import type { ActorId, BusinessId, LocationId } from "../../../../shared/primitives/identifiers";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
-import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
-import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
+import {
+  TransactionCommitError,
+  type TransactionContext,
+  type TransactionManager,
+} from "../../../../shared/primitives/transaction";
 import { InventoryPosition, type InventoryPositionState } from "../../domain/inventory-position";
 import type { InventoryPositionId, OutboxEventId, StockMovementId } from "../../domain/identifiers";
 import type { ProductId } from "../../../catalog";
@@ -140,8 +143,9 @@ export class InventoryRepositoryError extends Error {
   constructor(
     readonly code: InventoryRepositoryErrorCode,
     readonly transactionAborted = false,
+    options?: { readonly cause?: unknown },
   ) {
-    super(`Inventory persistence failed: ${code}`);
+    super(`Inventory persistence failed: ${code}`, options);
     this.name = "InventoryRepositoryError";
   }
 }
@@ -156,8 +160,11 @@ export type ReceiveStockErrorCode =
   | "PERSISTENCE_FAILED";
 
 export class ReceiveStockError extends Error {
-  constructor(readonly code: ReceiveStockErrorCode) {
-    super(`ReceiveStock failed: ${code}`);
+  constructor(
+    readonly code: ReceiveStockErrorCode,
+    options?: { readonly cause?: unknown },
+  ) {
+    super(`ReceiveStock failed: ${code}`, options);
     this.name = "ReceiveStockError";
   }
 }
@@ -201,168 +208,142 @@ export class ReceiveStock {
     const requestFingerprint = canonicalReceiveStockFingerprint(command);
 
     try {
-      return await this.transactions.withinActorTransaction(context.actorId, async (transaction) => {
-        const previousMarker = await readOperationMarker(transaction);
-        let markerSet = false;
-        let transactionAborted = false;
-        try {
-          // Physical quantity changes are paired with a StockMovement by the
-          // Sprint 4G database boundary. Keep the marker transaction-local so
-          // the command remains the only authority that can enter that path.
-          await transaction.query("select set_config($1, $2, true)", [
-            "request.inventory_internal_operation",
-            RECEIVE_STOCK_OPERATION_NAMESPACE,
-          ]);
-          markerSet = true;
-        const inventory = this.inventoryRepositories.forTransaction(transaction);
-        const catalog = this.catalogRepositories.forTransaction(transaction);
-        const claim = await inventory.claimIdempotency({
-          businessId: command.businessId,
-          operationNamespace: RECEIVE_STOCK_OPERATION_NAMESPACE,
-          idempotencyKey: command.idempotencyKey,
-          requestFingerprint,
-          actorId: context.actorId,
-        });
+      return await this.transactions.withinActorTransaction(context.actorId, (transaction) =>
+        transaction.withOperationScope(RECEIVE_STOCK_OPERATION_NAMESPACE, async (scopedTransaction) => {
+          const inventory = this.inventoryRepositories.forTransaction(scopedTransaction);
+          const catalog = this.catalogRepositories.forTransaction(scopedTransaction);
+          const claim = await inventory.claimIdempotency({
+            businessId: command.businessId,
+            operationNamespace: RECEIVE_STOCK_OPERATION_NAMESPACE,
+            idempotencyKey: command.idempotencyKey,
+            requestFingerprint,
+            actorId: context.actorId,
+          });
 
-        if (claim.kind === "COMMITTED") {
-          return decodeOutcome(claim.record, requestFingerprint);
-        }
+          if (claim.kind === "COMMITTED") {
+            return decodeOutcome(claim.record, requestFingerprint);
+          }
 
-        const product = await catalog.getProduct(command.businessId, command.productId);
-        if (!product || product.status !== "ACTIVE" || product.archivedAt) {
-          throw new ReceiveStockError("NOT_FOUND");
-        }
+          const product = await catalog.getProduct(command.businessId, command.productId);
+          if (!product || product.status !== "ACTIVE" || product.archivedAt) {
+            throw new ReceiveStockError("NOT_FOUND");
+          }
 
-        const locked = await inventory.lockOrCreatePosition({
-          businessId: command.businessId,
-          locationId: command.locationId,
-          productId: command.productId,
-          onHandQuantity: BigInt(0),
-          reservedQuantity: BigInt(0),
-        });
-        const current = InventoryPosition.rehydrate(locked.state);
-        if (!current.ok) throw new ReceiveStockError("INVALID_STATE");
+          const locked = await inventory.lockOrCreatePosition({
+            businessId: command.businessId,
+            locationId: command.locationId,
+            productId: command.productId,
+            onHandQuantity: BigInt(0),
+            reservedQuantity: BigInt(0),
+          });
+          const current = InventoryPosition.rehydrate(locked.state);
+          if (!current.ok) throw new ReceiveStockError("INVALID_STATE");
 
-        const before = current.value.snapshot;
-        const transitioned = current.value.receivePhysical(command.quantity);
-        if (!transitioned.ok) throw new ReceiveStockError("VALIDATION_FAILED");
-        const after = transitioned.value.snapshot;
-        const updated: InventoryPositionRecord = {
-          id: locked.id,
-          state: {
-            businessId: after.businessId,
-            locationId: after.locationId,
-            productId: after.productId,
-            onHandQuantity: after.onHandQuantity,
-            reservedQuantity: after.reservedQuantity,
-          },
-        };
+          const before = current.value.snapshot;
+          const transitioned = current.value.receivePhysical(command.quantity);
+          if (!transitioned.ok) throw new ReceiveStockError("VALIDATION_FAILED");
+          const after = transitioned.value.snapshot;
+          const updated: InventoryPositionRecord = {
+            id: locked.id,
+            state: {
+              businessId: after.businessId,
+              locationId: after.locationId,
+              productId: after.productId,
+              onHandQuantity: after.onHandQuantity,
+              reservedQuantity: after.reservedQuantity,
+            },
+          };
 
-        await inventory.savePosition(updated);
-        const stockMovementId = await inventory.appendStockMovement({
-          businessId: command.businessId,
-          locationId: command.locationId,
-          productId: command.productId,
-          inventoryPositionId: locked.id,
-          quantityDelta: command.quantity,
-          onHandBefore: before.onHandQuantity,
-          onHandAfter: after.onHandQuantity,
-          reservedAfter: after.reservedQuantity,
-          availableAfter: after.availableQuantity,
-          movementType: "STOCK_RECEIVED",
-          actorId: context.actorId,
-          operationNamespace: RECEIVE_STOCK_OPERATION_NAMESPACE,
-          idempotencyKey: command.idempotencyKey,
-        });
-        const eventId = randomUUID() as OutboxEventId;
-        const occurredAt = new Date().toISOString();
-        const outcome: ReceiveStockOutcome = {
-          kind: "RECEIVE_STOCK",
-          businessId: command.businessId,
-          locationId: command.locationId,
-          productId: command.productId,
-          inventoryPositionId: locked.id,
-          stockMovementId,
-          operationNamespace: RECEIVE_STOCK_OPERATION_NAMESPACE,
-          idempotencyKey: command.idempotencyKey,
-          actorId: context.actorId,
-          receivedQuantity: command.quantity.toString(),
-          onHandQuantity: after.onHandQuantity.toString(),
-          reservedQuantity: after.reservedQuantity.toString(),
-          availableQuantity: after.availableQuantity.toString(),
-        };
-        await inventory.appendOutboxEvent({
-          id: eventId,
-          businessId: command.businessId,
-          aggregateType: "INVENTORY_POSITION",
-          aggregateId: locked.id,
-          actorId: context.actorId,
-          operationNamespace: RECEIVE_STOCK_OPERATION_NAMESPACE,
-          idempotencyKey: command.idempotencyKey,
-          payload: {
-            eventId,
+          await inventory.savePosition(updated);
+          const stockMovementId = await inventory.appendStockMovement({
+            businessId: command.businessId,
+            locationId: command.locationId,
+            productId: command.productId,
+            inventoryPositionId: locked.id,
+            quantityDelta: command.quantity,
+            onHandBefore: before.onHandQuantity,
+            onHandAfter: after.onHandQuantity,
+            reservedAfter: after.reservedQuantity,
+            availableAfter: after.availableQuantity,
+            movementType: "STOCK_RECEIVED",
+            actorId: context.actorId,
+            operationNamespace: RECEIVE_STOCK_OPERATION_NAMESPACE,
+            idempotencyKey: command.idempotencyKey,
+          });
+          const eventId = randomUUID() as OutboxEventId;
+          const occurredAt = new Date().toISOString();
+          const outcome: ReceiveStockOutcome = {
+            kind: "RECEIVE_STOCK",
             businessId: command.businessId,
             locationId: command.locationId,
             productId: command.productId,
             inventoryPositionId: locked.id,
             stockMovementId,
+            operationNamespace: RECEIVE_STOCK_OPERATION_NAMESPACE,
+            idempotencyKey: command.idempotencyKey,
+            actorId: context.actorId,
             receivedQuantity: command.quantity.toString(),
-            resultingOnHand: after.onHandQuantity.toString(),
-            resultingReserved: after.reservedQuantity.toString(),
-            resultingAvailable: after.availableQuantity.toString(),
+            onHandQuantity: after.onHandQuantity.toString(),
+            reservedQuantity: after.reservedQuantity.toString(),
+            availableQuantity: after.availableQuantity.toString(),
+          };
+          await inventory.appendOutboxEvent({
+            id: eventId,
+            businessId: command.businessId,
+            aggregateType: "INVENTORY_POSITION",
+            aggregateId: locked.id,
             actorId: context.actorId,
             operationNamespace: RECEIVE_STOCK_OPERATION_NAMESPACE,
             idempotencyKey: command.idempotencyKey,
-            occurredAt,
-          },
-          eventType: RECEIVE_STOCK_EVENT_TYPE,
-        });
-        await inventory.completeIdempotency(claim.recordId, outcome);
-        return mapOutcome(outcome);
-        } catch (error) {
-          if (error instanceof InventoryRepositoryError) {
-            transactionAborted = error.transactionAborted;
-          } else if (error instanceof CatalogRepositoryError) {
-            transactionAborted = error.transactionAborted;
-          } else if (!(error instanceof ReceiveStockError) && isPostgresError(error)) {
-            // Unknown provider errors may have aborted the transaction; do not
-            // issue follow-up SQL against an aborted caller-owned transaction.
-            transactionAborted = true;
-          }
-          throw error;
-        } finally {
-          if (markerSet && !transactionAborted) {
-            await transaction.query("select set_config($1, $2, true)", [
-              "request.inventory_internal_operation",
-              previousMarker ?? "",
-            ]);
-          }
-        }
-      });
+            payload: {
+              eventId,
+              businessId: command.businessId,
+              locationId: command.locationId,
+              productId: command.productId,
+              inventoryPositionId: locked.id,
+              stockMovementId,
+              receivedQuantity: command.quantity.toString(),
+              resultingOnHand: after.onHandQuantity.toString(),
+              resultingReserved: after.reservedQuantity.toString(),
+              resultingAvailable: after.availableQuantity.toString(),
+              actorId: context.actorId,
+              operationNamespace: RECEIVE_STOCK_OPERATION_NAMESPACE,
+              idempotencyKey: command.idempotencyKey,
+              occurredAt,
+            },
+            eventType: RECEIVE_STOCK_EVENT_TYPE,
+          });
+          await inventory.completeIdempotency(claim.recordId, outcome);
+          return mapOutcome(outcome);
+        }),
+      );
     } catch (error) {
       if (error instanceof ReceiveStockError) throw error;
-      if (error instanceof InventoryRepositoryError) {
-        if (error.code === "IDEMPOTENCY_CONFLICT") throw new ReceiveStockError("IDEMPOTENCY_CONFLICT");
-        if (error.code === "NOT_AUTHORIZED") throw new ReceiveStockError("NOT_AUTHORIZED");
-        if (error.code === "INVALID_STATE") throw new ReceiveStockError("INVALID_STATE");
-        throw new ReceiveStockError("PERSISTENCE_FAILED");
-      }
-      if (error instanceof CatalogRepositoryError) {
-        if (error.code === "NOT_AUTHORIZED") throw new ReceiveStockError("NOT_AUTHORIZED");
-        if (error.code === "INVALID_REFERENCE") throw new ReceiveStockError("NOT_FOUND");
-        throw new ReceiveStockError("PERSISTENCE_FAILED");
-      }
-      throw new ReceiveStockError("PERSISTENCE_FAILED");
+      if (error instanceof TransactionCommitError) throw mapCommitError(error);
+      if (error instanceof InventoryRepositoryError) throw mapInventoryRepositoryError(error);
+      if (error instanceof CatalogRepositoryError) throw mapCatalogRepositoryError(error);
+      throw new ReceiveStockError("PERSISTENCE_FAILED", { cause: error });
     }
   }
 }
 
-async function readOperationMarker(transaction: TransactionContext): Promise<string | null> {
-  const rows = await transaction.query("select current_setting($1, true) as value", [
-    "request.inventory_internal_operation",
-  ]);
-  const value = rows[0]?.value;
-  return typeof value === "string" && value.length > 0 ? value : null;
+function mapCommitError(error: TransactionCommitError): ReceiveStockError {
+  if (error.reason === "NOT_AUTHORIZED") return new ReceiveStockError("NOT_AUTHORIZED", { cause: error });
+  if (error.reason === "INVALID_STATE") return new ReceiveStockError("INVALID_STATE", { cause: error });
+  return new ReceiveStockError("PERSISTENCE_FAILED", { cause: error });
+}
+
+function mapInventoryRepositoryError(error: InventoryRepositoryError): ReceiveStockError {
+  if (error.code === "IDEMPOTENCY_CONFLICT") return new ReceiveStockError("IDEMPOTENCY_CONFLICT", { cause: error });
+  if (error.code === "NOT_AUTHORIZED") return new ReceiveStockError("NOT_AUTHORIZED", { cause: error });
+  if (error.code === "INVALID_STATE") return new ReceiveStockError("INVALID_STATE", { cause: error });
+  return new ReceiveStockError("PERSISTENCE_FAILED", { cause: error });
+}
+
+function mapCatalogRepositoryError(error: CatalogRepositoryError): ReceiveStockError {
+  if (error.code === "NOT_AUTHORIZED") return new ReceiveStockError("NOT_AUTHORIZED", { cause: error });
+  if (error.code === "INVALID_REFERENCE") return new ReceiveStockError("NOT_FOUND", { cause: error });
+  return new ReceiveStockError("PERSISTENCE_FAILED", { cause: error });
 }
 
 function validateCommand(command: ReceiveStockCommand): void {
