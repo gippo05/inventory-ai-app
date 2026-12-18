@@ -17,7 +17,8 @@ const locationId = asLocationId("33333333-3333-3333-3333-333333333333");
 const membershipId = asMembershipId("44444444-4444-4444-4444-444444444444");
 
 function context(): TransactionContext {
-  return { kind: "transaction", driver: {}, query: async () => [] };
+  const tx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, work) => work(tx) };
+  return tx;
 }
 
 class FakeTransactionManager implements TransactionManager {

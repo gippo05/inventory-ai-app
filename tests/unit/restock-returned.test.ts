@@ -33,6 +33,7 @@ function setup() {
       if (statement.includes("set_config")) marker = parameters?.[1] as string;
       return [];
     },
+    withOperationScope: (_operation, work) => work(transaction),
   };
   const lockOrder: string[] = [];
   const movements: AppendStockMovementInput[] = [];
@@ -80,6 +81,7 @@ describe("transaction-bound Return restock", () => {
         idempotency_key: "inspection:return-item:product",
         occurred_at: new Date("2026-09-06T00:00:00.000Z"),
       }]),
+      withOperationScope: (_operation, work) => work(transaction),
     };
 
     const movements = await new DrizzleInventoryRepository(transaction).listMovements(businessId, locationId, 10);

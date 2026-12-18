@@ -21,7 +21,7 @@ import type { InventoryCommerceWriter, InventoryCommerceWriterFactory } from "..
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
 import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
 import { Money } from "../../src/shared/primitives/money";
-import type { TransactionContext, TransactionManager } from "../../src/shared/primitives/transaction";
+import type { TransactionContext, TransactionManager, TransactionOperation } from "../../src/shared/primitives/transaction";
 import { asProductId, asBundleId } from "../../src/modules/catalog";
 
 const actorId = asActorId("11111111-1111-1111-1111-111111111111");
@@ -55,6 +55,10 @@ class FakeTransaction implements TransactionContext {
       this.marker = String(parameters[1] ?? "");
     }
     return [];
+  }
+
+  withOperationScope<T>(_operation: TransactionOperation, work: (scopedContext: TransactionContext) => Promise<T>): Promise<T> {
+    return work(this);
   }
 }
 

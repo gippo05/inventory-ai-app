@@ -59,7 +59,8 @@ const cashier: BusinessMembership = {
 };
 
 function transaction(): TransactionContext {
-  return { kind: "transaction", driver: {}, query: async () => [] };
+  const tx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, work) => work(tx) };
+  return tx;
 }
 
 class RecordingTransactions implements TransactionManager {

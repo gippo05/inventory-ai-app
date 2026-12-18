@@ -115,13 +115,17 @@ class FakeInventoryRepository implements InventoryRepository {
 class FakeTransactions implements TransactionManager {
   calls = 0;
   readonly scopedActors: (typeof actorId)[] = [];
+  private createTransaction(): TransactionContext {
+    const tx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, work) => work(tx) };
+    return tx;
+  }
   async withinTransaction<T>(work: (context: TransactionContext) => Promise<T>): Promise<T> {
-    return work({ kind: "transaction", driver: {}, query: async () => [] });
+    return work(this.createTransaction());
   }
   async withinActorTransaction<T>(scopedActor: typeof actorId, work: (context: TransactionContext) => Promise<T>): Promise<T> {
     this.calls += 1;
     this.scopedActors.push(scopedActor);
-    return work({ kind: "transaction", driver: {}, query: async () => [] });
+    return work(this.createTransaction());
   }
 }
 

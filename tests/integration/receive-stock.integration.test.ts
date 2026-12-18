@@ -23,13 +23,13 @@ import {
 import { DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
 import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
-import type { TransactionContext, TransactionManager } from "../../src/shared/primitives/transaction";
+import type { TransactionManager } from "../../src/shared/primitives/transaction";
 import {
   createDatabaseConnection,
   createVerifiedRuntimeDatabaseConnection,
   type DatabaseConnection,
 } from "../../src/shared/infrastructure/database/client";
-import { DrizzleTransactionManager } from "../../src/shared/infrastructure/database/transaction-manager";
+import { DrizzleTransactionManager, withTransactionContext } from "../../src/shared/infrastructure/database/transaction-manager";
 
 type QueryClient = TransactionSql;
 
@@ -89,58 +89,25 @@ describe("ReceiveStock PostgreSQL transaction", () => {
       await runtimeDatabase().sql.begin(async (client) => {
         await client.unsafe("set local role inventory_app");
         await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
-        const driver = Object.assign(client, { options: runtimeDatabase().sql.options });
-        const transactionContext: TransactionContext = {
-          kind: "transaction",
-          driver,
-          query: async (statement, parameters) =>
-            client.unsafe(statement, (parameters ? [...parameters] : []) as never[])
-              .then((rows) => rows as readonly Record<string, unknown>[]),
-        };
-        const transactions: TransactionManager = {
-          withinTransaction: async (transactionWork) => transactionWork(transactionContext),
-          withinActorTransaction: async (_scopedActor, transactionWork) => transactionWork(transactionContext),
-        };
-        const service = new ReceiveStock(
-          { getExecutionContext: async () => context },
-          transactions,
-          { forTransaction: () => new DrizzleInventoryRepositoryFactory().forTransaction(transactionContext) },
-          { forTransaction: () => new DrizzleCatalogRepositoryFactory().forTransaction(transactionContext) },
-        );
-        const adjustStock = new AdjustStock(
-          { getExecutionContext: async () => context },
-          transactions,
-          { forTransaction: () => new DrizzleInventoryRepositoryFactory().forTransaction(transactionContext) },
-          { forTransaction: () => new DrizzleCatalogRepositoryFactory().forTransaction(transactionContext) },
-        );
-        const reserveStock = new ReserveStock(
-          { getExecutionContext: async () => context },
-          transactions,
-          { forTransaction: () => new DrizzleInventoryRepositoryFactory().forTransaction(transactionContext) },
-          { forTransaction: () => new DrizzleCatalogRepositoryFactory().forTransaction(transactionContext) },
-        );
-        const releaseStock = new ReleaseStock(
-          { getExecutionContext: async () => context },
-          transactions,
-          { forTransaction: () => new DrizzleInventoryRepositoryFactory().forTransaction(transactionContext) },
-        );
-        const consumeStock = new ConsumeStock(
-          { getExecutionContext: async () => context },
-          transactions,
-          { forTransaction: () => new DrizzleInventoryRepositoryFactory().forTransaction(transactionContext) },
-        );
-        const reserveBundleStock = new ReserveBundleStock(
-          { getExecutionContext: async () => context },
-          transactions,
-          { forTransaction: () => new DrizzleInventoryRepositoryFactory().forTransaction(transactionContext) },
-          { forTransaction: () => new DrizzleCatalogRepositoryFactory().forTransaction(transactionContext) },
-        );
-        const queries = new InventoryQueryService(
-          { getExecutionContext: async () => context },
-          transactions,
-          { forTransaction: () => new DrizzleInventoryRepositoryFactory().forTransaction(transactionContext) },
-        );
-        const value = await work(client, service, adjustStock, reserveStock, releaseStock, consumeStock, reserveBundleStock, queries);
+        const value = await withTransactionContext(client, runtimeDatabase().sql.options, async (transactionContext) => {
+          const transactions: TransactionManager = {
+            withinTransaction: async (transactionWork) => transactionWork(transactionContext),
+            withinActorTransaction: async (_scopedActor, transactionWork) => transactionWork(transactionContext),
+          };
+          const execCtx = { getExecutionContext: async () => context };
+          const invFactory = { forTransaction: () => new DrizzleInventoryRepositoryFactory().forTransaction(transactionContext) };
+          const catFactory = { forTransaction: () => new DrizzleCatalogRepositoryFactory().forTransaction(transactionContext) };
+          return work(
+            client,
+            new ReceiveStock(execCtx, transactions, invFactory, catFactory),
+            new AdjustStock(execCtx, transactions, invFactory, catFactory),
+            new ReserveStock(execCtx, transactions, invFactory, catFactory),
+            new ReleaseStock(execCtx, transactions, invFactory),
+            new ConsumeStock(execCtx, transactions, invFactory),
+            new ReserveBundleStock(execCtx, transactions, invFactory, catFactory),
+            new InventoryQueryService(execCtx, transactions, invFactory),
+          );
+        });
         throw new RollbackObservation(value);
       });
     } catch (error) {

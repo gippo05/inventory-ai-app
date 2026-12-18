@@ -192,7 +192,7 @@ describe("request-bound Supabase actor provider", () => {
 describe("transactional execution context resolution", () => {
   it("uses the verified request actor inside an actor-scoped transaction and ignores forged body authority", async () => {
     let scopedActor: string | undefined;
-    const transaction: TransactionContext = { kind: "transaction", driver: {}, query: async () => [] };
+    const transaction: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, work) => work(transaction) };
     const transactions: TransactionManager = {
       withinTransaction: async (work) => work(transaction),
       withinActorTransaction: async (actor, work) => {

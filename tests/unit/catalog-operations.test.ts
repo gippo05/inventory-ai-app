@@ -63,7 +63,8 @@ class TestTransactions implements TransactionManager {
   calls = 0;
   actor: string | undefined;
   withinTransaction<T>(work: (context: TransactionContext) => Promise<T>): Promise<T> {
-    return work({ kind: "transaction", driver: {}, query: async () => [] });
+    const tx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, inner) => inner(tx) };
+    return work(tx);
   }
   withinActorTransaction<T>(actor: typeof actorId, work: (context: TransactionContext) => Promise<T>): Promise<T> {
     this.calls += 1;
@@ -186,7 +187,8 @@ describe("Catalog command and query services", () => {
 
   it("exposes a transaction-bound Commerce reader without starting a transaction or leaking infrastructure", async () => {
     const factory = new TransactionBoundCatalogCommerceReaderFactory({ forTransaction: () => repository() });
-    const reader = factory.forTransaction({ kind: "transaction", driver: {}, query: async () => [] });
+    const readerTx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, inner) => inner(readerTx) };
+    const reader = factory.forTransaction(readerTx);
     await expect(reader.resolveProduct(businessId, productId)).resolves.toMatchObject({
       targetType: "PRODUCT",
       currentRetailPrice: product.currentRetailPrice,
