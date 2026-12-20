@@ -1,7 +1,7 @@
 import { Capability, hasCapability } from "../../../organization";
 import type { ProductId } from "../../../catalog";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
-import type { TransactionContext } from "../../../../shared/primitives/transaction";
+import { TransactionScopeError, type TransactionContext } from "../../../../shared/primitives/transaction";
 import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
 import {
   InventoryPosition,
@@ -16,6 +16,7 @@ import type {
 import {
   InventoryRepositoryError,
   type InventoryPositionRecord,
+  type InventoryRepositoryErrorCode,
 } from "./receive-stock";
 import type {
   StockReservationRecord,
@@ -29,7 +30,11 @@ export const FULFILL_WHOLESALE_OPERATION_MARKER = "inventory.fulfill-wholesale-r
 export const RELEASE_WHOLESALE_OPERATION_MARKER = "inventory.release-wholesale-reservation" as const;
 
 const MAX_PERSISTED_QUANTITY = BigInt("9223372036854775807");
-const INTERNAL_OPERATION_SETTING = "request.inventory_internal_operation";
+
+type WholesaleInventoryOperationMarker =
+  | typeof RESERVE_WHOLESALE_OPERATION_MARKER
+  | typeof FULFILL_WHOLESALE_OPERATION_MARKER
+  | typeof RELEASE_WHOLESALE_OPERATION_MARKER;
 
 export interface WholesaleReservationDemand {
   readonly productId: ProductId;
@@ -83,11 +88,19 @@ export class WholesaleInventoryCommerceWriterError extends Error {
   constructor(
     readonly code: WholesaleInventoryCommerceWriterErrorCode,
     readonly transactionAborted = false,
+    options?: { readonly cause?: unknown },
   ) {
-    super(`Wholesale Inventory writer failed: ${code}`);
+    super(`Wholesale Inventory writer failed: ${code}`, options);
     this.name = "WholesaleInventoryCommerceWriterError";
   }
 }
+
+const REPOSITORY_ERROR_CODE_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  INVALID_STATE: "INVALID_STATE",
+  IDEMPOTENCY_CONFLICT: "PERSISTENCE_FAILED",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<InventoryRepositoryErrorCode, WholesaleInventoryCommerceWriterErrorCode>;
 
 /**
  * Inventory-owned reservation lifecycle for a caller-owned Sales transaction.
@@ -108,271 +121,260 @@ export class TransactionBoundWholesaleInventoryCommerceWriterFactory implements 
   constructor(private readonly repositories: StockReservationRepositoryFactory) {}
 
   forTransaction(context: TransactionContext): WholesaleInventoryCommerceWriter {
-    return new TransactionBoundWholesaleInventoryCommerceWriter(
-      context,
-      this.repositories.forTransaction(context),
-    );
+    return new TransactionBoundWholesaleInventoryCommerceWriter(context, this.repositories);
   }
 }
 
 class TransactionBoundWholesaleInventoryCommerceWriter implements WholesaleInventoryCommerceWriter {
   constructor(
     private readonly transaction: TransactionContext,
-    private readonly inventory: StockReservationRepository,
+    private readonly repositories: StockReservationRepositoryFactory,
   ) {}
 
   async reserveWholesale(command: ReserveWholesaleStockCommand): Promise<readonly WholesaleReservationCommitment[]> {
-    try {
-      authorizeWholesale(command.executionContext);
-      const normalized = normalizeReserveCommand(command);
-      return await this.withOperationMarker(RESERVE_WHOLESALE_OPERATION_MARKER, async () => {
-        const existing = await this.inventory.lockReservationsBySource({
-          businessId: normalized.executionContext.businessId,
-          sourceNamespace: normalized.sourceNamespace,
-          sourceReference: normalized.sourceReference,
-        });
-        if (existing.length > 0) return verifyExistingReservations(existing, normalized);
-
-        const aggregates = aggregateDemands(normalized.demands);
-        const pending = [] as PendingPositionTransition[];
-        for (const [productId, quantity] of aggregates) {
-          const locked = await this.inventory.lockOrCreatePosition({
-            businessId: normalized.executionContext.businessId,
-            locationId: normalized.executionContext.locationId,
-            productId,
-            onHandQuantity: BigInt(0),
-            reservedQuantity: BigInt(0),
-          });
-          const current = rehydratePosition(locked.state);
-          const transitioned = current.reserve(quantity);
-          if (!transitioned.ok) {
-            if (transitioned.error.code === "INSUFFICIENT_AVAILABLE") {
-              throw new WholesaleInventoryCommerceWriterError("INSUFFICIENT_AVAILABLE");
-            }
-            throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
-          }
-          pending.push({
-            productId,
-            inventoryPositionId: locked.id,
-            before: current.snapshot,
-            after: transitioned.value.snapshot,
-          });
-        }
-
-        const commitments: WholesaleReservationCommitment[] = [];
-        for (const demand of normalized.demands) {
-          const position = pending.find((item) => item.productId === demand.productId);
-          if (!position) throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
-          const creation = await this.inventory.createReservation({
-            businessId: normalized.executionContext.businessId,
-            inventoryPositionId: position.inventoryPositionId,
-            productId: demand.productId,
-            locationId: normalized.executionContext.locationId,
-            quantity: demand.quantity,
-            sourceNamespace: normalized.sourceNamespace,
-            sourceReference: normalized.sourceReference,
-            sourceLineReference: demand.sourceLineReference,
-            actorId: normalized.executionContext.actorId,
-          });
-          if (!creation.created) {
-            throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
-          }
-          commitments.push(toCommitment(creation.record));
-        }
-
-        for (const item of pending) {
-          await this.inventory.savePosition(toPositionRecord(item.inventoryPositionId, item.after));
-        }
-        return commitments;
-      });
-    } catch (error) {
-      throw mapWriterError(error);
-    }
+    authorizeWholesale(command.executionContext);
+    const normalized = normalizeReserveCommand(command);
+    return await this.runInOperationScope(RESERVE_WHOLESALE_OPERATION_MARKER, (inventory) =>
+      executeReserveInScope(inventory, normalized),
+    );
   }
 
   async fulfillWholesaleReservations(
     command: FulfillWholesaleReservationsCommand,
   ): Promise<readonly WholesaleReservationCommitment[]> {
-    try {
-      authorizeWholesale(command.executionContext);
-      const normalized = normalizeLifecycleCommand(command);
-      return await this.withOperationMarker(FULFILL_WHOLESALE_OPERATION_MARKER, async () => {
-        const reservations = await this.loadActiveReservations(normalized);
-        const pending = await this.planConsumption(reservations, normalized.executionContext);
-        for (const item of pending) {
-          if (item.isFinalForProduct) {
-            await this.inventory.savePosition(toPositionRecord(item.inventoryPositionId, item.after));
-          }
-        }
-
-        const commitments: WholesaleReservationCommitment[] = [];
-        for (const item of pending) {
-          const stockMovementId = await this.inventory.appendStockMovement({
-            businessId: normalized.executionContext.businessId,
-            locationId: normalized.executionContext.locationId,
-            productId: item.reservation.productId,
-            inventoryPositionId: item.inventoryPositionId,
-            quantityDelta: -item.reservation.quantity,
-            onHandBefore: item.before.onHandQuantity,
-            onHandAfter: item.after.onHandQuantity,
-            reservedAfter: item.after.reservedQuantity,
-            availableAfter: item.after.availableQuantity,
-            movementType: "SALE_SHIPMENT",
-            actorId: normalized.executionContext.actorId,
-            operationNamespace: normalized.operationNamespace,
-            idempotencyKey: `${normalized.idempotencyKey}:reservation:${item.reservation.id}`,
-          });
-          const consumed = await this.inventory.updateReservationStatus(
-            normalized.executionContext.businessId,
-            item.reservation.id,
-            "CONSUMED",
-            stockMovementId,
-          );
-          commitments.push(toCommitment(consumed));
-        }
-        return commitments;
-      });
-    } catch (error) {
-      throw mapWriterError(error);
-    }
+    return await this.executeLifecycle(FULFILL_WHOLESALE_OPERATION_MARKER, command, executeFulfillInScope);
   }
 
   async releaseWholesaleReservations(
     command: ReleaseWholesaleReservationsCommand,
   ): Promise<readonly WholesaleReservationCommitment[]> {
-    try {
-      authorizeWholesale(command.executionContext);
-      const normalized = normalizeLifecycleCommand(command);
-      return await this.withOperationMarker(RELEASE_WHOLESALE_OPERATION_MARKER, async () => {
-        const reservations = await this.loadActiveReservations(normalized);
-        const pending = await this.planRelease(reservations, normalized.executionContext);
-        for (const item of pending) {
-          if (item.isFinalForProduct) {
-            await this.inventory.savePosition(toPositionRecord(item.inventoryPositionId, item.after));
-          }
-        }
-
-        const commitments: WholesaleReservationCommitment[] = [];
-        for (const item of pending) {
-          const released = await this.inventory.updateReservationStatus(
-            normalized.executionContext.businessId,
-            item.reservation.id,
-            "RELEASED",
-            null,
-          );
-          commitments.push(toCommitment(released));
-        }
-        return commitments;
-      });
-    } catch (error) {
-      throw mapWriterError(error);
-    }
+    return await this.executeLifecycle(RELEASE_WHOLESALE_OPERATION_MARKER, command, executeReleaseInScope);
   }
 
-  private async loadActiveReservations(command: LifecycleCommand): Promise<readonly StockReservationRecord[]> {
-    const reservations = await this.inventory.lockReservationsBySource({
-      businessId: command.executionContext.businessId,
-      sourceNamespace: command.sourceNamespace,
-      sourceReference: command.sourceReference,
+  private async executeLifecycle(
+    marker: typeof FULFILL_WHOLESALE_OPERATION_MARKER | typeof RELEASE_WHOLESALE_OPERATION_MARKER,
+    command: FulfillWholesaleReservationsCommand | ReleaseWholesaleReservationsCommand,
+    work: (inventory: StockReservationRepository, normalized: LifecycleCommand) => Promise<readonly WholesaleReservationCommitment[]>,
+  ): Promise<readonly WholesaleReservationCommitment[]> {
+    authorizeWholesale(command.executionContext);
+    const normalized = normalizeLifecycleCommand(command);
+    return await this.runInOperationScope(marker, (inventory) => work(inventory, normalized));
+  }
+
+  private async runInOperationScope<T>(
+    marker: WholesaleInventoryOperationMarker,
+    work: (inventory: StockReservationRepository) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.transaction.withOperationScope(marker, (scopedTransaction) =>
+        work(this.repositories.forTransaction(scopedTransaction)),
+      );
+    } catch (error) {
+      if (error instanceof WholesaleInventoryCommerceWriterError || error instanceof TransactionScopeError) {
+        throw error;
+      }
+      if (error instanceof InventoryRepositoryError) {
+        throw new WholesaleInventoryCommerceWriterError(
+          REPOSITORY_ERROR_CODE_MAP[error.code],
+          error.transactionAborted,
+          { cause: error },
+        );
+      }
+      throw new WholesaleInventoryCommerceWriterError("PERSISTENCE_FAILED", isPostgresError(error), { cause: error });
+    }
+  }
+}
+
+async function executeReserveInScope(
+  inventory: StockReservationRepository,
+  normalized: NormalizedReserveCommand,
+): Promise<readonly WholesaleReservationCommitment[]> {
+  const existing = await inventory.lockReservationsBySource({
+    businessId: normalized.executionContext.businessId,
+    sourceNamespace: normalized.sourceNamespace,
+    sourceReference: normalized.sourceReference,
+  });
+  if (existing.length > 0) return verifyExistingReservations(existing, normalized);
+
+  const aggregates = aggregateDemands(normalized.demands);
+  const pending: PendingPositionTransition[] = [];
+  for (const [productId, quantity] of aggregates) {
+    const locked = await inventory.lockOrCreatePosition({
+      businessId: normalized.executionContext.businessId,
+      locationId: normalized.executionContext.locationId,
+      productId,
+      onHandQuantity: BigInt(0),
+      reservedQuantity: BigInt(0),
     });
-    if (reservations.length === 0) throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
-    for (const reservation of reservations) {
-      if (reservation.businessId !== command.executionContext.businessId
-        || reservation.locationId !== command.executionContext.locationId
-        || reservation.sourceNamespace !== command.sourceNamespace
-        || reservation.sourceReference !== command.sourceReference) {
-        throw new WholesaleInventoryCommerceWriterError("NOT_AUTHORIZED");
-      }
-      if (reservation.status !== "ACTIVE") throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
-    }
-    return reservations;
+    pending.push(computeReserveTransition(productId, locked, quantity));
   }
 
-  private async planConsumption(
-    reservations: readonly StockReservationRecord[],
-    context: ExecutionContext,
-  ): Promise<readonly PendingReservationTransition[]> {
-    const grouped = groupReservations(reservations);
-    const pending: PendingReservationTransition[] = [];
-    for (const [productId, productReservations] of grouped) {
-      const locked = await this.inventory.lockOrCreatePosition({
-        businessId: context.businessId,
-        locationId: context.locationId,
-        productId,
-        onHandQuantity: BigInt(0),
-        reservedQuantity: BigInt(0),
+  const commitments: WholesaleReservationCommitment[] = [];
+  for (const demand of normalized.demands) {
+    const position = pending.find((item) => item.productId === demand.productId);
+    if (!position) throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
+    const creation = await inventory.createReservation({
+      businessId: normalized.executionContext.businessId,
+      inventoryPositionId: position.inventoryPositionId,
+      productId: demand.productId,
+      locationId: normalized.executionContext.locationId,
+      quantity: demand.quantity,
+      sourceNamespace: normalized.sourceNamespace,
+      sourceReference: normalized.sourceReference,
+      sourceLineReference: demand.sourceLineReference,
+      actorId: normalized.executionContext.actorId,
+    });
+    if (!creation.created) throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
+    commitments.push(toCommitment(creation.record));
+  }
+
+  for (const item of pending) {
+    await inventory.savePosition(toPositionRecord(item.inventoryPositionId, item.after));
+  }
+  return commitments;
+}
+
+function computeReserveTransition(
+  productId: ProductId,
+  locked: InventoryPositionRecord,
+  quantity: bigint,
+): PendingPositionTransition {
+  const current = rehydratePosition(locked.state);
+  const transitioned = current.reserve(quantity);
+  if (!transitioned.ok) {
+    const code = transitioned.error.code === "INSUFFICIENT_AVAILABLE" ? "INSUFFICIENT_AVAILABLE" : "INVALID_STATE";
+    throw new WholesaleInventoryCommerceWriterError(code);
+  }
+  return {
+    productId,
+    inventoryPositionId: locked.id,
+    before: current.snapshot,
+    after: transitioned.value.snapshot,
+  };
+}
+
+async function executeFulfillInScope(
+  inventory: StockReservationRepository,
+  normalized: LifecycleCommand,
+): Promise<readonly WholesaleReservationCommitment[]> {
+  const pending = await prepareLifecycleTransitions(inventory, normalized, "CONSUME");
+  const commitments: WholesaleReservationCommitment[] = [];
+  for (const item of pending) {
+    const stockMovementId = await inventory.appendStockMovement({
+      businessId: normalized.executionContext.businessId,
+      locationId: normalized.executionContext.locationId,
+      productId: item.reservation.productId,
+      inventoryPositionId: item.inventoryPositionId,
+      quantityDelta: -item.reservation.quantity,
+      onHandBefore: item.before.onHandQuantity,
+      onHandAfter: item.after.onHandQuantity,
+      reservedAfter: item.after.reservedQuantity,
+      availableAfter: item.after.availableQuantity,
+      movementType: "SALE_SHIPMENT",
+      actorId: normalized.executionContext.actorId,
+      operationNamespace: normalized.operationNamespace,
+      idempotencyKey: `${normalized.idempotencyKey}:reservation:${item.reservation.id}`,
+    });
+    const consumed = await inventory.updateReservationStatus(
+      normalized.executionContext.businessId,
+      item.reservation.id,
+      "CONSUMED",
+      stockMovementId,
+    );
+    commitments.push(toCommitment(consumed));
+  }
+  return commitments;
+}
+
+async function executeReleaseInScope(
+  inventory: StockReservationRepository,
+  normalized: LifecycleCommand,
+): Promise<readonly WholesaleReservationCommitment[]> {
+  const pending = await prepareLifecycleTransitions(inventory, normalized, "RELEASE");
+  const commitments: WholesaleReservationCommitment[] = [];
+  for (const item of pending) {
+    const released = await inventory.updateReservationStatus(
+      normalized.executionContext.businessId,
+      item.reservation.id,
+      "RELEASED",
+      null,
+    );
+    commitments.push(toCommitment(released));
+  }
+  return commitments;
+}
+
+async function prepareLifecycleTransitions(
+  inventory: StockReservationRepository,
+  normalized: LifecycleCommand,
+  action: "CONSUME" | "RELEASE",
+): Promise<readonly PendingReservationTransition[]> {
+  const reservations = await loadActiveReservations(inventory, normalized);
+  const pending = await planReservationTransitions(inventory, reservations, normalized.executionContext, action);
+  for (const item of pending) {
+    if (item.isFinalForProduct) {
+      await inventory.savePosition(toPositionRecord(item.inventoryPositionId, item.after));
+    }
+  }
+  return pending;
+}
+
+async function loadActiveReservations(
+  inventory: StockReservationRepository,
+  command: LifecycleCommand,
+): Promise<readonly StockReservationRecord[]> {
+  const reservations = await inventory.lockReservationsBySource({
+    businessId: command.executionContext.businessId,
+    sourceNamespace: command.sourceNamespace,
+    sourceReference: command.sourceReference,
+  });
+  if (reservations.length === 0) throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
+  for (const reservation of reservations) {
+    if (reservation.businessId !== command.executionContext.businessId
+      || reservation.locationId !== command.executionContext.locationId
+      || reservation.sourceNamespace !== command.sourceNamespace
+      || reservation.sourceReference !== command.sourceReference) {
+      throw new WholesaleInventoryCommerceWriterError("NOT_AUTHORIZED");
+    }
+    if (reservation.status !== "ACTIVE") throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
+  }
+  return reservations;
+}
+
+async function planReservationTransitions(
+  inventory: StockReservationRepository,
+  reservations: readonly StockReservationRecord[],
+  context: ExecutionContext,
+  action: "CONSUME" | "RELEASE",
+): Promise<readonly PendingReservationTransition[]> {
+  const grouped = groupReservations(reservations);
+  const pending: PendingReservationTransition[] = [];
+  for (const [productId, productReservations] of grouped) {
+    const locked = await inventory.lockOrCreatePosition({
+      businessId: context.businessId,
+      locationId: context.locationId,
+      productId,
+      onHandQuantity: BigInt(0),
+      reservedQuantity: BigInt(0),
+    });
+    let current = rehydratePosition(locked.state);
+    for (const reservation of productReservations) {
+      const before = current.snapshot;
+      const transitioned = action === "CONSUME"
+        ? current.consumeReserved(reservation.quantity)
+        : current.releaseReservation(reservation.quantity);
+      if (!transitioned.ok) throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
+      current = transitioned.value;
+      pending.push({
+        reservation,
+        inventoryPositionId: locked.id,
+        before,
+        after: current.snapshot,
+        isFinalForProduct: reservation === productReservations.at(-1),
       });
-      let current = rehydratePosition(locked.state);
-      for (const reservation of productReservations) {
-        const before = current.snapshot;
-        const transitioned = current.consumeReserved(reservation.quantity);
-        if (!transitioned.ok) throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
-        current = transitioned.value;
-        pending.push({
-          reservation,
-          inventoryPositionId: locked.id,
-          before,
-          after: current.snapshot,
-          isFinalForProduct: reservation === productReservations[productReservations.length - 1],
-        });
-      }
-    }
-    return pending;
-  }
-
-  private async planRelease(
-    reservations: readonly StockReservationRecord[],
-    context: ExecutionContext,
-  ): Promise<readonly PendingReservationTransition[]> {
-    const grouped = groupReservations(reservations);
-    const pending: PendingReservationTransition[] = [];
-    for (const [productId, productReservations] of grouped) {
-      const locked = await this.inventory.lockOrCreatePosition({
-        businessId: context.businessId,
-        locationId: context.locationId,
-        productId,
-        onHandQuantity: BigInt(0),
-        reservedQuantity: BigInt(0),
-      });
-      let current = rehydratePosition(locked.state);
-      for (const reservation of productReservations) {
-        const before = current.snapshot;
-        const transitioned = current.releaseReservation(reservation.quantity);
-        if (!transitioned.ok) throw new WholesaleInventoryCommerceWriterError("INVALID_STATE");
-        current = transitioned.value;
-        pending.push({
-          reservation,
-          inventoryPositionId: locked.id,
-          before,
-          after: current.snapshot,
-          isFinalForProduct: reservation === productReservations[productReservations.length - 1],
-        });
-      }
-    }
-    return pending;
-  }
-
-  private async withOperationMarker<T>(marker: string, work: () => Promise<T>): Promise<T> {
-    const previous = await readOperationMarker(this.transaction);
-    let markerSet = false;
-    let transactionAborted = false;
-    try {
-      await this.transaction.query("select set_config($1, $2, true)", [INTERNAL_OPERATION_SETTING, marker]);
-      markerSet = true;
-      return await work();
-    } catch (error) {
-      if (error instanceof InventoryRepositoryError) transactionAborted = error.transactionAborted;
-      else transactionAborted = isPostgresError(error);
-      throw error;
-    } finally {
-      if (markerSet && !transactionAborted) {
-        await this.transaction.query("select set_config($1, $2, true)", [
-          INTERNAL_OPERATION_SETTING,
-          previous ?? "",
-        ]);
-      }
     }
   }
+  return pending;
 }
 
 interface NormalizedReserveCommand extends ReserveWholesaleStockCommand {
@@ -539,24 +541,4 @@ function toCommitment(reservation: StockReservationRecord): WholesaleReservation
     status: reservation.status,
     stockMovementId: reservation.consumedStockMovementId,
   };
-}
-
-async function readOperationMarker(transaction: TransactionContext): Promise<string | null> {
-  const rows = await transaction.query("select current_setting($1, true) as value", [INTERNAL_OPERATION_SETTING]);
-  const value = rows[0]?.value;
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function mapWriterError(error: unknown): WholesaleInventoryCommerceWriterError {
-  if (error instanceof WholesaleInventoryCommerceWriterError) return error;
-  if (error instanceof InventoryRepositoryError) {
-    if (error.code === "NOT_AUTHORIZED") {
-      return new WholesaleInventoryCommerceWriterError("NOT_AUTHORIZED", error.transactionAborted);
-    }
-    if (error.code === "INVALID_STATE") {
-      return new WholesaleInventoryCommerceWriterError("INVALID_STATE", error.transactionAborted);
-    }
-    return new WholesaleInventoryCommerceWriterError("PERSISTENCE_FAILED", error.transactionAborted);
-  }
-  return new WholesaleInventoryCommerceWriterError("PERSISTENCE_FAILED");
 }

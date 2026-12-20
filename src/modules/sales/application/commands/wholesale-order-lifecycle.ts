@@ -4,16 +4,17 @@ import { Capability, hasCapability } from "../../../organization";
 import {
   WholesaleInventoryCommerceWriterError,
   WHOLESALE_RESERVATION_SOURCE_NAMESPACE,
+  type WholesaleInventoryCommerceWriterErrorCode,
   type WholesaleInventoryCommerceWriterFactory,
 } from "../../../inventory";
-import type { Clock } from "../../../../shared/primitives/clock";
-import { systemClock } from "../../../../shared/primitives/clock";
+import { systemClock, type Clock } from "../../../../shared/primitives/clock";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
-import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
-import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
+import {
+  TransactionCommitError, type TransactionCommitErrorReason,
+  type TransactionContext, type TransactionManager,
+} from "../../../../shared/primitives/transaction";
 import { Money } from "../../../../shared/primitives/money";
-import type { OrderId } from "../../domain/identifiers";
-import { asOrderId } from "../../domain/identifiers";
+import { asOrderId, type OrderId } from "../../domain/identifiers";
 import {
   derivePaymentState,
   SalesDomainError,
@@ -25,6 +26,7 @@ import {
 import {
   SalesRepositoryError,
   type SalesIdempotencyRecord,
+  type SalesRepositoryErrorCode,
   type SalesRepositoryFactory,
 } from "../ports/sales-repository";
 import type { SalesExecutionContextProvider } from "../ports/sales-context";
@@ -33,8 +35,6 @@ export const FULFILL_WHOLESALE_ORDER_OPERATION_NAMESPACE = "sales.fulfill-wholes
 export const CANCEL_WHOLESALE_ORDER_OPERATION_NAMESPACE = "sales.cancel-wholesale-order" as const;
 export const WHOLESALE_ORDER_FULFILLED_EVENT_TYPE = "sales.wholesale_order_fulfilled.v1" as const;
 export const WHOLESALE_ORDER_CANCELLED_EVENT_TYPE = "sales.wholesale_order_cancelled.v1" as const;
-
-const INTERNAL_OPERATION_SETTING = "request.sales_internal_operation";
 const WHOLESALE_ORDER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface WholesaleOrderLifecycleCommand {
@@ -79,25 +79,41 @@ export type WholesaleOrderLifecycleErrorCode =
   | "PERSISTENCE_FAILED";
 
 export class WholesaleOrderLifecycleError extends Error {
-  constructor(readonly code: WholesaleOrderLifecycleErrorCode) {
-    super(`Wholesale order lifecycle failed: ${code}`);
+  constructor(readonly code: WholesaleOrderLifecycleErrorCode, options?: { readonly cause?: unknown }) {
+    super(`Wholesale order lifecycle failed: ${code}`, options);
     this.name = "WholesaleOrderLifecycleError";
   }
 }
 
 export class FulfillWholesaleOrderError extends WholesaleOrderLifecycleError {
-  constructor(code: WholesaleOrderLifecycleErrorCode) {
-    super(code);
+  constructor(code: WholesaleOrderLifecycleErrorCode, options?: { readonly cause?: unknown }) {
+    super(code, options);
     this.name = "FulfillWholesaleOrderError";
   }
 }
 
 export class CancelWholesaleOrderError extends WholesaleOrderLifecycleError {
-  constructor(code: WholesaleOrderLifecycleErrorCode) {
-    super(code);
+  constructor(code: WholesaleOrderLifecycleErrorCode, options?: { readonly cause?: unknown }) {
+    super(code, options);
     this.name = "CancelWholesaleOrderError";
   }
 }
+
+const COMMIT_ERROR_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED", INVALID_STATE: "INVALID_STATE",
+  CONFLICT: "PERSISTENCE_FAILED", PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<TransactionCommitErrorReason, WholesaleOrderLifecycleErrorCode>;
+
+const SALES_REPOSITORY_ERROR_MAP = {
+  IDEMPOTENCY_CONFLICT: "IDEMPOTENCY_CONFLICT", NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  INVALID_STATE: "INVALID_FULFILLMENT_STATE", PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<SalesRepositoryErrorCode, WholesaleOrderLifecycleErrorCode>;
+
+const WRITER_ERROR_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED", INSUFFICIENT_AVAILABLE: "INVALID_FULFILLMENT_STATE",
+  INVALID_STATE: "INVALID_FULFILLMENT_STATE", VALIDATION_FAILED: "PERSISTENCE_FAILED",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<WholesaleInventoryCommerceWriterErrorCode, WholesaleOrderLifecycleErrorCode>;
 
 interface WholesaleLifecycleDependencies {
   readonly contexts: SalesExecutionContextProvider;
@@ -151,19 +167,10 @@ export class FulfillWholesaleOrder {
     try {
       const result = await executeWholesaleLifecycle("FULFILL", command, this.dependencies);
       if (result.fulfillmentStatus !== "FULFILLED") throw new WholesaleOrderLifecycleError("INVALID_STATE");
-      return {
-        orderId: result.orderId,
-        channel: result.channel,
-        fulfillmentStatus: result.fulfillmentStatus,
-        paymentTerms: result.paymentTerms,
-        totalAmount: result.totalAmount,
-        paidAmount: result.paidAmount,
-        outstandingAmount: result.outstandingAmount,
-        paymentStatus: result.paymentStatus,
-        fulfilledAt: result.transitionedAt,
-      };
+      const { transitionedAt, ...base } = result;
+      return { ...base, fulfillmentStatus: result.fulfillmentStatus, fulfilledAt: transitionedAt };
     } catch (error) {
-      throw asFulfillError(error);
+      throw asFulfillError(error instanceof Error ? error : new WholesaleOrderLifecycleError("PERSISTENCE_FAILED", { cause: error }));
     }
   }
 }
@@ -185,19 +192,10 @@ export class CancelWholesaleOrder {
     try {
       const result = await executeWholesaleLifecycle("CANCEL", command, this.dependencies);
       if (result.fulfillmentStatus !== "CANCELLED") throw new WholesaleOrderLifecycleError("INVALID_STATE");
-      return {
-        orderId: result.orderId,
-        channel: result.channel,
-        fulfillmentStatus: result.fulfillmentStatus,
-        paymentTerms: result.paymentTerms,
-        totalAmount: result.totalAmount,
-        paidAmount: result.paidAmount,
-        outstandingAmount: result.outstandingAmount,
-        paymentStatus: result.paymentStatus,
-        cancelledAt: result.transitionedAt,
-      };
+      const { transitionedAt, ...base } = result;
+      return { ...base, fulfillmentStatus: result.fulfillmentStatus, cancelledAt: transitionedAt };
     } catch (error) {
-      throw asCancelError(error);
+      throw asCancelError(error instanceof Error ? error : new WholesaleOrderLifecycleError("PERSISTENCE_FAILED", { cause: error }));
     }
   }
 }
@@ -207,139 +205,95 @@ async function executeWholesaleLifecycle(
   command: WholesaleOrderLifecycleCommand,
   dependencies: WholesaleLifecycleDependencies,
 ): Promise<WholesaleLifecycleResult> {
+  const context = await dependencies.contexts.getExecutionContext();
+  if (!context) throw new WholesaleOrderLifecycleError("UNAUTHENTICATED");
+  if (!hasCapability(context.role, Capability.MANAGE_WHOLESALE)) {
+    throw new WholesaleOrderLifecycleError("NOT_AUTHORIZED");
+  }
+
+  const normalized = normalizeCommand(command);
+  const operationNamespace = mode === "FULFILL"
+    ? FULFILL_WHOLESALE_ORDER_OPERATION_NAMESPACE
+    : CANCEL_WHOLESALE_ORDER_OPERATION_NAMESPACE;
+  const requestFingerprint = JSON.stringify({
+    operationNamespace,
+    businessId: context.businessId,
+    locationId: context.locationId,
+    orderId: normalized.orderId,
+  });
+
   try {
-    const context = await dependencies.contexts.getExecutionContext();
-    if (!context) throw new WholesaleOrderLifecycleError("UNAUTHENTICATED");
-    if (!hasCapability(context.role, Capability.MANAGE_WHOLESALE)) {
-      throw new WholesaleOrderLifecycleError("NOT_AUTHORIZED");
-    }
-
-    const normalized = normalizeCommand(command);
-    const operationNamespace = mode === "FULFILL"
-      ? FULFILL_WHOLESALE_ORDER_OPERATION_NAMESPACE
-      : CANCEL_WHOLESALE_ORDER_OPERATION_NAMESPACE;
-    const requestFingerprint = JSON.stringify({
-      operationNamespace,
-      businessId: context.businessId,
-      locationId: context.locationId,
-      orderId: normalized.orderId,
-    });
-
-    return await dependencies.transactions.withinActorTransaction(context.actorId, async (transaction) => {
-      return executeInTransaction(
-        mode,
-        transaction,
-        context,
-        normalized,
-        operationNamespace,
-        requestFingerprint,
-        dependencies,
-      );
-    });
+    return await dependencies.transactions.withinActorTransaction(context.actorId, (transaction) =>
+      transaction.withOperationScope(operationNamespace, (scopedTransaction) =>
+        executeInTransaction(
+          mode,
+          scopedTransaction,
+          context,
+          normalized,
+          operationNamespace,
+          requestFingerprint,
+          dependencies,
+        ),
+      ),
+    );
   } catch (error) {
-    if (error instanceof WholesaleOrderLifecycleError) throw error;
+    if (!(error instanceof Error)) throw new WholesaleOrderLifecycleError("PERSISTENCE_FAILED", { cause: error });
     throw mapLifecycleFailure(error);
   }
 }
 
 async function executeInTransaction(
   mode: WholesaleLifecycleMode,
-  transaction: TransactionContext,
+  scopedTransaction: TransactionContext,
   context: ExecutionContext,
   command: WholesaleOrderLifecycleCommand,
   operationNamespace: string,
   requestFingerprint: string,
   dependencies: WholesaleLifecycleDependencies,
 ): Promise<WholesaleLifecycleResult> {
-  const previousMarker = await readOperationMarker(transaction);
-  let markerSet = false;
-  let transactionAborted = false;
-  try {
-    await transaction.query("select set_config($1, $2, true)", [INTERNAL_OPERATION_SETTING, operationNamespace]);
-    markerSet = true;
+  const sales = dependencies.salesRepositories.forTransaction(scopedTransaction);
+  const claim = await sales.claimIdempotency({
+    businessId: context.businessId, operationNamespace, idempotencyKey: command.idempotencyKey,
+    requestFingerprint, actorId: context.actorId,
+  });
+  if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint, mode);
 
-    const sales = dependencies.salesRepositories.forTransaction(transaction);
-    const claim = await sales.claimIdempotency({
-      businessId: context.businessId,
-      operationNamespace,
-      idempotencyKey: command.idempotencyKey,
-      requestFingerprint,
-      actorId: context.actorId,
-    });
-    if (claim.kind === "COMMITTED") {
-      return decodeOutcome(claim.record, requestFingerprint, mode);
-    }
-
-    const order = await sales.lockOrderForWholesale(context.businessId, context.locationId, command.orderId);
-    if (!order) throw new WholesaleOrderLifecycleError("ORDER_NOT_FOUND");
-    if (order.channel !== "WHOLESALE" || order.fulfillmentStatus !== "RESERVED") {
-      throw new WholesaleOrderLifecycleError("INVALID_FULFILLMENT_STATE");
-    }
-
-    const paymentState = deriveOrderPaymentState(order, await sales.listOrderPayments(context.businessId, order.id));
-    const transitionedAt = dependencies.clock.now();
-    const inventory = dependencies.inventoryWriters.forTransaction(transaction);
-    if (mode === "FULFILL") {
-      await inventory.fulfillWholesaleReservations({
-        executionContext: context,
-        sourceNamespace: WHOLESALE_RESERVATION_SOURCE_NAMESPACE,
-        sourceReference: order.id,
-        operationNamespace,
-        idempotencyKey: command.idempotencyKey,
-      });
-      await sales.markWholesaleFulfilled(context.businessId, context.locationId, order.id, transitionedAt);
-    } else {
-      await inventory.releaseWholesaleReservations({
-        executionContext: context,
-        sourceNamespace: WHOLESALE_RESERVATION_SOURCE_NAMESPACE,
-        sourceReference: order.id,
-      });
-      await sales.markWholesaleCancelled(context.businessId, context.locationId, order.id);
-    }
-
-    const outcome = createOutcome(mode, order, paymentState, transitionedAt);
-    await sales.appendOutboxEvent({
-      id: randomUUID(),
-      businessId: context.businessId,
-      aggregateType: "ORDER",
-      aggregateId: order.id,
-      eventType: mode === "FULFILL" ? WHOLESALE_ORDER_FULFILLED_EVENT_TYPE : WHOLESALE_ORDER_CANCELLED_EVENT_TYPE,
-      payload: {
-        orderId: order.id,
-        businessId: context.businessId,
-        locationId: context.locationId,
-        channel: "WHOLESALE",
-        paymentTerms: order.paymentTerms,
-        fulfillmentStatus: outcome.fulfillmentStatus,
-        totalAmount: outcome.totalAmount,
-        paidAmount: outcome.paidAmount,
-        outstandingAmount: outcome.outstandingAmount,
-        paymentStatus: outcome.paymentStatus,
-        transitionedAt: outcome.transitionedAt,
-      },
-      actorId: context.actorId,
-      operationNamespace,
-      idempotencyKey: command.idempotencyKey,
-    });
-    await sales.completeIdempotency(claim.recordId, outcome);
-    return mapOutcome(outcome);
-  } catch (error) {
-    if (error instanceof SalesRepositoryError) transactionAborted = error.transactionAborted;
-    if (error instanceof WholesaleInventoryCommerceWriterError) transactionAborted = error.transactionAborted;
-    if (!(error instanceof WholesaleOrderLifecycleError)
-      && !(error instanceof SalesRepositoryError)
-      && !(error instanceof WholesaleInventoryCommerceWriterError)
-      && isPostgresError(error)) {
-      // Unknown provider errors may have aborted the transaction; do not
-      // issue follow-up SQL against an aborted caller-owned transaction.
-      transactionAborted = true;
-    }
-    throw error;
-  } finally {
-    if (markerSet && !transactionAborted) {
-      await transaction.query("select set_config($1, $2, true)", [INTERNAL_OPERATION_SETTING, previousMarker ?? ""]);
-    }
+  const order = await sales.lockOrderForWholesale(context.businessId, context.locationId, command.orderId);
+  if (!order) throw new WholesaleOrderLifecycleError("ORDER_NOT_FOUND");
+  if (order.channel !== "WHOLESALE" || order.fulfillmentStatus !== "RESERVED") {
+    throw new WholesaleOrderLifecycleError("INVALID_FULFILLMENT_STATE");
   }
+
+  const paymentState = deriveOrderPaymentState(order, await sales.listOrderPayments(context.businessId, order.id));
+  const transitionedAt = dependencies.clock.now();
+  const inventory = dependencies.inventoryWriters.forTransaction(scopedTransaction);
+  if (mode === "FULFILL") {
+    await inventory.fulfillWholesaleReservations({
+      executionContext: context, sourceNamespace: WHOLESALE_RESERVATION_SOURCE_NAMESPACE,
+      sourceReference: order.id, operationNamespace, idempotencyKey: command.idempotencyKey,
+    });
+    await sales.markWholesaleFulfilled(context.businessId, context.locationId, order.id, transitionedAt);
+  } else {
+    await inventory.releaseWholesaleReservations({
+      executionContext: context, sourceNamespace: WHOLESALE_RESERVATION_SOURCE_NAMESPACE, sourceReference: order.id,
+    });
+    await sales.markWholesaleCancelled(context.businessId, context.locationId, order.id);
+  }
+
+  const outcome = createOutcome(mode, order, paymentState, transitionedAt);
+  await sales.appendOutboxEvent({
+    id: randomUUID(), businessId: context.businessId, aggregateType: "ORDER", aggregateId: order.id,
+    eventType: mode === "FULFILL" ? WHOLESALE_ORDER_FULFILLED_EVENT_TYPE : WHOLESALE_ORDER_CANCELLED_EVENT_TYPE,
+    payload: {
+      orderId: order.id, businessId: context.businessId, locationId: context.locationId, channel: "WHOLESALE",
+      paymentTerms: order.paymentTerms, fulfillmentStatus: outcome.fulfillmentStatus, totalAmount: outcome.totalAmount,
+      paidAmount: outcome.paidAmount, outstandingAmount: outcome.outstandingAmount,
+      paymentStatus: outcome.paymentStatus, transitionedAt: outcome.transitionedAt,
+    },
+    actorId: context.actorId, operationNamespace, idempotencyKey: command.idempotencyKey,
+  });
+  await sales.completeIdempotency(claim.recordId, outcome);
+  return mapOutcome(outcome);
 }
 
 function normalizeCommand(command: WholesaleOrderLifecycleCommand): WholesaleOrderLifecycleCommand {
@@ -408,7 +362,7 @@ function isOutcome(value: unknown, mode: WholesaleLifecycleMode): value is Whole
 function mapOutcome(outcome: WholesaleLifecycleOutcome): WholesaleLifecycleResult {
   try {
     const transitionedAt = new Date(outcome.transitionedAt);
-    if (Number.isNaN(transitionedAt.valueOf())) throw new Error("invalid date");
+    if (Number.isNaN(transitionedAt.valueOf())) throw new TypeError("invalid date");
     return {
       orderId: asOrderId(outcome.orderId),
       channel: outcome.channel,
@@ -425,38 +379,30 @@ function mapOutcome(outcome: WholesaleLifecycleOutcome): WholesaleLifecycleResul
   }
 }
 
-async function readOperationMarker(transaction: TransactionContext): Promise<string | null> {
-  const rows = await transaction.query("select current_setting($1, true) as value", [INTERNAL_OPERATION_SETTING]);
-  const value = rows[0]?.value;
-  return typeof value === "string" && value.length > 0 ? value : null;
+function resolveLifecycleErrorCode(error: Error): WholesaleOrderLifecycleErrorCode {
+  if (error instanceof TransactionCommitError) return COMMIT_ERROR_MAP[error.reason];
+  if (error instanceof SalesRepositoryError) return SALES_REPOSITORY_ERROR_MAP[error.code];
+  if (error instanceof WholesaleInventoryCommerceWriterError) return WRITER_ERROR_MAP[error.code];
+  return "PERSISTENCE_FAILED";
 }
 
-function mapLifecycleFailure(error: unknown): WholesaleOrderLifecycleError {
+function mapLifecycleFailure(error: Error): WholesaleOrderLifecycleError {
   if (error instanceof WholesaleOrderLifecycleError) return error;
-  if (error instanceof SalesRepositoryError) {
-    if (error.code === "IDEMPOTENCY_CONFLICT") return new WholesaleOrderLifecycleError("IDEMPOTENCY_CONFLICT");
-    if (error.code === "NOT_AUTHORIZED") return new WholesaleOrderLifecycleError("NOT_AUTHORIZED");
-    if (error.code === "INVALID_STATE") return new WholesaleOrderLifecycleError("INVALID_FULFILLMENT_STATE");
-    return new WholesaleOrderLifecycleError("PERSISTENCE_FAILED");
-  }
-  if (error instanceof WholesaleInventoryCommerceWriterError) {
-    if (error.code === "NOT_AUTHORIZED") return new WholesaleOrderLifecycleError("NOT_AUTHORIZED");
-    if (error.code === "INVALID_STATE" || error.code === "INSUFFICIENT_AVAILABLE") {
-      return new WholesaleOrderLifecycleError("INVALID_FULFILLMENT_STATE");
-    }
-    return new WholesaleOrderLifecycleError("PERSISTENCE_FAILED");
-  }
-  return new WholesaleOrderLifecycleError("PERSISTENCE_FAILED");
+  return new WholesaleOrderLifecycleError(resolveLifecycleErrorCode(error), { cause: error });
 }
 
-function asFulfillError(error: unknown): FulfillWholesaleOrderError {
+function asFulfillError(error: Error): FulfillWholesaleOrderError {
   if (error instanceof FulfillWholesaleOrderError) return error;
-  if (error instanceof WholesaleOrderLifecycleError) return new FulfillWholesaleOrderError(error.code);
-  return new FulfillWholesaleOrderError("PERSISTENCE_FAILED");
+  if (error instanceof WholesaleOrderLifecycleError) {
+    return new FulfillWholesaleOrderError(error.code, error.cause === undefined ? undefined : { cause: error.cause });
+  }
+  return new FulfillWholesaleOrderError("PERSISTENCE_FAILED", { cause: error });
 }
 
-function asCancelError(error: unknown): CancelWholesaleOrderError {
+function asCancelError(error: Error): CancelWholesaleOrderError {
   if (error instanceof CancelWholesaleOrderError) return error;
-  if (error instanceof WholesaleOrderLifecycleError) return new CancelWholesaleOrderError(error.code);
-  return new CancelWholesaleOrderError("PERSISTENCE_FAILED");
+  if (error instanceof WholesaleOrderLifecycleError) {
+    return new CancelWholesaleOrderError(error.code, error.cause === undefined ? undefined : { cause: error.cause });
+  }
+  return new CancelWholesaleOrderError("PERSISTENCE_FAILED", { cause: error });
 }
