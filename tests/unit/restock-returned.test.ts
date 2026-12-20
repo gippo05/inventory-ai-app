@@ -33,7 +33,22 @@ function setup() {
       if (statement.includes("set_config")) marker = parameters?.[1] as string;
       return [];
     },
-    withOperationScope: (_operation, work) => work(transaction),
+    async withOperationScope(operation, work) {
+      const rows = await transaction.query("select current_setting($1, true) as value", ["request.inventory_internal_operation"]);
+      const previous = String(rows[0]?.value ?? "");
+      await transaction.query("select set_config($1, $2, true)", ["request.inventory_internal_operation", operation]);
+      let aborted = false;
+      try {
+        return await work(transaction);
+      } catch (error) {
+        if (error instanceof InventoryRepositoryError && error.transactionAborted) aborted = true;
+        throw error;
+      } finally {
+        if (!aborted) {
+          await transaction.query("select set_config($1, $2, true)", ["request.inventory_internal_operation", previous]);
+        }
+      }
+    },
   };
   const lockOrder: string[] = [];
   const movements: AppendStockMovementInput[] = [];

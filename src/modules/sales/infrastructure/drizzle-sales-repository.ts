@@ -1,4 +1,4 @@
-import type { TransactionContext } from "../../../shared/primitives/transaction";
+import { TransactionScopeError, type TransactionContext } from "../../../shared/primitives/transaction";
 import { postgresErrorCode } from "../../../shared/infrastructure/database/postgres-error";
 import {
   SalesRepositoryError,
@@ -386,9 +386,9 @@ function mapOrder(row: Record<string, unknown>): Order {
 }
 
 function mapDatabaseError(error: unknown): never {
-  if (error instanceof SalesRepositoryError) throw error;
+  if (error instanceof SalesRepositoryError || error instanceof TransactionScopeError) throw error;
   const code = postgresErrorCode(error) ?? "";
-  if (code === "42501") throw new SalesRepositoryError("NOT_AUTHORIZED", true);
-  if (code === "23514" || code === "22P02" || code === "23503") throw new SalesRepositoryError("INVALID_STATE", true);
-  throw new SalesRepositoryError("PERSISTENCE_FAILED", true);
+  if (code === "42501") throw new SalesRepositoryError("NOT_AUTHORIZED", true, { cause: error });
+  if (code === "23514" || code === "22P02" || code === "23503") throw new SalesRepositoryError("INVALID_STATE", true, { cause: error });
+  throw new SalesRepositoryError("PERSISTENCE_FAILED", true, { cause: error });
 }

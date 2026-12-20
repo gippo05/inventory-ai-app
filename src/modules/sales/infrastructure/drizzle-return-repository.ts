@@ -1,5 +1,5 @@
 import type { ActorId, BusinessId, LocationId } from "../../../shared/primitives/identifiers";
-import type { TransactionContext } from "../../../shared/primitives/transaction";
+import { TransactionScopeError, type TransactionContext } from "../../../shared/primitives/transaction";
 import { Money } from "../../../shared/primitives/money";
 import { postgresErrorCode } from "../../../shared/infrastructure/database/postgres-error";
 import { SalesRepositoryError } from "../application/ports/sales-repository";
@@ -22,9 +22,10 @@ export class DrizzleReturnRepository extends DrizzleSalesRepository implements R
     try { return await this.tx.query(sql, params); }
     catch (error) {
       if (error instanceof SalesRepositoryError) throw error;
+      if (error instanceof TransactionScopeError) throw error;
       const code = postgresErrorCode(error);
       throw new SalesRepositoryError(code === "42501" ? "NOT_AUTHORIZED"
-        : ["23514", "23503", "22P02", "23505"].includes(code ?? "") ? "INVALID_STATE" : "PERSISTENCE_FAILED", true);
+        : ["23514", "23503", "22P02", "23505"].includes(code ?? "") ? "INVALID_STATE" : "PERSISTENCE_FAILED", true, { cause: error });
     }
   }
 
@@ -136,21 +137,29 @@ function nullableActor(row:Record<string,unknown>,key:string):ActorId|null {
 function nullableBig(row:Record<string,unknown>,key:string):bigint|null {
   return row[key] === null || row[key] === undefined ? null : BigInt(String(row[key]));
 }
-function components(value:unknown):readonly HistoricalReturnComponent[]|null {
-  if(value===null||value===undefined)return null;
-  if(!Array.isArray(value)||value.length===0)throw new SalesRepositoryError("INVALID_STATE");
+const MAX_COMPONENT_QUANTITY = BigInt("9223372036854775807");
+
+function parseComponent(component: unknown, seen: Set<string>): HistoricalReturnComponent {
+  if (!component || typeof component !== "object") throw new SalesRepositoryError("INVALID_STATE");
+  const { productId, requiredQuantity } = component as Record<string, unknown>;
+  if (typeof productId !== "string" || productId.length === 0 || productId.trim() !== productId || seen.has(productId)) {
+    throw new SalesRepositoryError("INVALID_STATE");
+  }
+  if (typeof requiredQuantity !== "string" || !/^\d+$/u.test(requiredQuantity)) {
+    throw new SalesRepositoryError("INVALID_STATE");
+  }
+  const quantity = BigInt(requiredQuantity);
+  if (quantity <= BigInt(0) || quantity > MAX_COMPONENT_QUANTITY) {
+    throw new SalesRepositoryError("INVALID_STATE");
+  }
+  seen.add(productId);
+  return { productId, requiredQuantity };
+}
+
+function components(value: unknown): readonly HistoricalReturnComponent[] | null {
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value) || value.length === 0) throw new SalesRepositoryError("INVALID_STATE");
   const seen = new Set<string>();
-  const parsed = value.map((component:unknown)=>{
-    if(!component||typeof component!=="object")throw new SalesRepositoryError("INVALID_STATE");
-    const c=component as Record<string,unknown>;
-    const productId = c.productId;
-    const requiredQuantity = c.requiredQuantity;
-    const quantity = typeof requiredQuantity === "string" && /^\d+$/.test(requiredQuantity) ? BigInt(requiredQuantity) : BigInt(0);
-    if(typeof productId!=="string"||productId.length===0||productId.trim()!==productId||seen.has(productId)
-      ||typeof requiredQuantity!=="string"
-      ||quantity<=BigInt(0)||quantity>BigInt("9223372036854775807"))throw new SalesRepositoryError("INVALID_STATE");
-    seen.add(productId);
-    return {productId,requiredQuantity};
-  });
-  return parsed.sort((left,right)=>left.productId.localeCompare(right.productId));
+  const parsed = value.map((component) => parseComponent(component, seen));
+  return parsed.sort((left, right) => left.productId.localeCompare(right.productId));
 }

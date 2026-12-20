@@ -58,7 +58,7 @@
           "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
         },
         "tests/unit/restock-returned.test.ts": {
-          "content_hash": "f7b7041946593fd36c12bd8277f0f699b2de5a10cbedcf8d07df73b5de934020"
+          "content_hash": "7ba452986216cfde54c27cfe3483d30f12e9e529f06dd37b4c2dee2996ad1f11"
         },
         "tests/unit/returns-domain.test.ts": {
           "content_hash": "66a16a935bf3f0ddcb74e048058e064a623bf12f2c716bd73b4ce79226429cf4"
@@ -162,7 +162,7 @@
           "content_hash": "a907f6527ef0c23a8cdf39e5f61ab4c1da2087cb9066cdff09c66253607d99b5"
         },
         "tests/unit/restock-returned.test.ts": {
-          "content_hash": "f7b7041946593fd36c12bd8277f0f699b2de5a10cbedcf8d07df73b5de934020"
+          "content_hash": "7ba452986216cfde54c27cfe3483d30f12e9e529f06dd37b4c2dee2996ad1f11"
         }
       }
     },

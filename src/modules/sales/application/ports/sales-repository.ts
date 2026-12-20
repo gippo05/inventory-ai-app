@@ -100,8 +100,9 @@ export class SalesRepositoryError extends Error {
   constructor(
     readonly code: SalesRepositoryErrorCode,
     readonly transactionAborted = false,
+    options?: { readonly cause?: unknown },
   ) {
-    super(`Sales persistence failed: ${code}`);
+    super(`Sales persistence failed: ${code}`, options);
     this.name = "SalesRepositoryError";
   }
 }

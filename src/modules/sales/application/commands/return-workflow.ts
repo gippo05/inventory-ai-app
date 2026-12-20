@@ -1,24 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { Capability, hasCapability } from "../../../organization";
-import { InventoryReturnWriterError, type InventoryReturnWriterFactory } from "../../../inventory";
+import { InventoryReturnWriterError, type InventoryReturnWriterErrorCode, type InventoryReturnWriterFactory } from "../../../inventory";
 import type { ProductId } from "../../../catalog";
-import type { Clock } from "../../../../shared/primitives/clock";
-import { systemClock } from "../../../../shared/primitives/clock";
+import { systemClock, type Clock } from "../../../../shared/primitives/clock";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import { Money } from "../../../../shared/primitives/money";
-import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
-import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
+import { TransactionCommitError, type TransactionCommitErrorReason, type TransactionContext, type TransactionManager, type TransactionOperation } from "../../../../shared/primitives/transaction";
 import { asOrderId } from "../../domain/identifiers";
-import {
-  ReturnWorkflowError,
-  assertInspection,
-  assertRefundAmount,
-  assertReturnQuantity,
-  deriveRefundState,
-  expandHistoricalBundleComponents,
-} from "../../domain/returns";
+import { ReturnWorkflowError, type ReturnWorkflowErrorCode, assertInspection, assertRefundAmount, assertReturnQuantity, deriveRefundState, expandHistoricalBundleComponents } from "../../domain/returns";
 import type { ReturnItemRecord, ReturnRepository, ReturnRepositoryFactory } from "../ports/return-repository";
-import { SalesRepositoryError } from "../ports/sales-repository";
+import { SalesRepositoryError, type SalesIdempotencyRecord } from "../ports/sales-repository";
 import type { SalesExecutionContextProvider } from "../ports/sales-context";
 
 export const CREATE_RETURN_OPERATION_NAMESPACE = "sales.create-return";
@@ -27,7 +18,6 @@ export const INSPECT_RETURN_OPERATION_NAMESPACE = "sales.inspect-return";
 export const REQUEST_REFUND_OPERATION_NAMESPACE = "sales.request-refund";
 export const APPROVE_REFUND_OPERATION_NAMESPACE = "sales.approve-refund";
 export const REJECT_REFUND_OPERATION_NAMESPACE = "sales.reject-refund";
-const MARKER = "request.sales_internal_operation";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 interface KeyedCommand { readonly idempotencyKey: string }
 export interface CreateReturnCommand extends KeyedCommand {
@@ -59,58 +49,66 @@ abstract class ReturnCommandBase {
     protected readonly repositories:ReturnRepositoryFactory,protected readonly inventoryWriters:InventoryReturnWriterFactory,
     protected readonly clock:Clock=systemClock) {}
 
-  protected async run<T extends object>(operation:string,capability:Capability,key:string,semantic:unknown,
+  protected async run<T extends object>(operation:TransactionOperation,capability:Capability,key:string,semantic:unknown,
     work:(repository:ReturnRepository,context:ExecutionContext,transaction:TransactionContext)=>Promise<{result:T;orderId:string;eventType:string}>):Promise<T> {
     const context=await this.contexts.getExecutionContext();
     if(!context)throw new ReturnWorkflowError("UNAUTHENTICATED");
     if(!hasCapability(context.role,capability))throw new ReturnWorkflowError("NOT_AUTHORIZED");
     if(typeof key!=="string"||key.trim().length===0||key.trim().length>200)throw new ReturnWorkflowError("INVALID_STATE");
-    key=key.trim();
+    const idempotencyKey=key.trim();
     const fingerprint=JSON.stringify({operation,businessId:context.businessId,locationId:context.locationId,semantic});
     try {
-      return await this.transactions.withinActorTransaction(context.actorId,async tx=>{
-        const rows=await tx.query("select current_setting($1,true) as value",[MARKER]);
-        const previous=typeof rows[0]?.value==="string"?rows[0].value:"";
-        let aborted=false;
-        await tx.query("select set_config($1,$2,true)",[MARKER,operation]);
-        try {
-          const repository=this.repositories.forTransaction(tx);
-          const claim=await repository.claimIdempotency({businessId:context.businessId,operationNamespace:operation,
-            idempotencyKey:key,requestFingerprint:fingerprint,actorId:context.actorId});
-          if(claim.kind==="COMMITTED") {
-            const saved=claim.record.outcome as {operation?:unknown;result?:unknown}|null;
-            if(claim.record.requestFingerprint!==fingerprint)throw new ReturnWorkflowError("IDEMPOTENCY_CONFLICT");
-            if(!saved||saved.operation!==operation||!saved.result||typeof saved.result!=="object")throw new ReturnWorkflowError("INVALID_STATE");
-            return saved.result as T;
-          }
-          const {result,orderId,eventType}=await work(repository,context,tx);
-          await repository.appendOutboxEvent({id:randomUUID(),businessId:context.businessId,aggregateType:operation.includes("refund")?"REFUND":"RETURN",
-            aggregateId:asOrderId(orderId),eventType,payload:{...result,businessId:context.businessId,locationId:context.locationId,actorId:context.actorId},
-            actorId:context.actorId,operationNamespace:operation,idempotencyKey:key});
-          await repository.completeIdempotency(claim.recordId,{operation,result});
-          return result;
-        }catch(error){
-          if(error instanceof SalesRepositoryError||error instanceof InventoryReturnWriterError)aborted=error.transactionAborted;
-          if(!(error instanceof ReturnWorkflowError)
-            && !(error instanceof SalesRepositoryError)
-            && !(error instanceof InventoryReturnWriterError)
-            && isPostgresError(error))aborted=true;
-          throw error;
-        }finally{
-          if(!aborted)await tx.query("select set_config($1,$2,true)",[MARKER,previous]);
-        }
-      });
-    }catch(error){
-      if(error instanceof ReturnWorkflowError)throw error;
-      if(error instanceof SalesRepositoryError)throw new ReturnWorkflowError(error.code);
-      if(error instanceof InventoryReturnWriterError) {
-        if(error.code==="NOT_AUTHORIZED")throw new ReturnWorkflowError("NOT_AUTHORIZED");
-        if(error.code==="PERSISTENCE_FAILED")throw new ReturnWorkflowError("PERSISTENCE_FAILED");
-        throw new ReturnWorkflowError("INVALID_STATE");
-      }
-      throw new ReturnWorkflowError("PERSISTENCE_FAILED");
+      return await this.transactions.withinActorTransaction(context.actorId,(transaction)=>
+        transaction.withOperationScope(operation,(scopedTransaction)=>
+          this.executeScoped(scopedTransaction,context,operation,idempotencyKey,fingerprint,work),
+        ),
+      );
+    } catch (error) {
+      if (!(error instanceof Error)) throw new ReturnWorkflowError("PERSISTENCE_FAILED", { cause: error });
+      throw mapReturnWorkflowError(error);
     }
   }
+
+  private async executeScoped<T extends object>(
+    scopedTransaction: TransactionContext, context: ExecutionContext, operation: TransactionOperation,
+    idempotencyKey: string, fingerprint: string,
+    work: (repository: ReturnRepository, context: ExecutionContext, transaction: TransactionContext) => Promise<{ result: T; orderId: string; eventType: string }>,
+  ): Promise<T> {
+    const repository = this.repositories.forTransaction(scopedTransaction);
+    const claim = await repository.claimIdempotency({
+      businessId: context.businessId,
+      operationNamespace: operation,
+      idempotencyKey,
+      requestFingerprint: fingerprint,
+      actorId: context.actorId,
+    });
+    if (claim.kind === "COMMITTED") {
+      return readCommittedOutcome<T>(claim.record, operation, fingerprint);
+    }
+    const { result, orderId, eventType } = await work(repository, context, scopedTransaction);
+    await repository.appendOutboxEvent({
+      id: randomUUID(),
+      businessId: context.businessId,
+      aggregateType: operation.includes("refund") ? "REFUND" : "RETURN",
+      aggregateId: asOrderId(orderId),
+      eventType,
+      payload: { ...result, businessId: context.businessId, locationId: context.locationId, actorId: context.actorId },
+      actorId: context.actorId,
+      operationNamespace: operation,
+      idempotencyKey,
+    });
+    await repository.completeIdempotency(claim.recordId, { operation, result });
+    return result;
+  }
+}
+
+function readCommittedOutcome<T extends object>(record: SalesIdempotencyRecord, operation: TransactionOperation, fingerprint: string): T {
+  const saved = record.outcome as { operation?: unknown; result?: unknown } | null;
+  if (record.requestFingerprint !== fingerprint) throw new ReturnWorkflowError("IDEMPOTENCY_CONFLICT");
+  if (!saved || saved.operation !== operation || !saved.result || typeof saved.result !== "object") {
+    throw new ReturnWorkflowError("INVALID_STATE");
+  }
+  return saved.result as T;
 }
 
 export class CreateReturn extends ReturnCommandBase {
@@ -219,7 +217,7 @@ abstract class DecideRefund extends ReturnCommandBase {
       {refundRequestId},async(repository,context)=>{
         const found=await repository.findRefundRequest(context.businessId,context.locationId,refundRequestId);
         if(!found)throw new ReturnWorkflowError("REFUND_REQUEST_NOT_FOUND");
-        // Lock the shared parent before a child. Collections and all refunds use this same order lock.
+        // WARNING: Lock the shared parent order before any child refund row; collections and all refunds share this lock order.
         const order=await repository.lockOrderForWholesale(context.businessId,context.locationId,asOrderId(found.orderId));
         if(!order)throw new ReturnWorkflowError("ORDER_NOT_FOUND");
         const request=await repository.lockRefundRequest(context.businessId,context.locationId,refundRequestId);
@@ -265,4 +263,25 @@ function text(value:string|null,required:boolean):string|null {
   if(value===null&&!required)return null;
   if(typeof value!=="string"||value.trim().length>2000||(required&&!value.trim()))throw new ReturnWorkflowError("INVALID_STATE");
   return value.trim()||null;
+}
+const COMMIT_ERROR_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  INVALID_STATE: "INVALID_STATE",
+  CONFLICT: "PERSISTENCE_FAILED",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<TransactionCommitErrorReason, ReturnWorkflowErrorCode>;
+
+const WRITER_ERROR_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  VALIDATION_FAILED: "INVALID_STATE",
+  INVALID_STATE: "INVALID_STATE",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<InventoryReturnWriterErrorCode, ReturnWorkflowErrorCode>;
+
+function mapReturnWorkflowError(error: Error): ReturnWorkflowError {
+  if (error instanceof ReturnWorkflowError) return error;
+  if (error instanceof TransactionCommitError) return new ReturnWorkflowError(COMMIT_ERROR_MAP[error.reason], { cause: error });
+  if (error instanceof SalesRepositoryError) return new ReturnWorkflowError(error.code, { cause: error });
+  if (error instanceof InventoryReturnWriterError) return new ReturnWorkflowError(WRITER_ERROR_MAP[error.code], { cause: error });
+  return new ReturnWorkflowError("PERSISTENCE_FAILED", { cause: error });
 }

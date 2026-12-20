@@ -88,8 +88,11 @@ export type ReturnWorkflowErrorCode = "UNAUTHENTICATED" | "NOT_AUTHORIZED" | "OR
   | "HISTORICAL_BUNDLE_COMPONENTS_UNAVAILABLE" | "IDEMPOTENCY_CONFLICT" | "PERSISTENCE_FAILED";
 
 export class ReturnWorkflowError extends Error {
-  constructor(readonly code: ReturnWorkflowErrorCode) {
-    super(`Return workflow failed: ${code}`);
+  constructor(
+    readonly code: ReturnWorkflowErrorCode,
+    options?: { readonly cause?: unknown },
+  ) {
+    super(`Return workflow failed: ${code}`, options);
     this.name = "ReturnWorkflowError";
   }
 }
