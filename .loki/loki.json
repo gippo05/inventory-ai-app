@@ -1,4 +1,5 @@
 {
+  "pre_write": "security",
   "approved_dependencies": null,
   "rule_packs": ["core", "python", "typescript", "phoenix", "shell"],
   "elixir_security": {"sobelow": {"block": "high", "warn": "medium"}},
