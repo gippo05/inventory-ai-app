@@ -1,39 +1,19 @@
 import { randomUUID } from "node:crypto";
 
-import {
-  Capability,
-  hasCapability,
-} from "../../../organization";
-import { CatalogRepositoryError, type CatalogCommerceBundleTarget, type CatalogCommerceProductTarget, type CatalogCommerceReaderFactory } from "../../../catalog";
-import { InventoryCommerceWriterError, type InventoryCommerceWriterFactory } from "../../../inventory";
+import { Capability, hasCapability } from "../../../organization";
+import type { BundleId, CatalogCommerceBundleTarget, CatalogCommerceProductTarget, CatalogCommerceReaderFactory, ProductId } from "../../../catalog";
+import { InventoryCommerceWriterError, type InventoryCommerceWriterErrorCode, type InventoryCommerceWriterFactory } from "../../../inventory";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
-import type { Clock } from "../../../../shared/primitives/clock";
-import { systemClock } from "../../../../shared/primitives/clock";
+import { systemClock, type Clock } from "../../../../shared/primitives/clock";
 import type { BusinessId } from "../../../../shared/primitives/identifiers";
+import { Money, V1_OPERATING_CURRENCY } from "../../../../shared/primitives/money";
+import { TransactionCommitError, type TransactionCommitErrorReason, type TransactionContext, type TransactionManager } from "../../../../shared/primitives/transaction";
 import {
-  Money,
-  V1_OPERATING_CURRENCY,
-} from "../../../../shared/primitives/money";
-import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
-import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
-import type { BundleId, ProductId } from "../../../catalog";
-import {
-  calculateOrderItemSnapshot,
-  derivePaymentState,
-  multiplyPersistedQuantities,
-  requirePhysicalStorePayNow,
-  SalesDomainError,
-  sumOrderItems,
-  type OrderItemSnapshot,
-  type PaymentMethod,
-  type PriceTier,
+  calculateOrderItemSnapshot, derivePaymentState, multiplyPersistedQuantities, requirePhysicalStorePayNow,
+  SalesDomainError, sumOrderItems, type OrderItemSnapshot, type PaymentMethod, type PriceTier, type SalesDomainErrorCode,
 } from "../../domain/entities";
 import { asOrderId, asOrderItemId, asPaymentId, type OrderId } from "../../domain/identifiers";
-import {
-  SalesRepositoryError,
-  type SalesIdempotencyRecord,
-  type SalesRepositoryFactory,
-} from "../ports/sales-repository";
+import { SalesRepositoryError, type SalesIdempotencyRecord, type SalesRepositoryErrorCode, type SalesRepositoryFactory } from "../ports/sales-repository";
 import type { SalesExecutionContextProvider } from "../ports/sales-context";
 
 export const COMPLETE_PHYSICAL_SALE_OPERATION_NAMESPACE = "sales.complete-physical-sale" as const;
@@ -41,7 +21,9 @@ export const COMPLETE_PHYSICAL_SALE_EVENT_TYPE = "sales.physical_sale_completed.
 export const SALES_INTERNAL_OPERATION_MARKER = COMPLETE_PHYSICAL_SALE_OPERATION_NAMESPACE;
 
 const MAX_PERSISTED_QUANTITY = BigInt("9223372036854775807");
-const INTERNAL_OPERATION_SETTING = "request.sales_internal_operation";
+const VALID_TARGET_TYPES = new Set<string>(["PRODUCT", "BUNDLE"]);
+const VALID_PRICE_TIERS = new Set<string>(["RETAIL", "TECHNICIAN"]);
+const VALID_PAYMENT_METHODS = new Set<string>(["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"]);
 
 export interface CompletePhysicalSaleLine {
   readonly targetType: "PRODUCT" | "BUNDLE";
@@ -97,30 +79,18 @@ export interface CompletePhysicalSaleResult {
 }
 
 export type CompletePhysicalSaleErrorCode =
-  | "UNAUTHENTICATED"
-  | "NOT_AUTHORIZED"
-  | "INVALID_QUANTITY"
-  | "INVALID_CURRENCY"
-  | "EMPTY_SALE"
-  | "TARGET_NOT_FOUND"
-  | "TARGET_INACTIVE"
-  | "PRICE_NOT_CONFIGURED"
-  | "PRICE_CHANGED"
-  | "MANUAL_DISCOUNT_NOT_AUTHORIZED"
-  | "INVALID_MANUAL_DISCOUNT"
-  | "INVALID_PAYMENT_METHOD"
-  | "PAYMENT_REQUIRED"
-  | "INSUFFICIENT_PAYMENT"
-  | "OVERPAYMENT_NOT_SUPPORTED"
-  | "ZERO_TOTAL_SALE_UNSUPPORTED"
-  | "INSUFFICIENT_AVAILABLE"
-  | "IDEMPOTENCY_CONFLICT"
-  | "INVALID_STATE"
-  | "PERSISTENCE_FAILED";
+  | "UNAUTHENTICATED" | "NOT_AUTHORIZED" | "INVALID_QUANTITY" | "INVALID_CURRENCY" | "EMPTY_SALE"
+  | "TARGET_NOT_FOUND" | "TARGET_INACTIVE" | "PRICE_NOT_CONFIGURED" | "PRICE_CHANGED"
+  | "MANUAL_DISCOUNT_NOT_AUTHORIZED" | "INVALID_MANUAL_DISCOUNT" | "INVALID_PAYMENT_METHOD"
+  | "PAYMENT_REQUIRED" | "INSUFFICIENT_PAYMENT" | "OVERPAYMENT_NOT_SUPPORTED" | "ZERO_TOTAL_SALE_UNSUPPORTED"
+  | "INSUFFICIENT_AVAILABLE" | "IDEMPOTENCY_CONFLICT" | "INVALID_STATE" | "PERSISTENCE_FAILED";
 
 export class CompletePhysicalSaleError extends Error {
-  constructor(readonly code: CompletePhysicalSaleErrorCode) {
-    super(`CompletePhysicalSale failed: ${code}`);
+  constructor(
+    readonly code: CompletePhysicalSaleErrorCode,
+    options?: { readonly cause?: unknown },
+  ) {
+    super(`CompletePhysicalSale failed: ${code}`, options);
     this.name = "CompletePhysicalSaleError";
   }
 }
@@ -167,6 +137,38 @@ interface CompletePhysicalSaleOutcome {
   readonly completedAt: string;
 }
 
+const COMMIT_ERROR_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  INVALID_STATE: "INVALID_STATE",
+  CONFLICT: "PERSISTENCE_FAILED",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<TransactionCommitErrorReason, CompletePhysicalSaleErrorCode>;
+
+const SALES_REPOSITORY_ERROR_MAP = {
+  IDEMPOTENCY_CONFLICT: "IDEMPOTENCY_CONFLICT",
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  INVALID_STATE: "INVALID_STATE",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<SalesRepositoryErrorCode, CompletePhysicalSaleErrorCode>;
+
+const WRITER_ERROR_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  INSUFFICIENT_AVAILABLE: "INSUFFICIENT_AVAILABLE",
+  VALIDATION_FAILED: "INVALID_STATE",
+  INVALID_STATE: "PERSISTENCE_FAILED",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<InventoryCommerceWriterErrorCode, CompletePhysicalSaleErrorCode>;
+
+const DOMAIN_ERROR_MAP = {
+  INVALID_CURRENCY: "INVALID_CURRENCY",
+  INVALID_QUANTITY: "INVALID_QUANTITY",
+  INVALID_MANUAL_DISCOUNT: "INVALID_MANUAL_DISCOUNT",
+  INVALID_PAYMENT: "PAYMENT_REQUIRED",
+  OVERPAYMENT_NOT_SUPPORTED: "OVERPAYMENT_NOT_SUPPORTED",
+  ZERO_TOTAL_SALE_UNSUPPORTED: "ZERO_TOTAL_SALE_UNSUPPORTED",
+  INVALID_ORDER_STATE: "INVALID_STATE",
+} as const satisfies Record<SalesDomainErrorCode, CompletePhysicalSaleErrorCode>;
+
 export class CompletePhysicalSale {
   constructor(
     private readonly contexts: SalesExecutionContextProvider,
@@ -189,136 +191,112 @@ export class CompletePhysicalSale {
     const requestFingerprint = canonicalFingerprint(normalized, context);
 
     try {
-      return await this.transactions.withinActorTransaction(context.actorId, async (transaction) => {
-        return this.executeInTransaction(transaction, context, normalized, requestFingerprint);
-      });
+      return await this.transactions.withinActorTransaction(context.actorId, (transaction) =>
+        transaction.withOperationScope(COMPLETE_PHYSICAL_SALE_OPERATION_NAMESPACE, (scopedTransaction) =>
+          this.executeScoped(scopedTransaction, context, normalized, requestFingerprint),
+        ),
+      );
     } catch (error) {
-      if (error instanceof CompletePhysicalSaleError) throw error;
-      if (error instanceof SalesRepositoryError) throw mapRepositoryError(error);
-      if (error instanceof Error && error.name === "InventoryCommerceWriterError") {
-        const code = (error as { readonly code?: string }).code;
-        if (code === "NOT_AUTHORIZED") throw new CompletePhysicalSaleError("NOT_AUTHORIZED");
-        if (code === "INSUFFICIENT_AVAILABLE") throw new CompletePhysicalSaleError("INSUFFICIENT_AVAILABLE");
-        if (code === "VALIDATION_FAILED") throw new CompletePhysicalSaleError("INVALID_STATE");
-      }
-      throw new CompletePhysicalSaleError("PERSISTENCE_FAILED");
+      if (!(error instanceof Error)) throw new CompletePhysicalSaleError("PERSISTENCE_FAILED", { cause: error });
+      throw mapCompletePhysicalSaleError(error);
     }
   }
 
-  private async executeInTransaction(
-    transaction: TransactionContext,
+  private async executeScoped(
+    scopedTransaction: TransactionContext,
     context: ExecutionContext,
     command: CompletePhysicalSaleCommand,
     requestFingerprint: string,
   ): Promise<CompletePhysicalSaleResult> {
-    const previousMarker = await readOperationMarker(transaction);
-    let markerSet = false;
-    let transactionAborted = false;
-    await transaction.query("select set_config($1, $2, true)", [INTERNAL_OPERATION_SETTING, SALES_INTERNAL_OPERATION_MARKER]);
-    markerSet = true;
-    try {
-      const sales = this.salesRepositories.forTransaction(transaction);
-      const claim = await sales.claimIdempotency({
-        businessId: context.businessId,
-        operationNamespace: COMPLETE_PHYSICAL_SALE_OPERATION_NAMESPACE,
-        idempotencyKey: command.idempotencyKey,
-        requestFingerprint,
-        actorId: context.actorId,
-      });
-      if (claim.kind === "COMMITTED") {
-        return decodeOutcome(claim.record, requestFingerprint);
-      }
+    const sales = this.salesRepositories.forTransaction(scopedTransaction);
+    const claim = await sales.claimIdempotency({
+      businessId: context.businessId,
+      operationNamespace: COMPLETE_PHYSICAL_SALE_OPERATION_NAMESPACE,
+      idempotencyKey: command.idempotencyKey,
+      requestFingerprint,
+      actorId: context.actorId,
+    });
+    if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
 
-      const catalog = this.catalogReaders.forTransaction(transaction);
-      const resolvedTargets = await resolveTargets(catalog, context.businessId, command.lines);
-      let computed: ComputedSale;
-      try {
-        computed = computeSale(command, resolvedTargets, context);
-      } catch (error) {
-        if (error instanceof SalesDomainError) throw mapDomainError(error);
-        throw error;
-      }
-      const completedAt = this.clock.now();
-      const orderId = asOrderId(randomUUID());
-      const itemIds = command.lines.map(() => asOrderItemId(randomUUID()));
-      const paymentIds = command.payments.map(() => asPaymentId(randomUUID()));
+    const catalog = this.catalogReaders.forTransaction(scopedTransaction);
+    const resolvedTargets = await resolveTargets(catalog, context.businessId, command.lines);
+    const computed = computeSaleChecked(command, resolvedTargets, context);
+    const completedAt = this.clock.now();
+    const orderId = asOrderId(randomUUID());
 
-      await sales.createOrder({
-        id: orderId,
-        businessId: context.businessId,
-        locationId: context.locationId,
-        channel: "PHYSICAL_STORE",
-        paymentTerms: "PAY_NOW",
-        fulfillmentStatus: "FULFILLED",
-        totalAmount: computed.totalAmount,
-        createdBy: context.actorId,
-        createdAt: completedAt,
-        fulfilledAt: completedAt,
-      });
-      await sales.createOrderItems(command.lines.map((line, index) => ({
-        id: itemIds[index]!,
-        orderId,
-        businessId: context.businessId,
-        createdAt: completedAt,
-        ...computed.itemSnapshots[index]!,
-      })));
-      await sales.createPayments(command.payments.map((payment, index) => ({
-        id: paymentIds[index]!,
-        orderId,
-        businessId: context.businessId,
-        method: payment.method,
-        amount: payment.amount,
-        externalReference: payment.externalReference ?? null,
-        recordedBy: context.actorId,
-        recordedAt: completedAt,
-      })));
+    await persistSaleRecords(sales, context, command, computed, orderId, completedAt);
+    await this.inventoryWriters.forTransaction(scopedTransaction).fulfillAvailable({
+      executionContext: context,
+      demands: computed.demands,
+      operationNamespace: COMPLETE_PHYSICAL_SALE_OPERATION_NAMESPACE,
+      idempotencyKey: command.idempotencyKey,
+    });
 
-      const inventory = this.inventoryWriters.forTransaction(transaction);
-      await inventory.fulfillAvailable({
-        executionContext: context,
-        demands: computed.demands,
-        operationNamespace: COMPLETE_PHYSICAL_SALE_OPERATION_NAMESPACE,
-        idempotencyKey: command.idempotencyKey,
-      });
+    const outcome = createOutcome(orderId, computed, completedAt);
+    await appendSaleOutboxEvent(sales, context, command.idempotencyKey, orderId, computed.totalAmount, completedAt);
+    await sales.completeIdempotency(claim.recordId, outcome);
+    return mapOutcome(outcome);
+  }
+}
 
-      const outcome = createOutcome(orderId, computed, completedAt);
-      await sales.appendOutboxEvent({
-        id: randomUUID(),
-        businessId: context.businessId,
-        aggregateType: "ORDER",
-        aggregateId: orderId,
-        eventType: COMPLETE_PHYSICAL_SALE_EVENT_TYPE,
-        payload: {
-          orderId,
-          businessId: context.businessId,
-          locationId: context.locationId,
-          channel: "PHYSICAL_STORE",
-          totalAmount: computed.totalAmount.toSnapshot(),
-          completedAt: completedAt.toISOString(),
-        },
-        actorId: context.actorId,
-        operationNamespace: COMPLETE_PHYSICAL_SALE_OPERATION_NAMESPACE,
-        idempotencyKey: command.idempotencyKey,
-      });
-      await sales.completeIdempotency(claim.recordId, outcome);
-      return mapOutcome(outcome);
-    } catch (error) {
-      if (error instanceof SalesRepositoryError) {
-        transactionAborted = error.transactionAborted;
-      } else if (error instanceof InventoryCommerceWriterError) {
-        transactionAborted = error.transactionAborted;
-      } else if (error instanceof CatalogRepositoryError) {
-        transactionAborted = error.transactionAborted;
-      } else if (!(error instanceof CompletePhysicalSaleError)) {
-        // WARNING: Provider errors may abort the caller-owned transaction; do not issue follow-up SQL if aborted.
-        transactionAborted = isPostgresError(error);
-      }
-      throw error;
-    } finally {
-      if (markerSet && !transactionAborted) {
-        await transaction.query("select set_config($1, $2, true)", [INTERNAL_OPERATION_SETTING, previousMarker ?? ""]);
-      }
-    }
+async function persistSaleRecords(
+  sales: ReturnType<SalesRepositoryFactory["forTransaction"]>,
+  context: ExecutionContext,
+  command: CompletePhysicalSaleCommand,
+  computed: ComputedSale,
+  orderId: OrderId,
+  completedAt: Date,
+): Promise<void> {
+  const itemIds = command.lines.map(() => asOrderItemId(randomUUID()));
+  const paymentIds = command.payments.map(() => asPaymentId(randomUUID()));
+  await sales.createOrder({
+    id: orderId, businessId: context.businessId, locationId: context.locationId,
+    channel: "PHYSICAL_STORE", paymentTerms: "PAY_NOW", fulfillmentStatus: "FULFILLED",
+    totalAmount: computed.totalAmount, createdBy: context.actorId, createdAt: completedAt, fulfilledAt: completedAt,
+  });
+  await sales.createOrderItems(command.lines.map((_line, index) => ({
+    id: itemIds[index]!, orderId, businessId: context.businessId, createdAt: completedAt, ...computed.itemSnapshots[index]!,
+  })));
+  await sales.createPayments(command.payments.map((payment, index) => ({
+    id: paymentIds[index]!, orderId, businessId: context.businessId, method: payment.method,
+    amount: payment.amount, externalReference: payment.externalReference ?? null, recordedBy: context.actorId, recordedAt: completedAt,
+  })));
+}
+
+function appendSaleOutboxEvent(
+  sales: ReturnType<SalesRepositoryFactory["forTransaction"]>,
+  context: ExecutionContext,
+  idempotencyKey: string,
+  orderId: OrderId,
+  totalAmount: Money,
+  completedAt: Date,
+): Promise<void> {
+  return sales.appendOutboxEvent({
+    id: randomUUID(),
+    businessId: context.businessId,
+    aggregateType: "ORDER",
+    aggregateId: orderId,
+    eventType: COMPLETE_PHYSICAL_SALE_EVENT_TYPE,
+    payload: {
+      orderId, businessId: context.businessId, locationId: context.locationId,
+      channel: "PHYSICAL_STORE", totalAmount: totalAmount.toSnapshot(), completedAt: completedAt.toISOString(),
+    },
+    actorId: context.actorId,
+    operationNamespace: COMPLETE_PHYSICAL_SALE_OPERATION_NAMESPACE,
+    idempotencyKey,
+  });
+}
+
+function computeSaleChecked(
+  command: CompletePhysicalSaleCommand,
+  targets: ReadonlyMap<string, ResolvedSaleTarget>,
+  context: ExecutionContext,
+): ComputedSale {
+  try {
+    return computeSale(command, targets, context);
+  } catch (error) {
+    if (error instanceof SalesDomainError) throw new CompletePhysicalSaleError(DOMAIN_ERROR_MAP[error.code]);
+    throw error;
   }
 }
 
@@ -326,66 +304,61 @@ function normalizeCommand(command: CompletePhysicalSaleCommand): CompletePhysica
   return {
     idempotencyKey: typeof command.idempotencyKey === "string" ? command.idempotencyKey.trim() : command.idempotencyKey,
     lines: Array.isArray(command.lines)
-      ? command.lines.map((line) => ({
-        ...line,
-        expectedBaseUnitPrice: line.expectedBaseUnitPrice,
-        manualDiscountPerUnit: line.manualDiscountPerUnit ?? null,
-      }))
+      ? command.lines.map((line) => ({ ...line, expectedBaseUnitPrice: line.expectedBaseUnitPrice, manualDiscountPerUnit: line.manualDiscountPerUnit ?? null }))
       : command.lines,
     payments: Array.isArray(command.payments)
-      ? command.payments.map((payment) => ({
-        ...payment,
-        externalReference: payment.externalReference?.trim() || null,
-      }))
+      ? command.payments.map((payment) => ({ ...payment, externalReference: payment.externalReference?.trim() || null }))
       : command.payments,
   };
 }
 
+function isNonEmptyString(value: string | undefined): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function hasNonEmptyItems<T>(items: readonly T[] | undefined): boolean {
+  return Array.isArray(items) && items.length > 0;
+}
+
+function isMissingMoney(value: Money | null | undefined): value is null | undefined {
+  return value === null || value === undefined;
+}
+
 function validateCommand(command: CompletePhysicalSaleCommand): void {
-  if (!command || typeof command.idempotencyKey !== "string" || command.idempotencyKey.length === 0) {
-    throw new CompletePhysicalSaleError("INVALID_STATE");
+  if (!isNonEmptyString(command?.idempotencyKey)) throw new CompletePhysicalSaleError("INVALID_STATE");
+  if (!hasNonEmptyItems(command.lines)) throw new CompletePhysicalSaleError("EMPTY_SALE");
+  if (!hasNonEmptyItems(command.payments)) throw new CompletePhysicalSaleError("PAYMENT_REQUIRED");
+  for (const line of command.lines) validateSaleLine(line);
+  for (const payment of command.payments) validateSalePayment(payment);
+}
+
+function validateSaleLine(line: CompletePhysicalSaleLine): void {
+  const validTarget = VALID_TARGET_TYPES.has(line.targetType)
+    && isNonEmptyString(line.targetId)
+    && VALID_PRICE_TIERS.has(line.selectedPriceTier);
+  if (!validTarget) throw new CompletePhysicalSaleError("INVALID_STATE");
+  if (typeof line.quantity !== "bigint" || line.quantity <= BigInt(0) || line.quantity > MAX_PERSISTED_QUANTITY) {
+    throw new CompletePhysicalSaleError("INVALID_QUANTITY");
   }
-  if (!Array.isArray(command.lines) || command.lines.length === 0) {
-    throw new CompletePhysicalSaleError("EMPTY_SALE");
-  }
-  if (!Array.isArray(command.payments) || command.payments.length === 0) {
+  if (isMissingMoney(line.expectedBaseUnitPrice)) throw new CompletePhysicalSaleError("INVALID_STATE");
+  validateMoneyInput(line.expectedBaseUnitPrice);
+  validateMoneyInput(line.manualDiscountPerUnit);
+  if (line.manualDiscountPerUnit?.isNegative()) throw new CompletePhysicalSaleError("INVALID_MANUAL_DISCOUNT");
+}
+
+function validateSalePayment(payment: CompletePhysicalSalePayment): void {
+  if (!VALID_PAYMENT_METHODS.has(payment.method)) throw new CompletePhysicalSaleError("INVALID_PAYMENT_METHOD");
+  validateMoneyInput(payment.amount);
+  if (!payment.amount || payment.amount.isNegative() || payment.amount.isZero()) {
     throw new CompletePhysicalSaleError("PAYMENT_REQUIRED");
-  }
-  for (const line of command.lines) {
-    if (
-      (line.targetType !== "PRODUCT" && line.targetType !== "BUNDLE")
-      || typeof line.targetId !== "string"
-      || line.targetId.trim().length === 0
-      || (line.selectedPriceTier !== "RETAIL" && line.selectedPriceTier !== "TECHNICIAN")
-    ) throw new CompletePhysicalSaleError("INVALID_STATE");
-    if (typeof line.quantity !== "bigint" || line.quantity <= BigInt(0) || line.quantity > MAX_PERSISTED_QUANTITY) {
-      throw new CompletePhysicalSaleError("INVALID_QUANTITY");
-    }
-    if (line.expectedBaseUnitPrice === null || line.expectedBaseUnitPrice === undefined) {
-      throw new CompletePhysicalSaleError("INVALID_STATE");
-    }
-    validateMoneyInput(line.expectedBaseUnitPrice);
-    validateMoneyInput(line.manualDiscountPerUnit);
-    if (line.manualDiscountPerUnit?.isNegative()) throw new CompletePhysicalSaleError("INVALID_MANUAL_DISCOUNT");
-  }
-  for (const payment of command.payments) {
-    if (!isPaymentMethod(payment.method)) throw new CompletePhysicalSaleError("INVALID_PAYMENT_METHOD");
-    validateMoneyInput(payment.amount);
-    if (!payment.amount || payment.amount.isNegative() || payment.amount.isZero()) {
-      throw new CompletePhysicalSaleError("PAYMENT_REQUIRED");
-    }
   }
 }
 
 function validateMoneyInput(value: Money | null | undefined): void {
-  if (value === null || value === undefined) return;
+  if (isMissingMoney(value)) return;
   if (!(value instanceof Money) || value.currency !== V1_OPERATING_CURRENCY) {
     throw new CompletePhysicalSaleError("INVALID_CURRENCY");
   }
-}
-
-function isPaymentMethod(value: unknown): value is PaymentMethod {
-  return value === "CASH" || value === "GCASH" || value === "MAYA" || value === "BANK_TRANSFER" || value === "CARD";
 }
 
 function canonicalFingerprint(command: CompletePhysicalSaleCommand, context: ExecutionContext): string {
@@ -394,19 +367,38 @@ function canonicalFingerprint(command: CompletePhysicalSaleCommand, context: Exe
     businessId: context.businessId,
     locationId: context.locationId,
     lines: command.lines.map((line) => ({
-      targetType: line.targetType,
-      targetId: line.targetId,
-      quantity: line.quantity.toString(),
-      selectedPriceTier: line.selectedPriceTier,
-      expectedBaseUnitPrice: line.expectedBaseUnitPrice.toSnapshot(),
+      targetType: line.targetType, targetId: line.targetId, quantity: line.quantity.toString(),
+      selectedPriceTier: line.selectedPriceTier, expectedBaseUnitPrice: line.expectedBaseUnitPrice.toSnapshot(),
       manualDiscountPerUnit: line.manualDiscountPerUnit?.toSnapshot() ?? null,
     })),
     payments: command.payments.map((payment) => ({
-      method: payment.method,
-      amount: payment.amount.toSnapshot(),
-      externalReference: payment.externalReference ?? null,
+      method: payment.method, amount: payment.amount.toSnapshot(), externalReference: payment.externalReference ?? null,
     })),
   });
+}
+
+function collectTargetIds(lines: readonly CompletePhysicalSaleLine[]) {
+  const bundleSet = new Set<string>();
+  const products = new Set<string>();
+  for (const line of lines) {
+    if (line.targetType === "BUNDLE") bundleSet.add(line.targetId);
+    else products.add(line.targetId);
+  }
+  return { bundles: [...bundleSet].toSorted((left, right) => left.localeCompare(right)), products };
+}
+
+function computeBundleCogs(
+  bundle: CatalogCommerceBundleTarget,
+  targets: ReadonlyMap<string, ResolvedSaleTarget>,
+): Money | null {
+  let cogs: Money = Money.zero(V1_OPERATING_CURRENCY);
+  for (const component of bundle.components) {
+    const componentTarget = targets.get(targetKey("PRODUCT", component.productId))?.target;
+    if (!componentTarget || componentTarget.targetType !== "PRODUCT") throw new CompletePhysicalSaleError("TARGET_NOT_FOUND");
+    if (componentTarget.currentCost === null) return null;
+    cogs = cogs.plus(componentTarget.currentCost.times(component.requiredQuantity));
+  }
+  return cogs;
 }
 
 async function resolveTargets(
@@ -414,9 +406,7 @@ async function resolveTargets(
   businessId: BusinessId,
   lines: readonly CompletePhysicalSaleLine[],
 ): Promise<ReadonlyMap<string, ResolvedSaleTarget>> {
-  const bundles = [...new Set(lines.filter((line) => line.targetType === "BUNDLE").map((line) => line.targetId))]
-    .sort((left, right) => left.localeCompare(right));
-  const products = new Set<string>(lines.filter((line) => line.targetType === "PRODUCT").map((line) => line.targetId));
+  const { bundles, products } = collectTargetIds(lines);
   const targets = new Map<string, ResolvedSaleTarget>();
 
   for (const bundleId of bundles) {
@@ -425,7 +415,7 @@ async function resolveTargets(
     targets.set(targetKey("BUNDLE", bundleId), { target: bundle, cogs: null });
     for (const component of bundle.components) products.add(component.productId);
   }
-  for (const productId of [...products].sort((left, right) => left.localeCompare(right))) {
+  for (const productId of [...products].toSorted((left, right) => left.localeCompare(right))) {
     const product = await catalog.resolveProduct(businessId, productId as ProductId);
     if (!product) throw new CompletePhysicalSaleError("TARGET_NOT_FOUND");
     targets.set(targetKey("PRODUCT", productId), { target: product, cogs: product.currentCost });
@@ -433,80 +423,42 @@ async function resolveTargets(
   for (const bundleId of bundles) {
     const bundle = targets.get(targetKey("BUNDLE", bundleId))?.target;
     if (!bundle || bundle.targetType !== "BUNDLE") throw new CompletePhysicalSaleError("INVALID_STATE");
-    let cogs: Money | null = Money.zero(V1_OPERATING_CURRENCY);
-    for (const component of bundle.components) {
-      const componentTarget = targets.get(targetKey("PRODUCT", component.productId))?.target;
-      if (!componentTarget || componentTarget.targetType !== "PRODUCT") throw new CompletePhysicalSaleError("TARGET_NOT_FOUND");
-      if (componentTarget.currentCost === null) {
-        cogs = null;
-        break;
-      }
-      cogs = cogs?.plus(componentTarget.currentCost.times(component.requiredQuantity)) ?? null;
-    }
-    targets.set(targetKey("BUNDLE", bundleId), { target: bundle, cogs });
+    targets.set(targetKey("BUNDLE", bundleId), { target: bundle, cogs: computeBundleCogs(bundle, targets) });
   }
   return targets;
 }
 
-function computeSale(
-  command: CompletePhysicalSaleCommand,
+function buildOrderItemSnapshot(
+  line: CompletePhysicalSaleLine,
   targets: ReadonlyMap<string, ResolvedSaleTarget>,
   context: ExecutionContext,
-): ComputedSale {
-  const itemSnapshots = command.lines.map((line) => {
-    const resolved = targets.get(targetKey(line.targetType, line.targetId));
-    if (!resolved) throw new CompletePhysicalSaleError("TARGET_NOT_FOUND");
-    const target = resolved.target;
-    if (target.targetType !== line.targetType) throw new CompletePhysicalSaleError("TARGET_NOT_FOUND");
-    const baseUnitPrice = line.selectedPriceTier === "RETAIL" ? target.currentRetailPrice : target.currentTechnicianPrice;
-    if (!baseUnitPrice) throw new CompletePhysicalSaleError("PRICE_NOT_CONFIGURED");
-    if (!baseUnitPrice.equals(line.expectedBaseUnitPrice)) {
-      throw new CompletePhysicalSaleError("PRICE_CHANGED");
-    }
-    const discount = line.manualDiscountPerUnit ?? Money.zero(V1_OPERATING_CURRENCY);
-    if (!discount.isZero() && !hasCapability(context.role, Capability.APPLY_MANUAL_DISCOUNT)) {
-      throw new CompletePhysicalSaleError("MANUAL_DISCOUNT_NOT_AUTHORIZED");
-    }
-    try {
-      return calculateOrderItemSnapshot({
-        targetType: line.targetType,
-        targetId: line.targetId,
-        nameSnapshot: target.name,
-        skuSnapshot: target.sku,
-        quantity: line.quantity,
-        selectedPriceTier: line.selectedPriceTier,
-        baseUnitPrice,
-        manualDiscountPerUnit: discount,
-        unitCostSnapshot: resolved.cogs,
-        bundleComponentsSnapshot: target.targetType === "BUNDLE"
-          ? target.components.map((component) => ({
-            productId: component.productId,
-            requiredQuantity: component.requiredQuantity,
-          }))
-          : null,
-      });
-    } catch (error) {
-      if (error instanceof Error && error.name === "SalesDomainError") {
-        const code = (error as unknown as { readonly code: string }).code;
-        if (code === "INVALID_MANUAL_DISCOUNT") throw new CompletePhysicalSaleError("INVALID_MANUAL_DISCOUNT");
-        if (code === "INVALID_QUANTITY") throw new CompletePhysicalSaleError("INVALID_QUANTITY");
-        if (code === "INVALID_CURRENCY") throw new CompletePhysicalSaleError("INVALID_CURRENCY");
-      }
-      throw error;
-    }
+): OrderItemSnapshot {
+  const resolved = targets.get(targetKey(line.targetType, line.targetId));
+  if (!resolved || resolved.target.targetType !== line.targetType) throw new CompletePhysicalSaleError("TARGET_NOT_FOUND");
+  const target = resolved.target;
+  const baseUnitPrice = line.selectedPriceTier === "RETAIL" ? target.currentRetailPrice : target.currentTechnicianPrice;
+  if (!baseUnitPrice) throw new CompletePhysicalSaleError("PRICE_NOT_CONFIGURED");
+  if (!baseUnitPrice.equals(line.expectedBaseUnitPrice)) throw new CompletePhysicalSaleError("PRICE_CHANGED");
+  const discount = line.manualDiscountPerUnit ?? Money.zero(V1_OPERATING_CURRENCY);
+  if (!discount.isZero() && !hasCapability(context.role, Capability.APPLY_MANUAL_DISCOUNT)) {
+    throw new CompletePhysicalSaleError("MANUAL_DISCOUNT_NOT_AUTHORIZED");
+  }
+  return calculateOrderItemSnapshot({
+    targetType: line.targetType, targetId: line.targetId, nameSnapshot: target.name, skuSnapshot: target.sku,
+    quantity: line.quantity, selectedPriceTier: line.selectedPriceTier, baseUnitPrice, manualDiscountPerUnit: discount,
+    unitCostSnapshot: resolved.cogs,
+    bundleComponentsSnapshot: target.targetType === "BUNDLE"
+      ? target.components.map((component) => ({ productId: component.productId, requiredQuantity: component.requiredQuantity }))
+      : null,
   });
-  const totalAmount = sumOrderItems(itemSnapshots);
-  requirePhysicalStorePayNow("PHYSICAL_STORE", "PAY_NOW", totalAmount);
-  const payments = command.payments;
-  const paymentState = derivePaymentState(totalAmount, payments.map((payment) => ({
-    ...payment,
-    externalReference: payment.externalReference ?? null,
-  })));
-  if (paymentState.paidAmount.compare(totalAmount) < 0) throw new CompletePhysicalSaleError("INSUFFICIENT_PAYMENT");
-  if (paymentState.paidAmount.compare(totalAmount) > 0) throw new CompletePhysicalSaleError("OVERPAYMENT_NOT_SUPPORTED");
+}
 
+function buildProductDemands(
+  lines: readonly CompletePhysicalSaleLine[],
+  targets: ReadonlyMap<string, ResolvedSaleTarget>,
+): readonly { readonly productId: ProductId; readonly quantity: bigint }[] {
   const demandMap = new Map<ProductId, bigint>();
-  for (const line of command.lines) {
+  for (const line of lines) {
     const target = targets.get(targetKey(line.targetType, line.targetId))?.target;
     if (!target) throw new CompletePhysicalSaleError("TARGET_NOT_FOUND");
     if (target.targetType === "PRODUCT") {
@@ -517,15 +469,26 @@ function computeSale(
       }
     }
   }
-  return {
-    itemSnapshots,
+  return [...demandMap.entries()]
+    .toSorted(([left], [right]) => left.localeCompare(right))
+    .map(([productId, quantity]) => ({ productId, quantity }));
+}
+
+function computeSale(
+  command: CompletePhysicalSaleCommand,
+  targets: ReadonlyMap<string, ResolvedSaleTarget>,
+  context: ExecutionContext,
+): ComputedSale {
+  const itemSnapshots = command.lines.map((line) => buildOrderItemSnapshot(line, targets, context));
+  const totalAmount = sumOrderItems(itemSnapshots);
+  requirePhysicalStorePayNow("PHYSICAL_STORE", "PAY_NOW", totalAmount);
+  const paymentState = derivePaymentState(
     totalAmount,
-    payments,
-    paymentState,
-    demands: [...demandMap.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([productId, quantity]) => ({ productId, quantity })),
-  };
+    command.payments.map((payment) => ({ ...payment, externalReference: payment.externalReference ?? null })),
+  );
+  if (paymentState.paidAmount.compare(totalAmount) < 0) throw new CompletePhysicalSaleError("INSUFFICIENT_PAYMENT");
+  if (paymentState.paidAmount.compare(totalAmount) > 0) throw new CompletePhysicalSaleError("OVERPAYMENT_NOT_SUPPORTED");
+  return { itemSnapshots, totalAmount, payments: command.payments, paymentState, demands: buildProductDemands(command.lines, targets) };
 }
 
 function targetKey(targetType: CompletePhysicalSaleLine["targetType"], targetId: string): string {
@@ -541,30 +504,17 @@ function addDemand(demands: Map<ProductId, bigint>, productId: ProductId, quanti
 
 function createOutcome(orderId: OrderId, computed: ComputedSale, completedAt: Date): CompletePhysicalSaleOutcome {
   return {
-    kind: "COMPLETE_PHYSICAL_SALE",
-    orderId,
-    channel: "PHYSICAL_STORE",
-    fulfillmentStatus: "FULFILLED",
-    paymentStatus: "PAID",
-    totalAmount: computed.totalAmount.toSnapshot(),
-    paidAmount: computed.paymentState.paidAmount.toSnapshot(),
+    kind: "COMPLETE_PHYSICAL_SALE", orderId, channel: "PHYSICAL_STORE", fulfillmentStatus: "FULFILLED", paymentStatus: "PAID",
+    totalAmount: computed.totalAmount.toSnapshot(), paidAmount: computed.paymentState.paidAmount.toSnapshot(),
     outstandingAmount: computed.paymentState.outstandingAmount.toSnapshot(),
     items: computed.itemSnapshots.map((item) => ({
-      targetType: item.targetType,
-      targetId: item.targetId,
-      name: item.nameSnapshot,
-      sku: item.skuSnapshot,
-      quantity: item.quantity.toString(),
-      selectedPriceTier: item.selectedPriceTier!,
-      baseUnitPrice: item.baseUnitPrice.toSnapshot(),
-      manualDiscountPerUnit: item.manualDiscountPerUnit.toSnapshot(),
-      finalUnitPrice: item.finalUnitPrice.toSnapshot(),
-      lineTotal: item.lineTotal.toSnapshot(),
+      targetType: item.targetType, targetId: item.targetId, name: item.nameSnapshot, sku: item.skuSnapshot,
+      quantity: item.quantity.toString(), selectedPriceTier: item.selectedPriceTier!,
+      baseUnitPrice: item.baseUnitPrice.toSnapshot(), manualDiscountPerUnit: item.manualDiscountPerUnit.toSnapshot(),
+      finalUnitPrice: item.finalUnitPrice.toSnapshot(), lineTotal: item.lineTotal.toSnapshot(),
     })),
     payments: computed.payments.map((payment) => ({
-      method: payment.method,
-      amount: payment.amount.toSnapshot(),
-      externalReference: payment.externalReference ?? null,
+      method: payment.method, amount: payment.amount.toSnapshot(), externalReference: payment.externalReference ?? null,
     })),
     completedAt: completedAt.toISOString(),
   };
@@ -579,42 +529,26 @@ function decodeOutcome(record: SalesIdempotencyRecord, requestFingerprint: strin
 function isOutcome(value: unknown): value is CompletePhysicalSaleOutcome {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<CompletePhysicalSaleOutcome>;
-  return candidate.kind === "COMPLETE_PHYSICAL_SALE"
-    && candidate.channel === "PHYSICAL_STORE"
-    && candidate.fulfillmentStatus === "FULFILLED"
-    && candidate.paymentStatus === "PAID"
-    && typeof candidate.orderId === "string"
-    && typeof candidate.completedAt === "string"
-    && Array.isArray(candidate.items)
-    && Array.isArray(candidate.payments);
+  return candidate.kind === "COMPLETE_PHYSICAL_SALE" && candidate.channel === "PHYSICAL_STORE"
+    && candidate.fulfillmentStatus === "FULFILLED" && candidate.paymentStatus === "PAID"
+    && typeof candidate.orderId === "string" && typeof candidate.completedAt === "string"
+    && Array.isArray(candidate.items) && Array.isArray(candidate.payments);
 }
 
 function mapOutcome(outcome: CompletePhysicalSaleOutcome): CompletePhysicalSaleResult {
   try {
     return {
-      orderId: asOrderId(outcome.orderId),
-      channel: outcome.channel,
-      fulfillmentStatus: outcome.fulfillmentStatus,
-      paymentStatus: outcome.paymentStatus,
-      totalAmount: Money.fromSnapshot(outcome.totalAmount),
-      paidAmount: Money.fromSnapshot(outcome.paidAmount),
-      outstandingAmount: Money.fromSnapshot(outcome.outstandingAmount),
+      orderId: asOrderId(outcome.orderId), channel: outcome.channel, fulfillmentStatus: outcome.fulfillmentStatus,
+      paymentStatus: outcome.paymentStatus, totalAmount: Money.fromSnapshot(outcome.totalAmount),
+      paidAmount: Money.fromSnapshot(outcome.paidAmount), outstandingAmount: Money.fromSnapshot(outcome.outstandingAmount),
       items: outcome.items.map((item) => ({
-        targetType: item.targetType,
-        targetId: item.targetId,
-        name: item.name,
-        sku: item.sku,
-        quantity: BigInt(item.quantity),
-        selectedPriceTier: item.selectedPriceTier,
-        baseUnitPrice: Money.fromSnapshot(item.baseUnitPrice),
+        targetType: item.targetType, targetId: item.targetId, name: item.name, sku: item.sku, quantity: BigInt(item.quantity),
+        selectedPriceTier: item.selectedPriceTier, baseUnitPrice: Money.fromSnapshot(item.baseUnitPrice),
         manualDiscountPerUnit: Money.fromSnapshot(item.manualDiscountPerUnit),
-        finalUnitPrice: Money.fromSnapshot(item.finalUnitPrice),
-        lineTotal: Money.fromSnapshot(item.lineTotal),
+        finalUnitPrice: Money.fromSnapshot(item.finalUnitPrice), lineTotal: Money.fromSnapshot(item.lineTotal),
       })),
       payments: outcome.payments.map((payment) => ({
-        method: payment.method,
-        amount: Money.fromSnapshot(payment.amount),
-        externalReference: payment.externalReference,
+        method: payment.method, amount: Money.fromSnapshot(payment.amount), externalReference: payment.externalReference,
       })),
       completedAt: new Date(outcome.completedAt),
     };
@@ -623,25 +557,10 @@ function mapOutcome(outcome: CompletePhysicalSaleOutcome): CompletePhysicalSaleR
   }
 }
 
-async function readOperationMarker(transaction: TransactionContext): Promise<string | null> {
-  const rows = await transaction.query("select current_setting($1, true) as value", [INTERNAL_OPERATION_SETTING]);
-  const value = rows[0]?.value;
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function mapRepositoryError(error: SalesRepositoryError): CompletePhysicalSaleError {
-  if (error.code === "IDEMPOTENCY_CONFLICT") return new CompletePhysicalSaleError("IDEMPOTENCY_CONFLICT");
-  if (error.code === "NOT_AUTHORIZED") return new CompletePhysicalSaleError("NOT_AUTHORIZED");
-  if (error.code === "INVALID_STATE") return new CompletePhysicalSaleError("INVALID_STATE");
-  return new CompletePhysicalSaleError("PERSISTENCE_FAILED");
-}
-
-function mapDomainError(error: SalesDomainError): CompletePhysicalSaleError {
-  if (error.code === "INVALID_CURRENCY") return new CompletePhysicalSaleError("INVALID_CURRENCY");
-  if (error.code === "INVALID_QUANTITY") return new CompletePhysicalSaleError("INVALID_QUANTITY");
-  if (error.code === "INVALID_MANUAL_DISCOUNT") return new CompletePhysicalSaleError("INVALID_MANUAL_DISCOUNT");
-  if (error.code === "INVALID_PAYMENT") return new CompletePhysicalSaleError("PAYMENT_REQUIRED");
-  if (error.code === "OVERPAYMENT_NOT_SUPPORTED") return new CompletePhysicalSaleError("OVERPAYMENT_NOT_SUPPORTED");
-  if (error.code === "ZERO_TOTAL_SALE_UNSUPPORTED") return new CompletePhysicalSaleError("ZERO_TOTAL_SALE_UNSUPPORTED");
-  return new CompletePhysicalSaleError("INVALID_STATE");
+function mapCompletePhysicalSaleError(error: Error): CompletePhysicalSaleError {
+  if (error instanceof CompletePhysicalSaleError) return error;
+  if (error instanceof TransactionCommitError) return new CompletePhysicalSaleError(COMMIT_ERROR_MAP[error.reason], { cause: error });
+  if (error instanceof SalesRepositoryError) return new CompletePhysicalSaleError(SALES_REPOSITORY_ERROR_MAP[error.code], { cause: error });
+  if (error instanceof InventoryCommerceWriterError) return new CompletePhysicalSaleError(WRITER_ERROR_MAP[error.code], { cause: error });
+  return new CompletePhysicalSaleError("PERSISTENCE_FAILED", { cause: error });
 }
