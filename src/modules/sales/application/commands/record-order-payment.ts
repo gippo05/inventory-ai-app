@@ -2,32 +2,18 @@ import { randomUUID } from "node:crypto";
 
 import { Capability, hasCapability } from "../../../organization";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
-import type { Clock } from "../../../../shared/primitives/clock";
-import { systemClock } from "../../../../shared/primitives/clock";
+import { systemClock, type Clock } from "../../../../shared/primitives/clock";
 import { Money, V1_OPERATING_CURRENCY } from "../../../../shared/primitives/money";
-import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
-import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
-import {
-  derivePaymentState,
-  SalesDomainError,
-  type Order,
-  type PaymentMethod,
-  type PaymentRecord,
-  type PaymentStatus,
-} from "../../domain/entities";
+import { TransactionCommitError, type TransactionCommitErrorReason, type TransactionContext, type TransactionManager } from "../../../../shared/primitives/transaction";
+import { derivePaymentState, SalesDomainError, type Order, type PaymentMethod, type PaymentRecord, type PaymentStatus } from "../../domain/entities";
 import { asOrderId, asPaymentId, type OrderId, type PaymentId } from "../../domain/identifiers";
-import {
-  SalesRepositoryError,
-  type SalesIdempotencyRecord,
-  type SalesRepositoryFactory,
-} from "../ports/sales-repository";
+import { SalesRepositoryError, type SalesIdempotencyRecord, type SalesRepositoryErrorCode, type SalesRepositoryFactory } from "../ports/sales-repository";
 import type { SalesExecutionContextProvider } from "../ports/sales-context";
 
 export const RECORD_ORDER_PAYMENT_OPERATION_NAMESPACE = "sales.record-order-payment" as const;
 export const ORDER_PAYMENT_RECORDED_EVENT_TYPE = "sales.order_payment_recorded.v1" as const;
 
-const INTERNAL_OPERATION_SETTING = "request.sales_internal_operation";
-const ORDER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ORDER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 export interface RecordOrderPaymentCommand {
   readonly orderId: OrderId;
@@ -35,6 +21,14 @@ export interface RecordOrderPaymentCommand {
   readonly method: PaymentMethod;
   readonly amount: Money;
   readonly externalReference?: string | null;
+}
+
+interface NormalizedRecordOrderPaymentCommand {
+  readonly orderId: OrderId;
+  readonly idempotencyKey: string;
+  readonly method: PaymentMethod;
+  readonly amount: Money;
+  readonly externalReference: string | null;
 }
 
 export interface RecordOrderPaymentResult {
@@ -69,8 +63,11 @@ export type RecordOrderPaymentErrorCode =
   | "PERSISTENCE_FAILED";
 
 export class RecordOrderPaymentError extends Error {
-  constructor(readonly code: RecordOrderPaymentErrorCode) {
-    super(`RecordOrderPayment failed: ${code}`);
+  constructor(
+    readonly code: RecordOrderPaymentErrorCode,
+    options?: { readonly cause?: unknown },
+  ) {
+    super(`RecordOrderPayment failed: ${code}`, options);
     this.name = "RecordOrderPaymentError";
   }
 }
@@ -94,6 +91,26 @@ interface RecordOrderPaymentOutcome {
   };
 }
 
+type EligibleWholesaleOrder = Order & {
+  readonly channel: "WHOLESALE";
+  readonly paymentTerms: "COD" | "CREDIT_AR";
+  readonly fulfillmentStatus: "RESERVED" | "FULFILLED";
+};
+
+const COMMIT_ERROR_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  INVALID_STATE: "INVALID_STATE",
+  CONFLICT: "PERSISTENCE_FAILED",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<TransactionCommitErrorReason, RecordOrderPaymentErrorCode>;
+
+const SALES_REPOSITORY_ERROR_MAP = {
+  IDEMPOTENCY_CONFLICT: "IDEMPOTENCY_CONFLICT",
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  INVALID_STATE: "INVALID_STATE",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<SalesRepositoryErrorCode, RecordOrderPaymentErrorCode>;
+
 export class RecordOrderPayment {
   constructor(
     private readonly contexts: SalesExecutionContextProvider,
@@ -105,9 +122,7 @@ export class RecordOrderPayment {
   async execute(command: RecordOrderPaymentCommand): Promise<RecordOrderPaymentResult> {
     const context = await this.contexts.getExecutionContext();
     if (!context) throw new RecordOrderPaymentError("UNAUTHENTICATED");
-    if (!hasCapability(context.role, Capability.MANAGE_WHOLESALE)) {
-      throw new RecordOrderPaymentError("NOT_AUTHORIZED");
-    }
+    if (!hasCapability(context.role, Capability.MANAGE_WHOLESALE)) throw new RecordOrderPaymentError("NOT_AUTHORIZED");
 
     const normalized = normalizeCommand(command);
     validateCommand(normalized);
@@ -115,128 +130,122 @@ export class RecordOrderPayment {
 
     try {
       return await this.transactions.withinActorTransaction(context.actorId, (transaction) =>
-        this.executeInTransaction(transaction, context, normalized, requestFingerprint));
+        transaction.withOperationScope(RECORD_ORDER_PAYMENT_OPERATION_NAMESPACE, (scopedTransaction) =>
+          this.executeScoped(scopedTransaction, context, normalized, requestFingerprint),
+        ),
+      );
     } catch (error) {
-      if (error instanceof RecordOrderPaymentError) throw error;
-      if (error instanceof SalesRepositoryError) throw mapRepositoryError(error);
-      throw new RecordOrderPaymentError("PERSISTENCE_FAILED");
+      if (!(error instanceof Error)) throw new RecordOrderPaymentError("PERSISTENCE_FAILED", { cause: error });
+      throw mapRecordOrderPaymentError(error);
     }
   }
 
-  private async executeInTransaction(
-    transaction: TransactionContext,
+  private async executeScoped(
+    scopedTransaction: TransactionContext,
     context: ExecutionContext,
-    command: RecordOrderPaymentCommand,
+    command: NormalizedRecordOrderPaymentCommand,
     requestFingerprint: string,
   ): Promise<RecordOrderPaymentResult> {
-    const previousMarker = await readOperationMarker(transaction);
-    let markerSet = false;
-    let transactionAborted = false;
-    try {
-      await transaction.query("select set_config($1, $2, true)", [
-        INTERNAL_OPERATION_SETTING,
-        RECORD_ORDER_PAYMENT_OPERATION_NAMESPACE,
-      ]);
-      markerSet = true;
+    const sales = this.salesRepositories.forTransaction(scopedTransaction);
+    const claim = await sales.claimIdempotency({
+      businessId: context.businessId,
+      operationNamespace: RECORD_ORDER_PAYMENT_OPERATION_NAMESPACE,
+      idempotencyKey: command.idempotencyKey,
+      requestFingerprint,
+      actorId: context.actorId,
+    });
+    if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
 
-      const sales = this.salesRepositories.forTransaction(transaction);
-      const claim = await sales.claimIdempotency({
-        businessId: context.businessId,
-        operationNamespace: RECORD_ORDER_PAYMENT_OPERATION_NAMESPACE,
-        idempotencyKey: command.idempotencyKey,
-        requestFingerprint,
-        actorId: context.actorId,
-      });
-      if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
+    const order = await sales.lockOrderForWholesale(context.businessId, context.locationId, command.orderId);
+    assertEligibleOrder(order);
 
-      // This row lock serializes all payment collections for the selected
-      // Order before the current outstanding balance is read.
-      const order = await sales.lockOrderForWholesale(context.businessId, context.locationId, command.orderId);
-      if (!order) throw new RecordOrderPaymentError("ORDER_NOT_FOUND");
-      assertEligibleOrder(order);
+    const existingPayments = await sales.listOrderPayments(context.businessId, order.id);
+    const nextState = computeNextPaymentState(order, existingPayments, command);
+    const recordedAt = this.clock.now();
+    const paymentId = asPaymentId(randomUUID());
 
-      const existingPayments = await sales.listOrderPayments(context.businessId, order.id);
-      let currentState: ReturnType<typeof derivePaymentState>;
-      try {
-        currentState = derivePaymentState(order.totalAmount, existingPayments);
-      } catch (error) {
-        if (error instanceof SalesDomainError) throw new RecordOrderPaymentError("INVALID_STATE");
-        throw error;
-      }
-      if (currentState.outstandingAmount.isZero()) {
-        throw new RecordOrderPaymentError("INVALID_PAYMENT_AMOUNT");
-      }
-      if (command.amount.compare(currentState.outstandingAmount) > 0) {
-        throw new RecordOrderPaymentError("OVERPAYMENT_NOT_SUPPORTED");
-      }
+    await sales.createPayments([{
+      id: paymentId, businessId: context.businessId, orderId: order.id, method: command.method,
+      amount: command.amount, externalReference: command.externalReference,
+      recordedBy: context.actorId, recordedAt,
+    }]);
 
-      const recordedAt = this.clock.now();
-      const paymentId = asPaymentId(randomUUID());
-      const payment: PaymentRecord = {
-        method: command.method,
-        amount: command.amount,
-        externalReference: command.externalReference ?? null,
-      };
-      const nextState = derivePaymentState(order.totalAmount, [...existingPayments, payment]);
-      await sales.createPayments([{
-        id: paymentId,
-        businessId: context.businessId,
-        orderId: order.id,
-        method: command.method,
-        amount: command.amount,
-        externalReference: command.externalReference ?? null,
-        recordedBy: context.actorId,
-        recordedAt,
-      }]);
-
-      const outcome = createOutcome(order, nextState, paymentId, recordedAt, command);
-      await sales.appendOutboxEvent({
-        id: randomUUID(),
-        businessId: context.businessId,
-        aggregateType: "ORDER",
-        aggregateId: order.id,
-        eventType: ORDER_PAYMENT_RECORDED_EVENT_TYPE,
-        payload: {
-          orderId: order.id,
-          businessId: context.businessId,
-          locationId: context.locationId,
-          channel: "WHOLESALE",
-          fulfillmentStatus: order.fulfillmentStatus,
-          paymentTerms: order.paymentTerms,
-          payment: {
-            id: paymentId,
-            method: command.method,
-            amount: command.amount.toSnapshot(),
-            externalReference: command.externalReference ?? null,
-            recordedAt: recordedAt.toISOString(),
-          },
-          totalAmount: order.totalAmount.toSnapshot(),
-          paidAmount: nextState.paidAmount.toSnapshot(),
-          outstandingAmount: nextState.outstandingAmount.toSnapshot(),
-          paymentStatus: nextState.paymentStatus,
-        },
-        actorId: context.actorId,
-        operationNamespace: RECORD_ORDER_PAYMENT_OPERATION_NAMESPACE,
-        idempotencyKey: command.idempotencyKey,
-      });
-      await sales.completeIdempotency(claim.recordId, outcome);
-      return mapOutcome(outcome);
-    } catch (error) {
-      if (error instanceof SalesRepositoryError) transactionAborted = error.transactionAborted;
-      else transactionAborted = isPostgresError(error);
-      throw error;
-    } finally {
-      if (markerSet && !transactionAborted) {
-        await transaction.query("select set_config($1, $2, true)", [
-          INTERNAL_OPERATION_SETTING,
-          previousMarker ?? "",
-        ]);
-      }
-    }
+    const outcome = createOutcome(order, nextState, paymentId, recordedAt, command);
+    await appendPaymentOutboxEvent(sales, context, order, nextState, paymentId, recordedAt, command);
+    await sales.completeIdempotency(claim.recordId, outcome);
+    return mapOutcome(outcome);
   }
 }
 
-function normalizeCommand(command: RecordOrderPaymentCommand): RecordOrderPaymentCommand {
+function computeNextPaymentState(
+  order: EligibleWholesaleOrder,
+  existingPayments: readonly PaymentRecord[],
+  command: RecordOrderPaymentCommand,
+): ReturnType<typeof derivePaymentState> {
+  const currentState = deriveOrderPaymentState(order.totalAmount, existingPayments);
+  if (currentState.outstandingAmount.isZero()) throw new RecordOrderPaymentError("INVALID_PAYMENT_AMOUNT");
+  if (command.amount.compare(currentState.outstandingAmount) > 0) throw new RecordOrderPaymentError("OVERPAYMENT_NOT_SUPPORTED");
+  const payment: PaymentRecord = {
+    method: command.method,
+    amount: command.amount,
+    externalReference: command.externalReference ?? null,
+  };
+  return derivePaymentState(order.totalAmount, [...existingPayments, payment]);
+}
+
+function deriveOrderPaymentState(
+  totalAmount: Money,
+  payments: readonly PaymentRecord[],
+): ReturnType<typeof derivePaymentState> {
+  try {
+    return derivePaymentState(totalAmount, payments);
+  } catch (error) {
+    if (error instanceof SalesDomainError) throw new RecordOrderPaymentError("INVALID_STATE", { cause: error });
+    throw error;
+  }
+}
+
+function appendPaymentOutboxEvent(
+  sales: ReturnType<SalesRepositoryFactory["forTransaction"]>,
+  context: ExecutionContext,
+  order: EligibleWholesaleOrder,
+  nextState: ReturnType<typeof derivePaymentState>,
+  paymentId: PaymentId,
+  recordedAt: Date,
+  command: RecordOrderPaymentCommand,
+): Promise<void> {
+  return sales.appendOutboxEvent({
+    id: randomUUID(),
+    businessId: context.businessId,
+    aggregateType: "ORDER",
+    aggregateId: order.id,
+    eventType: ORDER_PAYMENT_RECORDED_EVENT_TYPE,
+    payload: {
+      orderId: order.id,
+      businessId: context.businessId,
+      locationId: context.locationId,
+      channel: "WHOLESALE",
+      fulfillmentStatus: order.fulfillmentStatus,
+      paymentTerms: order.paymentTerms,
+      payment: {
+        id: paymentId,
+        method: command.method,
+        amount: command.amount.toSnapshot(),
+        externalReference: command.externalReference ?? null,
+        recordedAt: recordedAt.toISOString(),
+      },
+      totalAmount: order.totalAmount.toSnapshot(),
+      paidAmount: nextState.paidAmount.toSnapshot(),
+      outstandingAmount: nextState.outstandingAmount.toSnapshot(),
+      paymentStatus: nextState.paymentStatus,
+    },
+    actorId: context.actorId,
+    operationNamespace: RECORD_ORDER_PAYMENT_OPERATION_NAMESPACE,
+    idempotencyKey: command.idempotencyKey,
+  });
+}
+
+function normalizeCommand(command: RecordOrderPaymentCommand): NormalizedRecordOrderPaymentCommand {
   const candidate = command as RecordOrderPaymentCommand | null | undefined;
   const orderId = typeof candidate?.orderId === "string" ? candidate.orderId.trim() : "";
   const idempotencyKey = typeof candidate?.idempotencyKey === "string" ? candidate.idempotencyKey.trim() : "";
@@ -252,7 +261,7 @@ function normalizeCommand(command: RecordOrderPaymentCommand): RecordOrderPaymen
   };
 }
 
-function validateCommand(command: RecordOrderPaymentCommand): void {
+function validateCommand(command: NormalizedRecordOrderPaymentCommand): void {
   if (!ORDER_ID_PATTERN.test(command.orderId) || command.idempotencyKey.length === 0 || command.idempotencyKey.length > 200) {
     throw new RecordOrderPaymentError("INVALID_STATE");
   }
@@ -260,16 +269,11 @@ function validateCommand(command: RecordOrderPaymentCommand): void {
   if (!(command.amount instanceof Money) || command.amount.currency !== V1_OPERATING_CURRENCY) {
     throw new RecordOrderPaymentError("INVALID_PAYMENT_AMOUNT");
   }
-  if (command.amount.isNegative() || command.amount.isZero()) {
-    throw new RecordOrderPaymentError("INVALID_PAYMENT_AMOUNT");
-  }
-  if (command.externalReference !== null && command.externalReference !== undefined
-    && command.externalReference.length > 200) {
-    throw new RecordOrderPaymentError("INVALID_STATE");
-  }
+  if (command.amount.minorUnits <= BigInt(0)) throw new RecordOrderPaymentError("INVALID_PAYMENT_AMOUNT");
+  if (command.externalReference && command.externalReference.length > 200) throw new RecordOrderPaymentError("INVALID_STATE");
 }
 
-function canonicalFingerprint(command: RecordOrderPaymentCommand, context: ExecutionContext): string {
+function canonicalFingerprint(command: NormalizedRecordOrderPaymentCommand, context: ExecutionContext): string {
   return JSON.stringify({
     operationNamespace: RECORD_ORDER_PAYMENT_OPERATION_NAMESPACE,
     businessId: context.businessId,
@@ -277,17 +281,13 @@ function canonicalFingerprint(command: RecordOrderPaymentCommand, context: Execu
     orderId: command.orderId,
     method: command.method,
     amount: command.amount.toSnapshot(),
-    externalReference: command.externalReference ?? null,
+    externalReference: command.externalReference,
   });
 }
 
-function assertEligibleOrder(order: Order): asserts order is Order & {
-  readonly channel: "WHOLESALE";
-  readonly paymentTerms: "COD" | "CREDIT_AR";
-  readonly fulfillmentStatus: "RESERVED" | "FULFILLED";
-} {
+function assertEligibleOrder(order: Order | null): asserts order is EligibleWholesaleOrder {
+  if (!order) throw new RecordOrderPaymentError("ORDER_NOT_FOUND");
   if (order.channel !== "WHOLESALE") throw new RecordOrderPaymentError("INVALID_STATE");
-  if (order.paymentTerms === "PAY_NOW") throw new RecordOrderPaymentError("INVALID_PAYMENT_TERMS");
   if (order.paymentTerms !== "COD" && order.paymentTerms !== "CREDIT_AR") {
     throw new RecordOrderPaymentError("INVALID_PAYMENT_TERMS");
   }
@@ -297,11 +297,7 @@ function assertEligibleOrder(order: Order): asserts order is Order & {
 }
 
 function createOutcome(
-  order: Order & {
-    readonly channel: "WHOLESALE";
-    readonly paymentTerms: "COD" | "CREDIT_AR";
-    readonly fulfillmentStatus: "RESERVED" | "FULFILLED";
-  },
+  order: EligibleWholesaleOrder,
   paymentState: ReturnType<typeof derivePaymentState>,
   paymentId: PaymentId,
   recordedAt: Date,
@@ -328,9 +324,7 @@ function createOutcome(
 }
 
 function decodeOutcome(record: SalesIdempotencyRecord, requestFingerprint: string): RecordOrderPaymentResult {
-  if (record.requestFingerprint !== requestFingerprint) {
-    throw new RecordOrderPaymentError("IDEMPOTENCY_CONFLICT");
-  }
+  if (record.requestFingerprint !== requestFingerprint) throw new RecordOrderPaymentError("IDEMPOTENCY_CONFLICT");
   if (!isOutcome(record.outcome)) throw new RecordOrderPaymentError("INVALID_STATE");
   return mapOutcome(record.outcome);
 }
@@ -353,7 +347,7 @@ function isOutcome(value: unknown): value is RecordOrderPaymentOutcome {
 function mapOutcome(outcome: RecordOrderPaymentOutcome): RecordOrderPaymentResult {
   try {
     const recordedAt = new Date(outcome.payment.recordedAt);
-    if (Number.isNaN(recordedAt.valueOf())) throw new Error("invalid payment date");
+    if (Number.isNaN(recordedAt.valueOf())) throw new TypeError("invalid payment date");
     return {
       orderId: asOrderId(outcome.orderId),
       channel: outcome.channel,
@@ -376,19 +370,17 @@ function mapOutcome(outcome: RecordOrderPaymentOutcome): RecordOrderPaymentResul
   }
 }
 
-function isPaymentMethod(value: unknown): value is PaymentMethod {
+function isPaymentMethod(value: PaymentMethod | undefined): value is PaymentMethod {
   return value === "CASH" || value === "GCASH" || value === "MAYA" || value === "BANK_TRANSFER" || value === "CARD";
 }
 
-async function readOperationMarker(transaction: TransactionContext): Promise<string | null> {
-  const rows = await transaction.query("select current_setting($1, true) as value", [INTERNAL_OPERATION_SETTING]);
-  const value = rows[0]?.value;
-  return typeof value === "string" && value.length > 0 ? value : null;
+function resolvePaymentErrorCode(error: Error): RecordOrderPaymentErrorCode {
+  if (error instanceof TransactionCommitError) return COMMIT_ERROR_MAP[error.reason];
+  if (error instanceof SalesRepositoryError) return SALES_REPOSITORY_ERROR_MAP[error.code];
+  return "PERSISTENCE_FAILED";
 }
 
-function mapRepositoryError(error: SalesRepositoryError): RecordOrderPaymentError {
-  if (error.code === "IDEMPOTENCY_CONFLICT") return new RecordOrderPaymentError("IDEMPOTENCY_CONFLICT");
-  if (error.code === "NOT_AUTHORIZED") return new RecordOrderPaymentError("NOT_AUTHORIZED");
-  if (error.code === "INVALID_STATE") return new RecordOrderPaymentError("INVALID_STATE");
-  return new RecordOrderPaymentError("PERSISTENCE_FAILED");
+function mapRecordOrderPaymentError(error: Error): RecordOrderPaymentError {
+  if (error instanceof RecordOrderPaymentError) return error;
+  return new RecordOrderPaymentError(resolvePaymentErrorCode(error), { cause: error });
 }

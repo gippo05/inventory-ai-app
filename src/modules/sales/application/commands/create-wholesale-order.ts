@@ -1,32 +1,32 @@
 import { randomUUID } from "node:crypto";
 
-import {
-  Capability,
-  hasCapability,
-} from "../../../organization";
+import { Capability, hasCapability } from "../../../organization";
 import {
   CatalogRepositoryError,
+  type BundleId,
   type CatalogCommerceBundleTarget,
   type CatalogCommerceProductTarget,
   type CatalogCommerceReaderFactory,
+  type CatalogRepositoryErrorCode,
+  type ProductId,
 } from "../../../catalog";
 import {
   WholesaleInventoryCommerceWriterError,
   WHOLESALE_RESERVATION_SOURCE_NAMESPACE,
+  type WholesaleInventoryCommerceWriterErrorCode,
   type WholesaleInventoryCommerceWriterFactory,
   type WholesaleReservationDemand,
 } from "../../../inventory";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
-import type { Clock } from "../../../../shared/primitives/clock";
-import { systemClock } from "../../../../shared/primitives/clock";
+import { systemClock, type Clock } from "../../../../shared/primitives/clock";
 import type { BusinessId } from "../../../../shared/primitives/identifiers";
+import { Money, V1_OPERATING_CURRENCY } from "../../../../shared/primitives/money";
 import {
-  Money,
-  V1_OPERATING_CURRENCY,
-} from "../../../../shared/primitives/money";
-import type { TransactionContext, TransactionManager } from "../../../../shared/primitives/transaction";
-import { isPostgresError } from "../../../../shared/infrastructure/database/postgres-error";
-import type { BundleId, ProductId } from "../../../catalog";
+  TransactionCommitError,
+  type TransactionCommitErrorReason,
+  type TransactionContext,
+  type TransactionManager,
+} from "../../../../shared/primitives/transaction";
 import {
   calculateOrderItemSnapshot,
   derivePaymentState,
@@ -36,11 +36,13 @@ import {
   type OrderItemSnapshot,
   type PaymentMethod,
   type PaymentRecord,
+  type SalesDomainErrorCode,
 } from "../../domain/entities";
-import { asOrderId, asOrderItemId, asPaymentId, type OrderId } from "../../domain/identifiers";
+import { asOrderId, asOrderItemId, asPaymentId, type OrderId, type OrderItemId, type PaymentId } from "../../domain/identifiers";
 import {
   SalesRepositoryError,
   type SalesIdempotencyRecord,
+  type SalesRepositoryErrorCode,
   type SalesRepositoryFactory,
 } from "../ports/sales-repository";
 import type { SalesExecutionContextProvider } from "../ports/sales-context";
@@ -49,8 +51,10 @@ export const CREATE_WHOLESALE_ORDER_OPERATION_NAMESPACE = "sales.create-wholesal
 export const WHOLESALE_ORDER_RESERVED_EVENT_TYPE = "sales.wholesale_order_reserved.v1" as const;
 
 const MAX_PERSISTED_QUANTITY = BigInt("9223372036854775807");
-const INTERNAL_OPERATION_SETTING = "request.sales_internal_operation";
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const VALID_PAYMENT_TERMS = new Set<string>(["PAY_NOW", "COD", "CREDIT_AR"]);
+const VALID_TARGET_TYPES = new Set<string>(["PRODUCT", "BUNDLE"]);
+const VALID_PAYMENT_METHODS = new Set<string>(["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"]);
 
 export interface CreateWholesaleOrderLine {
   readonly targetType: "PRODUCT" | "BUNDLE";
@@ -134,8 +138,11 @@ export type CreateWholesaleOrderErrorCode =
   | "PERSISTENCE_FAILED";
 
 export class CreateWholesaleOrderError extends Error {
-  constructor(readonly code: CreateWholesaleOrderErrorCode) {
-    super(`CreateWholesaleOrder failed: ${code}`);
+  constructor(
+    readonly code: CreateWholesaleOrderErrorCode,
+    options?: { readonly cause?: unknown },
+  ) {
+    super(`CreateWholesaleOrder failed: ${code}`, options);
     this.name = "CreateWholesaleOrderError";
   }
 }
@@ -183,6 +190,46 @@ interface CreateWholesaleOrderOutcome {
   readonly createdAt: string;
 }
 
+const COMMIT_ERROR_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  INVALID_STATE: "INVALID_STATE",
+  CONFLICT: "PERSISTENCE_FAILED",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<TransactionCommitErrorReason, CreateWholesaleOrderErrorCode>;
+
+const SALES_REPOSITORY_ERROR_MAP = {
+  IDEMPOTENCY_CONFLICT: "IDEMPOTENCY_CONFLICT",
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  INVALID_STATE: "INVALID_STATE",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<SalesRepositoryErrorCode, CreateWholesaleOrderErrorCode>;
+
+const CATALOG_REPOSITORY_ERROR_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  CONFLICT: "PERSISTENCE_FAILED",
+  INVALID_REFERENCE: "TARGET_NOT_FOUND",
+  INVALID_STATE: "PERSISTENCE_FAILED",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<CatalogRepositoryErrorCode, CreateWholesaleOrderErrorCode>;
+
+const WRITER_ERROR_MAP = {
+  NOT_AUTHORIZED: "NOT_AUTHORIZED",
+  VALIDATION_FAILED: "INVALID_STATE",
+  INSUFFICIENT_AVAILABLE: "INSUFFICIENT_AVAILABLE",
+  INVALID_STATE: "INVALID_STATE",
+  PERSISTENCE_FAILED: "PERSISTENCE_FAILED",
+} as const satisfies Record<WholesaleInventoryCommerceWriterErrorCode, CreateWholesaleOrderErrorCode>;
+
+const SALES_DOMAIN_ERROR_MAP = {
+  INVALID_CURRENCY: "INVALID_CURRENCY",
+  INVALID_QUANTITY: "INVALID_QUANTITY",
+  INVALID_MANUAL_DISCOUNT: "INVALID_MANUAL_DISCOUNT",
+  INVALID_PAYMENT: "INVALID_STATE",
+  OVERPAYMENT_NOT_SUPPORTED: "OVERPAYMENT_NOT_SUPPORTED",
+  ZERO_TOTAL_SALE_UNSUPPORTED: "INVALID_STATE",
+  INVALID_ORDER_STATE: "INVALID_STATE",
+} as const satisfies Record<SalesDomainErrorCode, CreateWholesaleOrderErrorCode>;
+
 export class CreateWholesaleOrder {
   constructor(
     private readonly contexts: SalesExecutionContextProvider,
@@ -205,150 +252,109 @@ export class CreateWholesaleOrder {
     const requestFingerprint = canonicalFingerprint(normalized, context);
 
     try {
-      return await this.transactions.withinActorTransaction(context.actorId, async (transaction) => {
-        return this.executeInTransaction(transaction, context, normalized, requestFingerprint);
-      });
+      return await this.transactions.withinActorTransaction(context.actorId, (transaction) =>
+        transaction.withOperationScope(CREATE_WHOLESALE_ORDER_OPERATION_NAMESPACE, (scopedTransaction) =>
+          this.executeScoped(scopedTransaction, context, normalized, requestFingerprint),
+        ),
+      );
     } catch (error) {
-      if (error instanceof CreateWholesaleOrderError) throw error;
-      if (error instanceof SalesRepositoryError) throw mapSalesRepositoryError(error);
-      if (error instanceof CatalogRepositoryError) {
-        if (error.code === "NOT_AUTHORIZED") throw new CreateWholesaleOrderError("NOT_AUTHORIZED");
-        if (error.code === "INVALID_REFERENCE") throw new CreateWholesaleOrderError("TARGET_NOT_FOUND");
-      }
-      if (error instanceof SalesDomainError) throw mapSalesDomainError(error);
-      if (error instanceof WholesaleInventoryCommerceWriterError) {
-        if (error.code === "NOT_AUTHORIZED") throw new CreateWholesaleOrderError("NOT_AUTHORIZED");
-        if (error.code === "INSUFFICIENT_AVAILABLE") throw new CreateWholesaleOrderError("INSUFFICIENT_AVAILABLE");
-        if (error.code === "VALIDATION_FAILED") throw new CreateWholesaleOrderError("INVALID_STATE");
-        if (error.code === "INVALID_STATE") throw new CreateWholesaleOrderError("INVALID_STATE");
-      }
-      throw new CreateWholesaleOrderError("PERSISTENCE_FAILED");
+      if (!(error instanceof Error)) throw new CreateWholesaleOrderError("PERSISTENCE_FAILED", { cause: error });
+      throw mapCreateWholesaleOrderError(error);
     }
   }
 
-  private async executeInTransaction(
-    transaction: TransactionContext,
+  private async executeScoped(
+    scopedTransaction: TransactionContext,
     context: ExecutionContext,
     command: NormalizedCreateWholesaleOrderCommand,
     requestFingerprint: string,
   ): Promise<CreateWholesaleOrderResult> {
-    const previousMarker = await readOperationMarker(transaction);
-    await transaction.query("select set_config($1, $2, true)", [
-      INTERNAL_OPERATION_SETTING,
-      CREATE_WHOLESALE_ORDER_OPERATION_NAMESPACE,
-    ]);
-    let markerSet = true;
-    let transactionAborted = false;
-    try {
-      const sales = this.salesRepositories.forTransaction(transaction);
-      const claim = await sales.claimIdempotency({
-        businessId: context.businessId,
-        operationNamespace: CREATE_WHOLESALE_ORDER_OPERATION_NAMESPACE,
-        idempotencyKey: command.idempotencyKey,
-        requestFingerprint,
-        actorId: context.actorId,
-      });
-      if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
+    const sales = this.salesRepositories.forTransaction(scopedTransaction);
+    const claim = await sales.claimIdempotency({
+      businessId: context.businessId,
+      operationNamespace: CREATE_WHOLESALE_ORDER_OPERATION_NAMESPACE,
+      idempotencyKey: command.idempotencyKey,
+      requestFingerprint,
+      actorId: context.actorId,
+    });
+    if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
 
-      const catalog = this.catalogReaders.forTransaction(transaction);
-      const targets = await resolveTargets(catalog, context.businessId, command.lines);
-      const computed = computeWholesaleOrder(command, targets, context);
-      const orderId = asOrderId(randomUUID());
-      const createdAt = this.clock.now();
-      const itemIds = command.lines.map(() => asOrderItemId(randomUUID()));
-      const paymentIds = command.payments.map(() => asPaymentId(randomUUID()));
+    const catalog = this.catalogReaders.forTransaction(scopedTransaction);
+    const targets = await resolveTargets(catalog, context.businessId, command.lines);
+    const computed = computeWholesaleOrder(command, targets, context);
+    const orderId = asOrderId(randomUUID());
+    const createdAt = this.clock.now();
+    const itemIds = command.lines.map(() => asOrderItemId(randomUUID()));
+    const paymentIds = command.payments.map(() => asPaymentId(randomUUID()));
 
-      const demands = buildReservationDemands(command.lines, itemIds, targets);
-      const inventory = this.inventoryWriters.forTransaction(transaction);
-      await inventory.reserveWholesale({
-        executionContext: context,
-        sourceNamespace: WHOLESALE_RESERVATION_SOURCE_NAMESPACE,
-        sourceReference: orderId,
-        demands,
-      });
+    const demands = buildReservationDemands(command.lines, itemIds, targets);
+    await this.inventoryWriters.forTransaction(scopedTransaction).reserveWholesale({
+      executionContext: context,
+      sourceNamespace: WHOLESALE_RESERVATION_SOURCE_NAMESPACE,
+      sourceReference: orderId,
+      demands,
+    });
 
-      await sales.createOrder({
-        id: orderId,
-        businessId: context.businessId,
-        locationId: context.locationId,
-        channel: "WHOLESALE",
-        paymentTerms: command.paymentTerms,
-        fulfillmentStatus: "RESERVED",
-        totalAmount: computed.totalAmount,
-        createdBy: context.actorId,
-        createdAt,
-        fulfilledAt: null,
-      });
-      await sales.createOrderItems(command.lines.map((line, index) => ({
-        id: itemIds[index]!,
-        orderId,
-        businessId: context.businessId,
-        createdAt,
-        ...computed.itemSnapshots[index]!,
-      })));
-      if (command.payments.length > 0) {
-        await sales.createPayments(command.payments.map((payment, index) => ({
-          id: paymentIds[index]!,
-          orderId,
-          businessId: context.businessId,
-          method: payment.method,
-          amount: payment.amount,
-          externalReference: payment.externalReference ?? null,
-          recordedBy: context.actorId,
-          recordedAt: createdAt,
-        })));
-      }
-
-      const outcome = createOutcome(orderId, command.paymentTerms, computed, createdAt);
-      await sales.appendOutboxEvent({
-        id: randomUUID(),
-        businessId: context.businessId,
-        aggregateType: "ORDER",
-        aggregateId: orderId,
-        eventType: WHOLESALE_ORDER_RESERVED_EVENT_TYPE,
-        payload: {
-          orderId,
-          businessId: context.businessId,
-          locationId: context.locationId,
-          channel: "WHOLESALE",
-          paymentTerms: command.paymentTerms,
-          fulfillmentStatus: "RESERVED",
-          totalAmount: computed.totalAmount.toSnapshot(),
-          paidAmount: computed.paymentState.paidAmount.toSnapshot(),
-          outstandingAmount: computed.paymentState.outstandingAmount.toSnapshot(),
-          paymentStatus: computed.paymentState.paymentStatus,
-          createdAt: createdAt.toISOString(),
-        },
-        actorId: context.actorId,
-        operationNamespace: CREATE_WHOLESALE_ORDER_OPERATION_NAMESPACE,
-        idempotencyKey: command.idempotencyKey,
-      });
-      await sales.completeIdempotency(claim.recordId, outcome);
-      return mapOutcome(outcome);
-    } catch (error) {
-      if (error instanceof SalesRepositoryError) transactionAborted = error.transactionAborted;
-      if (error instanceof WholesaleInventoryCommerceWriterError) transactionAborted = error.transactionAborted;
-      if (error instanceof CatalogRepositoryError) transactionAborted = error.transactionAborted;
-      if (!(error instanceof CreateWholesaleOrderError)
-        && !(error instanceof SalesRepositoryError)
-        && !(error instanceof WholesaleInventoryCommerceWriterError)
-        && !(error instanceof CatalogRepositoryError)
-        && isPostgresError(error)) {
-        // Unknown provider errors may have aborted the transaction; do not
-        // issue follow-up SQL against an aborted caller-owned transaction.
-        transactionAborted = true;
-      }
-      throw error;
-    } finally {
-      if (markerSet && !transactionAborted) {
-        await transaction.query("select set_config($1, $2, true)", [
-          INTERNAL_OPERATION_SETTING,
-          previousMarker ?? "",
-        ]);
-      }
-      markerSet = false;
-    }
+    await persistWholesaleRecords(sales, context, command, computed, orderId, itemIds, paymentIds, createdAt);
+    const outcome = createOutcome(orderId, command.paymentTerms, computed, createdAt);
+    await appendWholesaleReservedOutboxEvent(sales, context, command, computed, orderId, createdAt);
+    await sales.completeIdempotency(claim.recordId, outcome);
+    return mapOutcome(outcome);
   }
+}
+
+async function persistWholesaleRecords(
+  sales: ReturnType<SalesRepositoryFactory["forTransaction"]>,
+  context: ExecutionContext,
+  command: NormalizedCreateWholesaleOrderCommand,
+  computed: ComputedWholesaleOrder,
+  orderId: OrderId,
+  itemIds: readonly OrderItemId[],
+  paymentIds: readonly PaymentId[],
+  createdAt: Date,
+): Promise<void> {
+  await sales.createOrder({
+    id: orderId, businessId: context.businessId, locationId: context.locationId,
+    channel: "WHOLESALE", paymentTerms: command.paymentTerms, fulfillmentStatus: "RESERVED",
+    totalAmount: computed.totalAmount, createdBy: context.actorId, createdAt, fulfilledAt: null,
+  });
+  await sales.createOrderItems(command.lines.map((_line, index) => ({
+    id: itemIds[index]!, orderId, businessId: context.businessId, createdAt, ...computed.itemSnapshots[index]!,
+  })));
+  if (command.payments.length > 0) {
+    await sales.createPayments(command.payments.map((payment, index) => ({
+      id: paymentIds[index]!, orderId, businessId: context.businessId, method: payment.method,
+      amount: payment.amount, externalReference: payment.externalReference ?? null,
+      recordedBy: context.actorId, recordedAt: createdAt,
+    })));
+  }
+}
+
+function appendWholesaleReservedOutboxEvent(
+  sales: ReturnType<SalesRepositoryFactory["forTransaction"]>,
+  context: ExecutionContext,
+  command: NormalizedCreateWholesaleOrderCommand,
+  computed: ComputedWholesaleOrder,
+  orderId: OrderId,
+  createdAt: Date,
+): Promise<void> {
+  return sales.appendOutboxEvent({
+    id: randomUUID(),
+    businessId: context.businessId,
+    aggregateType: "ORDER",
+    aggregateId: orderId,
+    eventType: WHOLESALE_ORDER_RESERVED_EVENT_TYPE,
+    payload: {
+      orderId, businessId: context.businessId, locationId: context.locationId,
+      channel: "WHOLESALE", paymentTerms: command.paymentTerms, fulfillmentStatus: "RESERVED",
+      totalAmount: computed.totalAmount.toSnapshot(), paidAmount: computed.paymentState.paidAmount.toSnapshot(),
+      outstandingAmount: computed.paymentState.outstandingAmount.toSnapshot(),
+      paymentStatus: computed.paymentState.paymentStatus, createdAt: createdAt.toISOString(),
+    },
+    actorId: context.actorId,
+    operationNamespace: CREATE_WHOLESALE_ORDER_OPERATION_NAMESPACE,
+    idempotencyKey: command.idempotencyKey,
+  });
 }
 
 function normalizeCommand(command: CreateWholesaleOrderCommand): NormalizedCreateWholesaleOrderCommand {
@@ -374,54 +380,48 @@ function normalizeCommand(command: CreateWholesaleOrderCommand): NormalizedCreat
   };
 }
 
-function validateCommand(command: NormalizedCreateWholesaleOrderCommand): void {
-  if (!command || typeof command.idempotencyKey !== "string" || command.idempotencyKey.length === 0) {
+function isNonEmptyString(value: string | undefined): boolean {
+  return typeof value === "string" && value.length > 0;
+}
+
+function validateCurrency(value: Money): void {
+  if (!(value instanceof Money) || value.currency !== V1_OPERATING_CURRENCY) {
+    throw new CreateWholesaleOrderError("INVALID_CURRENCY");
+  }
+}
+
+function validateWholesaleLine(line: CreateWholesaleOrderLine): void {
+  if (!VALID_TARGET_TYPES.has(line.targetType) || !isNonEmptyString(line.targetId) || !UUID_PATTERN.test(line.targetId)) {
+    throw new CreateWholesaleOrderError("TARGET_NOT_FOUND");
+  }
+  if (typeof line.quantity !== "bigint" || line.quantity <= BigInt(0) || line.quantity > MAX_PERSISTED_QUANTITY) {
+    throw new CreateWholesaleOrderError("INVALID_QUANTITY");
+  }
+  validateCurrency(line.negotiatedBaseUnitPrice);
+  if (line.negotiatedBaseUnitPrice.isNegative()) throw new CreateWholesaleOrderError("INVALID_NEGOTIATED_PRICE");
+  if (line.manualDiscountPerUnit === null || line.manualDiscountPerUnit === undefined) return;
+  validateCurrency(line.manualDiscountPerUnit);
+  if (line.manualDiscountPerUnit.isNegative() || line.manualDiscountPerUnit.compare(line.negotiatedBaseUnitPrice) > 0) {
+    throw new CreateWholesaleOrderError("INVALID_MANUAL_DISCOUNT");
+  }
+}
+
+function validateWholesalePayment(payment: CreateWholesaleOrderPayment): void {
+  if (!VALID_PAYMENT_METHODS.has(payment.method)) throw new CreateWholesaleOrderError("INVALID_PAYMENT_METHOD");
+  validateCurrency(payment.amount);
+  if (payment.amount.isNegative() || payment.amount.isZero()) throw new CreateWholesaleOrderError("INVALID_STATE");
+  if (payment.externalReference !== null && payment.externalReference !== undefined && typeof payment.externalReference !== "string") {
     throw new CreateWholesaleOrderError("INVALID_STATE");
   }
-  if (command.paymentTerms !== "PAY_NOW" && command.paymentTerms !== "COD" && command.paymentTerms !== "CREDIT_AR") {
-    throw new CreateWholesaleOrderError("INVALID_PAYMENT_TERMS");
-  }
-  if (!Array.isArray(command.lines) || command.lines.length === 0) {
-    throw new CreateWholesaleOrderError("EMPTY_ORDER");
-  }
+}
+
+function validateCommand(command: NormalizedCreateWholesaleOrderCommand): void {
+  if (!command || !isNonEmptyString(command.idempotencyKey)) throw new CreateWholesaleOrderError("INVALID_STATE");
+  if (!VALID_PAYMENT_TERMS.has(command.paymentTerms)) throw new CreateWholesaleOrderError("INVALID_PAYMENT_TERMS");
+  if (!Array.isArray(command.lines) || command.lines.length === 0) throw new CreateWholesaleOrderError("EMPTY_ORDER");
   if (!Array.isArray(command.payments)) throw new CreateWholesaleOrderError("INVALID_STATE");
-  for (const line of command.lines) {
-    if ((line.targetType !== "PRODUCT" && line.targetType !== "BUNDLE")
-      || typeof line.targetId !== "string" || !UUID_PATTERN.test(line.targetId)) {
-      throw new CreateWholesaleOrderError("TARGET_NOT_FOUND");
-    }
-    if (typeof line.quantity !== "bigint" || line.quantity <= BigInt(0) || line.quantity > MAX_PERSISTED_QUANTITY) {
-      throw new CreateWholesaleOrderError("INVALID_QUANTITY");
-    }
-    if (!(line.negotiatedBaseUnitPrice instanceof Money)
-      || line.negotiatedBaseUnitPrice.currency !== V1_OPERATING_CURRENCY) {
-      throw new CreateWholesaleOrderError("INVALID_CURRENCY");
-    }
-    if (line.negotiatedBaseUnitPrice.isNegative()) throw new CreateWholesaleOrderError("INVALID_NEGOTIATED_PRICE");
-    if (line.manualDiscountPerUnit !== null && line.manualDiscountPerUnit !== undefined) {
-      if (!(line.manualDiscountPerUnit instanceof Money)
-        || line.manualDiscountPerUnit.currency !== V1_OPERATING_CURRENCY) {
-        throw new CreateWholesaleOrderError("INVALID_CURRENCY");
-      }
-      if (line.manualDiscountPerUnit.isNegative()
-        || line.manualDiscountPerUnit.compare(line.negotiatedBaseUnitPrice) > 0) {
-        throw new CreateWholesaleOrderError("INVALID_MANUAL_DISCOUNT");
-      }
-    }
-  }
-  for (const payment of command.payments) {
-    if (!isPaymentMethod(payment.method)) throw new CreateWholesaleOrderError("INVALID_PAYMENT_METHOD");
-    if (!(payment.amount instanceof Money) || payment.amount.currency !== V1_OPERATING_CURRENCY) {
-      throw new CreateWholesaleOrderError("INVALID_CURRENCY");
-    }
-    if (payment.amount.isNegative() || payment.amount.isZero()) {
-      throw new CreateWholesaleOrderError("INVALID_STATE");
-    }
-    if (payment.externalReference !== null && payment.externalReference !== undefined
-      && typeof payment.externalReference !== "string") {
-      throw new CreateWholesaleOrderError("INVALID_STATE");
-    }
-  }
+  for (const line of command.lines) validateWholesaleLine(line);
+  for (const payment of command.payments) validateWholesalePayment(payment);
 }
 
 function canonicalFingerprint(command: NormalizedCreateWholesaleOrderCommand, context: ExecutionContext): string {
@@ -445,14 +445,36 @@ function canonicalFingerprint(command: NormalizedCreateWholesaleOrderCommand, co
   });
 }
 
+function collectTargetIds(lines: readonly CreateWholesaleOrderLine[]) {
+  const bundleSet = new Set<string>();
+  const products = new Set<string>();
+  for (const line of lines) {
+    if (line.targetType === "BUNDLE") bundleSet.add(line.targetId);
+    else products.add(line.targetId);
+  }
+  return { bundles: [...bundleSet].toSorted((left, right) => left.localeCompare(right)), products };
+}
+
+function computeBundleCogs(
+  bundle: CatalogCommerceBundleTarget,
+  targets: ReadonlyMap<string, ResolvedWholesaleTarget>,
+): Money | null {
+  let cogs = Money.zero(V1_OPERATING_CURRENCY);
+  for (const component of bundle.components) {
+    const product = targets.get(targetKey("PRODUCT", component.productId))?.target;
+    if (!product || product.targetType !== "PRODUCT") throw new CreateWholesaleOrderError("TARGET_NOT_FOUND");
+    if (product.currentCost === null) return null;
+    cogs = cogs.plus(product.currentCost.times(component.requiredQuantity));
+  }
+  return cogs;
+}
+
 async function resolveTargets(
   catalog: ReturnType<CatalogCommerceReaderFactory["forTransaction"]>,
   businessId: BusinessId,
   lines: readonly CreateWholesaleOrderLine[],
 ): Promise<ReadonlyMap<string, ResolvedWholesaleTarget>> {
-  const bundles = [...new Set(lines.filter((line) => line.targetType === "BUNDLE").map((line) => line.targetId))]
-    .sort((left, right) => left.localeCompare(right));
-  const products = new Set<string>(lines.filter((line) => line.targetType === "PRODUCT").map((line) => line.targetId));
+  const { bundles, products } = collectTargetIds(lines);
   const targets = new Map<string, ResolvedWholesaleTarget>();
 
   for (const bundleId of bundles) {
@@ -461,7 +483,7 @@ async function resolveTargets(
     targets.set(targetKey("BUNDLE", bundleId), { target: bundle, cogs: null });
     for (const component of bundle.components) products.add(component.productId);
   }
-  for (const productId of [...products].sort((left, right) => left.localeCompare(right))) {
+  for (const productId of [...products].toSorted((left, right) => left.localeCompare(right))) {
     const product = await catalog.resolveProduct(businessId, productId as ProductId);
     if (!product) throw new CreateWholesaleOrderError("TARGET_NOT_FOUND");
     targets.set(targetKey("PRODUCT", productId), { target: product, cogs: product.currentCost });
@@ -469,19 +491,30 @@ async function resolveTargets(
   for (const bundleId of bundles) {
     const bundle = targets.get(targetKey("BUNDLE", bundleId))?.target;
     if (!bundle || bundle.targetType !== "BUNDLE") throw new CreateWholesaleOrderError("INVALID_STATE");
-    let cogs: Money | null = Money.zero(V1_OPERATING_CURRENCY);
-    for (const component of bundle.components) {
-      const product = targets.get(targetKey("PRODUCT", component.productId))?.target;
-      if (!product || product.targetType !== "PRODUCT") throw new CreateWholesaleOrderError("TARGET_NOT_FOUND");
-      if (product.currentCost === null) {
-        cogs = null;
-        break;
-      }
-      cogs = cogs?.plus(product.currentCost.times(component.requiredQuantity)) ?? null;
-    }
-    targets.set(targetKey("BUNDLE", bundleId), { target: bundle, cogs });
+    targets.set(targetKey("BUNDLE", bundleId), { target: bundle, cogs: computeBundleCogs(bundle, targets) });
   }
   return targets;
+}
+
+function buildWholesaleItemSnapshot(
+  line: CreateWholesaleOrderLine,
+  targets: ReadonlyMap<string, ResolvedWholesaleTarget>,
+  context: ExecutionContext,
+): OrderItemSnapshot {
+  const resolved = targets.get(targetKey(line.targetType, line.targetId));
+  if (!resolved || resolved.target.targetType !== line.targetType) throw new CreateWholesaleOrderError("TARGET_NOT_FOUND");
+  if (line.manualDiscountPerUnit && !line.manualDiscountPerUnit.isZero()
+    && !hasCapability(context.role, Capability.APPLY_MANUAL_DISCOUNT)) {
+    throw new CreateWholesaleOrderError("NOT_AUTHORIZED");
+  }
+  const bundleComponentsSnapshot = resolved.target.targetType === "BUNDLE"
+    ? resolved.target.components.map((component) => ({ productId: component.productId, requiredQuantity: component.requiredQuantity }))
+    : null;
+  return calculateOrderItemSnapshot({
+    targetType: line.targetType, targetId: line.targetId, nameSnapshot: resolved.target.name, skuSnapshot: resolved.target.sku,
+    quantity: line.quantity, selectedPriceTier: null, baseUnitPrice: line.negotiatedBaseUnitPrice,
+    manualDiscountPerUnit: line.manualDiscountPerUnit, unitCostSnapshot: resolved.cogs, bundleComponentsSnapshot,
+  });
 }
 
 function computeWholesaleOrder(
@@ -489,60 +522,13 @@ function computeWholesaleOrder(
   targets: ReadonlyMap<string, ResolvedWholesaleTarget>,
   context: ExecutionContext,
 ): ComputedWholesaleOrder {
-  const itemSnapshots = command.lines.map((line) => {
-    const resolved = targets.get(targetKey(line.targetType, line.targetId));
-    if (!resolved || resolved.target.targetType !== line.targetType) throw new CreateWholesaleOrderError("TARGET_NOT_FOUND");
-    const bundleComponentsSnapshot = resolved.target.targetType === "BUNDLE"
-      ? resolved.target.components.map((component) => ({
-        productId: component.productId,
-        requiredQuantity: component.requiredQuantity,
-      }))
-      : null;
-    if (line.manualDiscountPerUnit && !line.manualDiscountPerUnit.isZero()
-      && !hasCapability(context.role, Capability.APPLY_MANUAL_DISCOUNT)) {
-      throw new CreateWholesaleOrderError("NOT_AUTHORIZED");
-    }
-    try {
-      return calculateOrderItemSnapshot({
-        targetType: line.targetType,
-        targetId: line.targetId,
-        nameSnapshot: resolved.target.name,
-        skuSnapshot: resolved.target.sku,
-        quantity: line.quantity,
-        selectedPriceTier: null,
-        baseUnitPrice: line.negotiatedBaseUnitPrice,
-        manualDiscountPerUnit: line.manualDiscountPerUnit,
-        unitCostSnapshot: resolved.cogs,
-        bundleComponentsSnapshot,
-      });
-    } catch (error) {
-      if (error instanceof SalesDomainError) {
-        if (error.code === "INVALID_CURRENCY") throw new CreateWholesaleOrderError("INVALID_CURRENCY");
-        if (error.code === "INVALID_QUANTITY") throw new CreateWholesaleOrderError("INVALID_QUANTITY");
-        if (error.code === "INVALID_MANUAL_DISCOUNT") throw new CreateWholesaleOrderError("INVALID_MANUAL_DISCOUNT");
-        if (error.code === "INVALID_ORDER_STATE") throw new CreateWholesaleOrderError("INVALID_STATE");
-      }
-      throw error;
-    }
-  });
+  const itemSnapshots = command.lines.map((line) => buildWholesaleItemSnapshot(line, targets, context));
   const totalAmount = sumOrderItems(itemSnapshots);
-  const payments = command.payments;
-  let paymentState: ReturnType<typeof derivePaymentState>;
-  try {
-    paymentState = derivePaymentState(totalAmount, payments.map(toPaymentRecord));
-  } catch (error) {
-    if (error instanceof SalesDomainError && error.code === "OVERPAYMENT_NOT_SUPPORTED") {
-      throw new CreateWholesaleOrderError("OVERPAYMENT_NOT_SUPPORTED");
-    }
-    if (error instanceof SalesDomainError && error.code === "INVALID_PAYMENT") {
-      throw new CreateWholesaleOrderError("INVALID_STATE");
-    }
-    throw error;
-  }
+  const paymentState = derivePaymentState(totalAmount, command.payments.map((payment) => toPaymentRecord(payment)));
   if (command.paymentTerms === "PAY_NOW" && paymentState.paidAmount.compare(totalAmount) < 0) {
     throw new CreateWholesaleOrderError("INSUFFICIENT_PAYMENT");
   }
-  return { itemSnapshots, totalAmount, payments, paymentState };
+  return { itemSnapshots, totalAmount, payments: command.payments, paymentState };
 }
 
 function buildReservationDemands(
@@ -579,11 +565,7 @@ function targetKey(targetType: CreateWholesaleOrderLine["targetType"], targetId:
 }
 
 function toPaymentRecord(payment: CreateWholesaleOrderPayment): PaymentRecord {
-  return {
-    method: payment.method,
-    amount: payment.amount,
-    externalReference: payment.externalReference ?? null,
-  };
+  return { method: payment.method, amount: payment.amount, externalReference: payment.externalReference ?? null };
 }
 
 function createOutcome(
@@ -593,35 +575,20 @@ function createOutcome(
   createdAt: Date,
 ): CreateWholesaleOrderOutcome {
   return {
-    kind: "CREATE_WHOLESALE_ORDER",
-    orderId,
-    channel: "WHOLESALE",
-    fulfillmentStatus: "RESERVED",
-    paymentTerms,
-    totalAmount: computed.totalAmount.toSnapshot(),
-    paidAmount: computed.paymentState.paidAmount.toSnapshot(),
-    outstandingAmount: computed.paymentState.outstandingAmount.toSnapshot(),
-    paymentStatus: computed.paymentState.paymentStatus,
+    kind: "CREATE_WHOLESALE_ORDER", orderId, channel: "WHOLESALE", fulfillmentStatus: "RESERVED", paymentTerms,
+    totalAmount: computed.totalAmount.toSnapshot(), paidAmount: computed.paymentState.paidAmount.toSnapshot(),
+    outstandingAmount: computed.paymentState.outstandingAmount.toSnapshot(), paymentStatus: computed.paymentState.paymentStatus,
     items: computed.itemSnapshots.map((item) => ({
-      targetType: item.targetType,
-      targetId: item.targetId,
-      name: item.nameSnapshot,
-      sku: item.skuSnapshot,
-      quantity: item.quantity.toString(),
-      selectedPriceTier: null,
-      baseUnitPrice: item.baseUnitPrice.toSnapshot(),
-      manualDiscountPerUnit: item.manualDiscountPerUnit.toSnapshot(),
-      finalUnitPrice: item.finalUnitPrice.toSnapshot(),
+      targetType: item.targetType, targetId: item.targetId, name: item.nameSnapshot, sku: item.skuSnapshot,
+      quantity: item.quantity.toString(), selectedPriceTier: null, baseUnitPrice: item.baseUnitPrice.toSnapshot(),
+      manualDiscountPerUnit: item.manualDiscountPerUnit.toSnapshot(), finalUnitPrice: item.finalUnitPrice.toSnapshot(),
       lineTotal: item.lineTotal.toSnapshot(),
       bundleComponentsSnapshot: item.bundleComponentsSnapshot?.map((component) => ({
-        productId: component.productId,
-        requiredQuantity: component.requiredQuantity.toString(),
+        productId: component.productId, requiredQuantity: component.requiredQuantity.toString(),
       })) ?? null,
     })),
     payments: computed.payments.map((payment) => ({
-      method: payment.method,
-      amount: payment.amount.toSnapshot(),
-      externalReference: payment.externalReference ?? null,
+      method: payment.method, amount: payment.amount.toSnapshot(), externalReference: payment.externalReference ?? null,
     })),
     createdAt: createdAt.toISOString(),
   };
@@ -639,7 +606,8 @@ function isOutcome(value: unknown): value is CreateWholesaleOrderOutcome {
   return candidate.kind === "CREATE_WHOLESALE_ORDER"
     && candidate.channel === "WHOLESALE"
     && candidate.fulfillmentStatus === "RESERVED"
-    && (candidate.paymentTerms === "PAY_NOW" || candidate.paymentTerms === "COD" || candidate.paymentTerms === "CREDIT_AR")
+    && typeof candidate.paymentTerms === "string"
+    && VALID_PAYMENT_TERMS.has(candidate.paymentTerms)
     && typeof candidate.orderId === "string"
     && typeof candidate.createdAt === "string"
     && Array.isArray(candidate.items)
@@ -649,34 +617,21 @@ function isOutcome(value: unknown): value is CreateWholesaleOrderOutcome {
 function mapOutcome(outcome: CreateWholesaleOrderOutcome): CreateWholesaleOrderResult {
   try {
     return {
-      orderId: asOrderId(outcome.orderId),
-      channel: outcome.channel,
-      fulfillmentStatus: outcome.fulfillmentStatus,
-      paymentTerms: outcome.paymentTerms,
-      totalAmount: Money.fromSnapshot(outcome.totalAmount),
-      paidAmount: Money.fromSnapshot(outcome.paidAmount),
-      outstandingAmount: Money.fromSnapshot(outcome.outstandingAmount),
+      orderId: asOrderId(outcome.orderId), channel: outcome.channel, fulfillmentStatus: outcome.fulfillmentStatus,
+      paymentTerms: outcome.paymentTerms, totalAmount: Money.fromSnapshot(outcome.totalAmount),
+      paidAmount: Money.fromSnapshot(outcome.paidAmount), outstandingAmount: Money.fromSnapshot(outcome.outstandingAmount),
       paymentStatus: outcome.paymentStatus,
       items: outcome.items.map((item) => ({
-        targetType: item.targetType,
-        targetId: item.targetId,
-        name: item.name,
-        sku: item.sku,
-        quantity: BigInt(item.quantity),
-        selectedPriceTier: null,
-        baseUnitPrice: Money.fromSnapshot(item.baseUnitPrice),
+        targetType: item.targetType, targetId: item.targetId, name: item.name, sku: item.sku,
+        quantity: BigInt(item.quantity), selectedPriceTier: null, baseUnitPrice: Money.fromSnapshot(item.baseUnitPrice),
         manualDiscountPerUnit: Money.fromSnapshot(item.manualDiscountPerUnit),
-        finalUnitPrice: Money.fromSnapshot(item.finalUnitPrice),
-        lineTotal: Money.fromSnapshot(item.lineTotal),
+        finalUnitPrice: Money.fromSnapshot(item.finalUnitPrice), lineTotal: Money.fromSnapshot(item.lineTotal),
         bundleComponentsSnapshot: item.bundleComponentsSnapshot?.map((component) => ({
-          productId: component.productId,
-          requiredQuantity: BigInt(component.requiredQuantity),
+          productId: component.productId, requiredQuantity: BigInt(component.requiredQuantity),
         })) ?? null,
       })),
       payments: outcome.payments.map((payment) => ({
-        method: payment.method,
-        amount: Money.fromSnapshot(payment.amount),
-        externalReference: payment.externalReference,
+        method: payment.method, amount: Money.fromSnapshot(payment.amount), externalReference: payment.externalReference,
       })),
       createdAt: new Date(outcome.createdAt),
     };
@@ -685,27 +640,16 @@ function mapOutcome(outcome: CreateWholesaleOrderOutcome): CreateWholesaleOrderR
   }
 }
 
-function isPaymentMethod(value: unknown): value is PaymentMethod {
-  return value === "CASH" || value === "GCASH" || value === "MAYA" || value === "BANK_TRANSFER" || value === "CARD";
+function resolveCreateErrorCode(error: Error): CreateWholesaleOrderErrorCode {
+  if (error instanceof TransactionCommitError) return COMMIT_ERROR_MAP[error.reason];
+  if (error instanceof SalesRepositoryError) return SALES_REPOSITORY_ERROR_MAP[error.code];
+  if (error instanceof CatalogRepositoryError) return CATALOG_REPOSITORY_ERROR_MAP[error.code];
+  if (error instanceof SalesDomainError) return SALES_DOMAIN_ERROR_MAP[error.code];
+  if (error instanceof WholesaleInventoryCommerceWriterError) return WRITER_ERROR_MAP[error.code];
+  return "PERSISTENCE_FAILED";
 }
 
-async function readOperationMarker(transaction: TransactionContext): Promise<string | null> {
-  const rows = await transaction.query("select current_setting($1, true) as value", [INTERNAL_OPERATION_SETTING]);
-  const value = rows[0]?.value;
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function mapSalesRepositoryError(error: SalesRepositoryError): CreateWholesaleOrderError {
-  if (error.code === "IDEMPOTENCY_CONFLICT") return new CreateWholesaleOrderError("IDEMPOTENCY_CONFLICT");
-  if (error.code === "NOT_AUTHORIZED") return new CreateWholesaleOrderError("NOT_AUTHORIZED");
-  if (error.code === "INVALID_STATE") return new CreateWholesaleOrderError("INVALID_STATE");
-  return new CreateWholesaleOrderError("PERSISTENCE_FAILED");
-}
-
-function mapSalesDomainError(error: SalesDomainError): CreateWholesaleOrderError {
-  if (error.code === "INVALID_CURRENCY") return new CreateWholesaleOrderError("INVALID_CURRENCY");
-  if (error.code === "INVALID_QUANTITY") return new CreateWholesaleOrderError("INVALID_QUANTITY");
-  if (error.code === "INVALID_MANUAL_DISCOUNT") return new CreateWholesaleOrderError("INVALID_MANUAL_DISCOUNT");
-  if (error.code === "OVERPAYMENT_NOT_SUPPORTED") return new CreateWholesaleOrderError("OVERPAYMENT_NOT_SUPPORTED");
-  return new CreateWholesaleOrderError("INVALID_STATE");
+function mapCreateWholesaleOrderError(error: Error): CreateWholesaleOrderError {
+  if (error instanceof CreateWholesaleOrderError) return error;
+  return new CreateWholesaleOrderError(resolveCreateErrorCode(error), { cause: error });
 }
