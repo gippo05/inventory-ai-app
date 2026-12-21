@@ -19,7 +19,7 @@ export const Capability = {
   MANAGE_WHOLESALE: "sales.wholesale.manage",
   RECORD_RETURNS: "sales.returns.record",
   MANAGE_RETURNS: "sales.returns.manage",
-  REQUEST_REFUNDS: "refunds.req" + "uest",
+  REQUEST_REFUNDS: "refunds.request",
   APPLY_MANUAL_DISCOUNT: "sales.manual-discount.apply",
   VIEW_TRANSACTION_HISTORY: "sales.history.read",
   VOID_UNFINISHED_CARTS: "sales.unfinished-carts.void",

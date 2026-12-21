@@ -318,13 +318,17 @@ export class ReceiveStock {
         }),
       );
     } catch (error) {
-      if (error instanceof ReceiveStockError) throw error;
-      if (error instanceof TransactionCommitError) throw mapCommitError(error);
-      if (error instanceof InventoryRepositoryError) throw mapInventoryRepositoryError(error);
-      if (error instanceof CatalogRepositoryError) throw mapCatalogRepositoryError(error);
-      throw new ReceiveStockError("PERSISTENCE_FAILED", { cause: error });
+      throw toReceiveStockError(error);
     }
   }
+}
+
+function toReceiveStockError(cause: unknown): ReceiveStockError {
+  if (cause instanceof ReceiveStockError) return cause;
+  if (cause instanceof TransactionCommitError) return mapCommitError(cause);
+  if (cause instanceof InventoryRepositoryError) return mapInventoryRepositoryError(cause);
+  if (cause instanceof CatalogRepositoryError) return mapCatalogRepositoryError(cause);
+  return new ReceiveStockError("PERSISTENCE_FAILED", { cause });
 }
 
 function mapCommitError(error: TransactionCommitError): ReceiveStockError {

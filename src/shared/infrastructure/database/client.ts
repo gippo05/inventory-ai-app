@@ -94,8 +94,7 @@ export async function createVerifiedRuntimeDatabaseConnection(
         ('payments')
       ) as application_tables(table_name)
     `;
-    const direct = directPrivileges[0];
-    if (direct && Object.values(direct).some(Boolean)) {
+    if (hasDirectApplicationPrivileges(directPrivileges[0])) {
       throw new Error("APP_DATABASE_URL runtime login must not have direct application-table privileges");
     }
 
@@ -149,8 +148,7 @@ export async function createVerifiedRuntimeDatabaseConnection(
             and privilege.privilege_type <> 'CONNECT'
         ) as has_unsafe_database_acl
     `;
-    const dependency = unsafeDependencies[0];
-    if (dependency?.owns_database_object || dependency?.has_non_connect_acl || dependency?.has_unsafe_database_acl) {
+    if (hasUnsafeRuntimeDependencies(unsafeDependencies[0])) {
       throw new Error("APP_DATABASE_URL runtime login must not own objects or hold non-CONNECT database privileges");
     }
 
@@ -161,6 +159,26 @@ export async function createVerifiedRuntimeDatabaseConnection(
   } catch (error) {
     await connection.close();
     if (error instanceof Error && error.message.startsWith("APP_DATABASE_URL must use")) throw error;
-    throw new Error("APP_DATABASE_URL runtime role validation failed");
+    throw new Error("APP_DATABASE_URL runtime role validation failed", { cause: error });
   }
+}
+
+type DirectPrivilegeRow = Record<string, boolean | null>;
+
+function hasDirectApplicationPrivileges(direct: DirectPrivilegeRow | undefined): boolean {
+  return Boolean(direct && Object.values(direct).some(Boolean));
+}
+
+interface UnsafeDependencyRow {
+  readonly owns_database_object?: boolean;
+  readonly has_non_connect_acl?: boolean;
+  readonly has_unsafe_database_acl?: boolean;
+}
+
+function hasUnsafeRuntimeDependencies(dependency: UnsafeDependencyRow | undefined): boolean {
+  return Boolean(
+    dependency?.owns_database_object
+    || dependency?.has_non_connect_acl
+    || dependency?.has_unsafe_database_acl,
+  );
 }

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import {
   CatalogApplicationError,
+  type CatalogApplicationErrorCode,
   asBundleId,
   asProductId,
   createCatalogRequestRuntime,
@@ -61,16 +62,21 @@ function components(formData: FormData): readonly BundleComponentView[] {
   });
 }
 
+const CATALOG_FAILURE_MESSAGES = new Map<CatalogApplicationErrorCode, string>([
+  ["UNAUTHENTICATED", "Your session is no longer authenticated. Sign in and try again."],
+  ["NOT_AUTHORIZED", "Your current membership cannot perform this Catalog action."],
+  ["CONFLICT", "That SKU is already in use by a Product or Bundle."],
+  ["INVALID_REFERENCE", "A selected Product is unavailable for this Business."],
+  ["INVALID_STATE", "The Catalog item changed and can no longer be updated."],
+  ["NOT_FOUND", "The Catalog item was not found."],
+  ["VALIDATION_FAILED", "Review the Catalog values and try again."],
+]);
+
 function failure(error: unknown): CatalogMutationState {
   if (error instanceof CatalogFormError) return { status: "ERROR", message: error.message };
   if (error instanceof CatalogApplicationError) {
-    if (error.code === "UNAUTHENTICATED") return { status: "ERROR", message: "Your session is no longer authenticated. Sign in and try again." };
-    if (error.code === "NOT_AUTHORIZED") return { status: "ERROR", message: "Your current membership cannot perform this Catalog action." };
-    if (error.code === "CONFLICT") return { status: "ERROR", message: "That SKU is already in use by a Product or Bundle." };
-    if (error.code === "INVALID_REFERENCE") return { status: "ERROR", message: "A selected Product is unavailable for this Business." };
-    if (error.code === "INVALID_STATE") return { status: "ERROR", message: "The Catalog item changed and can no longer be updated." };
-    if (error.code === "NOT_FOUND") return { status: "ERROR", message: "The Catalog item was not found." };
-    if (error.code === "VALIDATION_FAILED") return { status: "ERROR", message: "Review the Catalog values and try again." };
+    const message = CATALOG_FAILURE_MESSAGES.get(error.code);
+    if (message) return { status: "ERROR", message };
   }
   return { status: "ERROR", message: "The Catalog action could not be completed. No partial change was kept." };
 }

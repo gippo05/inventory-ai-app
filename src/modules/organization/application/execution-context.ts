@@ -114,8 +114,6 @@ export class TransactionalExecutionContextResolver {
     if (!actorId) throw new ExecutionContextResolutionError("UNAUTHENTICATED");
     return this.transactions.withinActorTransaction(actorId, async (transaction) => {
       const repository = this.repositories.forTransaction(transaction);
-      // The request actor is captured after verified authentication; no
-      // command/body actor can replace it inside the transaction.
       return new ExecutionContextResolver(repository, { getActorId: async () => actorId }).resolve(request);
     });
   }

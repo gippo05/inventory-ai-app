@@ -3,7 +3,6 @@ import "server-only";
 import {
   createSalesRequestRuntime,
   DEFAULT_ORDER_PAGE_SIZE,
-  type OrderQueryFilters,
   type OrderQueryRequest,
 } from "../../modules/sales";
 import type { CatalogRequestSelection } from "../../modules/catalog";
@@ -55,14 +54,9 @@ function enumValue<T extends string>(value: string, allowed: readonly T[]): T | 
 function dateValue(value: string, endOfDay = false): Date | undefined | null {
   if (!value) return undefined;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const [year, month, day] = value.split("-").map(Number);
-  const result = new Date(`${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`);
+  const result = new Date(`${value}T${["00:00:00.000", "23:59:59.999"][Number(endOfDay)]}Z`);
   if (Number.isNaN(result.valueOf())) return null;
-  return result.getUTCFullYear() === year
-    && result.getUTCMonth() + 1 === month
-    && result.getUTCDate() === day
-    ? result
-    : null;
+  return result.toISOString().slice(0, 10) === value ? result : null;
 }
 
 function pageValue(value: string): number | null {
@@ -79,11 +73,12 @@ export function parseOrdersQuery(values: OrdersQueryParams): ParsedOrdersQuery {
   const fulfillmentStatus = enumValue(first(values.fulfillmentStatus), ["RESERVED", "FULFILLED", "CANCELLED"] as const);
   const paymentStatus = enumValue(first(values.paymentStatus), ["UNPAID", "PARTIALLY_PAID", "PAID"] as const);
   const paymentTerms = enumValue(first(values.paymentTerms), ["PAY_NOW", "COD", "CREDIT_AR"] as const);
-  if (channel === null || fulfillmentStatus === null || paymentStatus === null || paymentTerms === null) return { ok: false };
+  if ([channel, fulfillmentStatus, paymentStatus, paymentTerms].includes(null)) return { ok: false };
   const fromDate = dateValue(first(values.fromDate));
   const toDate = dateValue(first(values.toDate), true);
   const page = pageValue(first(values.page));
-  if (fromDate === null || toDate === null || page === null || (fromDate && toDate && fromDate > toDate)) return { ok: false };
+  if (fromDate === null || toDate === null || page === null) return { ok: false };
+  if (fromDate && toDate && fromDate > toDate) return { ok: false };
   return {
     ok: true,
     request: {

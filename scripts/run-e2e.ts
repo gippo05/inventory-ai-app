@@ -25,7 +25,7 @@ function localStatus(): Record<string, string> {
     const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
     if (!match) return [];
     const raw = match[2]?.trim() ?? "";
-    return [[match[1], raw.replace(/^"|"$/g, "")]];
+    return [[match[1], raw.replaceAll(/^"|"$/g, "")]];
   }));
 }
 
@@ -34,10 +34,10 @@ function runPlaywright(environment: NodeJS.ProcessEnv): Promise<number> {
   const args = process.platform === "win32"
     ? ["/d", "/s", "/c", "npx.cmd playwright test"]
     : ["playwright", "test"];
-  return new Promise((resolve, reject) => {
+  return new Promise((resolveExit, reject) => {
     const child = spawn(command, args, { cwd: process.cwd(), env: environment, stdio: "inherit" });
     child.once("error", reject);
-    child.once("exit", (code) => resolve(code ?? 1));
+    child.once("exit", (code) => resolveExit(code ?? 1));
   });
 }
 
@@ -57,7 +57,9 @@ async function availablePort(): Promise<number> {
   });
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise<void>((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  await new Promise<void>((resolveClose, reject) => {
+    server.close((error) => (error ? reject(error) : resolveClose()));
+  });
   if (!port) throw new Error("Could not allocate a local E2E port");
   return port;
 }
@@ -78,9 +80,9 @@ async function waitForApplication(application: ChildProcess, baseUrl: string) {
       const response = await fetch(`${baseUrl}/api/health`);
       if (response.ok) return;
     } catch {
-      // The server is still starting.
+      void 0;
     }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 500));
+    await new Promise((resolveWait) => { setTimeout(resolveWait, 500); });
   }
   throw new Error("E2E application server did not become ready within 60 seconds");
 }
@@ -90,7 +92,7 @@ async function stopApplication(application: ChildProcess | undefined) {
   application.kill("SIGTERM");
   await Promise.race([
     once(application, "exit"),
-    new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
+    new Promise((resolveWait) => { setTimeout(resolveWait, 5_000); }),
   ]);
   if (application.exitCode === null) application.kill("SIGKILL");
 }

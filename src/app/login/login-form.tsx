@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { Button, Input, Label, TextField } from "react-aria-components";
 
-// Server-rendered controls must remain disabled until their client handlers are ready.
 const subscribeToHydration = () => () => {};
 const getClientSnapshot = () => true;
 const getServerSnapshot = () => false;

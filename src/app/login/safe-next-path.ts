@@ -1,10 +1,17 @@
 const INTERNAL_ORIGIN = "https://inventory.invalid";
-const UNSAFE_PATH_CHARACTER = /[\\\u0000-\u001f\u007f]/;
+
+function containsUnsafePathCharacter(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code === 92 || code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 function hasUnsafeDecodedForm(value: string): boolean {
   let current = value;
   for (let depth = 0; depth < 3; depth += 1) {
-    if (UNSAFE_PATH_CHARACTER.test(current) || current.startsWith("//")) return true;
+    if (containsUnsafePathCharacter(current) || current.startsWith("//")) return true;
     try {
       const decoded = decodeURIComponent(current);
       if (decoded === current) return false;
@@ -13,7 +20,7 @@ function hasUnsafeDecodedForm(value: string): boolean {
       return true;
     }
   }
-  return UNSAFE_PATH_CHARACTER.test(current) || current.startsWith("//");
+  return containsUnsafePathCharacter(current) || current.startsWith("//");
 }
 
 export function safeNextPath(value: string | string[] | undefined): string {

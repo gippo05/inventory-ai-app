@@ -43,9 +43,11 @@ class OrdersInputError extends Error {
   }
 }
 
-function record(value: unknown): Record<string, unknown> {
+type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+type JsonRecord = { readonly [key: string]: JsonValue };
+function record(value: unknown): JsonRecord {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new OrdersInputError();
-  return value as Record<string, unknown>;
+  return value as JsonRecord;
 }
 
 function text(value: unknown): string {
@@ -106,10 +108,17 @@ function parseWholesaleCommand(payload: unknown): CreateWholesaleOrderCommand {
   const paymentTerms = text(candidate.paymentTerms);
   if (!idempotencyKey || idempotencyKey.length > 200) throw new OrdersInputError();
   if (!PAYMENT_TERMS.has(paymentTerms)) throw new OrdersInputError("INVALID_PAYMENT_TERMS");
-  if (!Array.isArray(candidate.lines) || candidate.lines.length === 0 || candidate.lines.length > 100) {
+  const lines = parseWholesaleLines(candidate);
+  const payments = parseWholesalePayments(candidate);
+  return { idempotencyKey, paymentTerms: paymentTerms as CreateWholesaleOrderCommand["paymentTerms"], lines, payments };
+}
+
+function parseWholesaleLines(candidate: JsonRecord): CreateWholesaleOrderCommand["lines"] {
+  const rawLines = candidate.lines;
+  if (!Array.isArray(rawLines) || rawLines.length === 0 || rawLines.length > 100) {
     throw new OrdersInputError("EMPTY_ORDER");
   }
-  const lines = candidate.lines.map((value) => {
+  return rawLines.map((value) => {
     const line = record(value);
     const rawTargetType = text(line.targetType);
     if (!TARGET_TYPES.has(rawTargetType)) throw new OrdersInputError("TARGET_NOT_FOUND");
@@ -123,9 +132,12 @@ function parseWholesaleCommand(payload: unknown): CreateWholesaleOrderCommand {
       manualDiscountPerUnit: rawDiscount === null || rawDiscount === undefined ? null : money(rawDiscount),
     } as CreateWholesaleOrderCommand["lines"][number];
   });
+}
 
-  if (!Array.isArray(candidate.payments) || candidate.payments.length > 1) throw new OrdersInputError("INVALID_STATE");
-  const payments = candidate.payments.map((value) => {
+function parseWholesalePayments(candidate: JsonRecord): readonly CreateWholesaleOrderPayment[] {
+  const rawPayments = candidate.payments;
+  if (!Array.isArray(rawPayments) || rawPayments.length > 1) throw new OrdersInputError("INVALID_STATE");
+  return rawPayments.map((value) => {
     const payment = record(value);
     const method = text(payment.method);
     if (!PAYMENT_METHODS.has(method)) throw new OrdersInputError("INVALID_PAYMENT_METHOD");
@@ -138,7 +150,6 @@ function parseWholesaleCommand(payload: unknown): CreateWholesaleOrderCommand {
       externalReference: externalReference || null,
     } as CreateWholesaleOrderPayment;
   });
-  return { idempotencyKey, paymentTerms: paymentTerms as CreateWholesaleOrderCommand["paymentTerms"], lines, payments };
 }
 
 function parseLifecyclePayload(payload: unknown): { readonly orderId: ReturnType<typeof asOrderId>; readonly idempotencyKey: string } {
@@ -212,7 +223,7 @@ export async function createWholesaleOrderAction(
       revalidatePath("/orders/new");
       revalidatePath("/inventory");
     } catch {
-      // The transaction has already committed; cache invalidation is best-effort.
+      void 0;
     }
     return { status: "SUCCESS", orderId: result.orderId, message: "Wholesale Order reserved. Review the Order detail for the next legal action." };
   } catch (error) {
@@ -221,7 +232,7 @@ export async function createWholesaleOrderAction(
     try {
       await runtime?.close();
     } catch {
-      // Cleanup must not replace the safe action result.
+      void 0;
     }
   }
 }
@@ -243,7 +254,7 @@ export async function fulfillWholesaleOrderAction(
       revalidatePath(`/orders/${command.orderId}`);
       revalidatePath("/inventory");
     } catch {
-      // Cache invalidation is best-effort after the committed transition.
+      void 0;
     }
     return { status: "SUCCESS", message: "Wholesale Order fulfilled and its reservation was consumed." };
   } catch (error) {
@@ -252,7 +263,7 @@ export async function fulfillWholesaleOrderAction(
     try {
       await runtime?.close();
     } catch {
-      // Cleanup must not replace the safe action result.
+      void 0;
     }
   }
 }
@@ -274,7 +285,7 @@ export async function cancelWholesaleOrderAction(
       revalidatePath(`/orders/${command.orderId}`);
       revalidatePath("/inventory");
     } catch {
-      // Cache invalidation is best-effort after the committed transition.
+      void 0;
     }
     return { status: "SUCCESS", message: "Wholesale Order cancelled and its reservation was released." };
   } catch (error) {
@@ -283,7 +294,7 @@ export async function cancelWholesaleOrderAction(
     try {
       await runtime?.close();
     } catch {
-      // Cleanup must not replace the safe action result.
+      void 0;
     }
   }
 }
@@ -304,7 +315,7 @@ export async function recordOrderPaymentAction(
       revalidatePath("/orders");
       revalidatePath(`/orders/${command.orderId}`);
     } catch {
-      // Cache invalidation is best-effort after the committed payment.
+      void 0;
     }
     return { status: "SUCCESS", message: `Payment recorded. Outstanding balance: ${formatOrderMoney(result.outstandingAmount.toSnapshot())}.` };
   } catch (error) {
@@ -313,7 +324,7 @@ export async function recordOrderPaymentAction(
     try {
       await runtime?.close();
     } catch {
-      // Cleanup must not replace the safe action result.
+      void 0;
     }
   }
 }

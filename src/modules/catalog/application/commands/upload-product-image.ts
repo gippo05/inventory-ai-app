@@ -132,8 +132,6 @@ export class UploadProductImage {
     }
     const actorId = executionContext.actorId;
 
-    // Deliberately outside the PostgreSQL transaction: decoding and resizing
-    // can be CPU-heavy and must never extend a Product row lock.
     const normalized = await this.normalizer.normalize(command.image);
     if (!normalized.ok) throw new ProductImageNormalizationError(normalized.error);
 
@@ -144,8 +142,6 @@ export class UploadProductImage {
     if (!keyResult.ok) throw new UploadProductImageError("INVALID_OBJECT_KEY");
     const objectKey = keyResult.value;
 
-    // Deliberately before the PostgreSQL transaction. The immutable key and
-    // put-if-absent contract make a failed DB mutation compensatable.
     const stored = await this.storage.putIfAbsent({
       key: objectKey,
       bytes: normalized.value.bytes,

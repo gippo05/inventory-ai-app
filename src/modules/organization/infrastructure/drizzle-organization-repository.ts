@@ -172,8 +172,6 @@ export class DrizzleOrganizationRepository implements OrganizationBootstrapRepos
   }
 
   private get db(): OrganizationDatabase {
-    // The opaque driver is the postgres TransactionSql created by the shared
-    // adapter. Wrapping it in Drizzle preserves the caller's transaction.
     return drizzle(this.transaction.driver as Sql, { schema: organizationSchema });
   }
 }

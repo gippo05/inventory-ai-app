@@ -119,7 +119,6 @@ export const stockReservations = pgTable("stock_reservations", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => ({
-  // The authoritative migration uses COALESCE so a null line reference still participates in identity uniqueness.
   sourceIdentityKey: uniqueIndex("stock_reservations_source_identity_key")
     .on(table.businessId, table.sourceNamespace, table.sourceReference, table.sourceLineReference),
   positionStatusIdx: index("stock_reservations_position_status_idx").on(table.inventoryPositionId, table.status),

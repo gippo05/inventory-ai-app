@@ -15,12 +15,12 @@ import type {
   ReturnableOrder,
 } from "../application/queries/return-queries";
 
+type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 type Row = Record<string, unknown>;
 const value = (row: Row, key: string) => String(row[key]);
 const nullable = (row: Row, key: string) => row[key] == null ? null : String(row[key]);
 const time = (row: Row, key: string) => row[key] == null ? null : new Date(String(row[key])).toISOString();
 
-/** Actor IDs are intentionally kept out of operational read models. */
 const actorLabel = (row: Row, key: string) => row[key] == null ? null : "Operator";
 
 function parseComponents(valueToParse: unknown): readonly HistoricalComponentView[] | null {
@@ -30,16 +30,19 @@ function parseComponents(valueToParse: unknown): readonly HistoricalComponentVie
     try { parsed = JSON.parse(parsed) as unknown; } catch { throw new Error("Invalid historical component snapshot"); }
   }
   if (!Array.isArray(parsed) || parsed.length === 0) throw new Error("Invalid historical component snapshot");
-  return parsed.map((component): HistoricalComponentView => {
-    if (!component || typeof component !== "object") throw new Error("Invalid historical component snapshot");
-    const entry = component as Row;
-    const productId = String(entry.productId ?? "");
-    const requiredQuantity = String(entry.requiredQuantity ?? "");
-    if (!productId || !/^\d+$/.test(requiredQuantity) || BigInt(requiredQuantity) <= BigInt(0)) {
-      throw new Error("Invalid historical component snapshot");
-    }
-    return { productId, requiredQuantity };
-  });
+  return parsed.map((component) => parseComponentEntry(component));
+}
+
+function parseComponentEntry(component: JsonValue): HistoricalComponentView {
+  if (!component || typeof component !== "object" || Array.isArray(component)) throw new Error("Invalid historical component snapshot");
+  // SAFETY: typeof check above guarantees a non-null, non-array object.
+  const entry = component as Row;
+  const productId = String(entry.productId ?? "");
+  const requiredQuantity = String(entry.requiredQuantity ?? "");
+  if (!productId || !/^\d+$/.test(requiredQuantity) || BigInt(requiredQuantity) <= BigInt(0)) {
+    throw new Error("Invalid historical component snapshot");
+  }
+  return { productId, requiredQuantity };
 }
 
 function historicalSource(row: Row): HistoricalBundleSource | null {

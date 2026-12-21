@@ -18,6 +18,7 @@ import type {
 import { parseCatalogSelection } from "../server/catalog-selection";
 import { createRequestSupabaseClient } from "../server/supabase";
 
+type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PAYMENT_METHODS = new Set(["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"]);
 const PRICE_TIERS = new Set(["RETAIL", "TECHNICIAN"]);
@@ -95,46 +96,49 @@ function parseCommand(payload: unknown): CompletePhysicalSaleCommand {
   if (!Array.isArray(rawLines) || rawLines.length === 0 || rawLines.length > 100) throw new PosInputError("EMPTY_SALE");
   if (!Array.isArray(rawPayments) || rawPayments.length === 0 || rawPayments.length > 20) throw new PosInputError("PAYMENT_REQUIRED");
 
-  const lines = rawLines.map((value) => {
-    const line = record(value);
-    const targetType = stringValue(line.targetType);
-    const rawTargetId = targetId(line.targetId);
-    const selectedPriceTier = stringValue(line.selectedPriceTier);
-    if (targetType !== "PRODUCT" && targetType !== "BUNDLE") throw new PosInputError("INVALID_STATE");
-    if (!PRICE_TIERS.has(selectedPriceTier)) throw new PosInputError("INVALID_STATE");
-    const expectedBaseUnitPrice = moneySnapshot(line.expectedBaseUnitPrice);
-    const rawDiscount = line.manualDiscountPerUnit;
-    const manualDiscountPerUnit = rawDiscount === null || rawDiscount === undefined
-      ? null
-      : moneySnapshot(rawDiscount);
-    if (manualDiscountPerUnit?.isNegative()) throw new PosInputError("INVALID_MANUAL_DISCOUNT");
-    return {
-      targetType,
-      targetId: targetType === "PRODUCT" ? asProductId(rawTargetId) : asBundleId(rawTargetId),
-      quantity: quantity(line.quantity),
-      selectedPriceTier,
-      expectedBaseUnitPrice,
-      manualDiscountPerUnit,
-    } as CompletePhysicalSaleCommand["lines"][number];
-  });
-
-  const payments = rawPayments.map((value) => {
-    const payment = record(value);
-    const method = stringValue(payment.method);
-    if (!PAYMENT_METHODS.has(method)) throw new PosInputError("INVALID_PAYMENT_METHOD");
-    const externalReferenceValue = payment.externalReference;
-    const externalReference = externalReferenceValue === null || externalReferenceValue === undefined
-      ? null
-      : stringValue(externalReferenceValue);
-    if (externalReference !== null && externalReference.length > 200) throw new PosInputError("INVALID_STATE");
-    return {
-      method,
-      amount: moneySnapshot(payment.amount),
-      externalReference: externalReference || null,
-    } as CompletePhysicalSaleCommand["payments"][number];
-  });
+  const lines = rawLines.map((value) => parseSaleLine(value));
+  const payments = rawPayments.map((value) => parseSalePayment(value));
 
   return { idempotencyKey, lines, payments };
+}
+
+function parseSaleLine(value: JsonValue): CompletePhysicalSaleCommand["lines"][number] {
+  const line = record(value);
+  const targetType = stringValue(line.targetType);
+  const rawTargetId = targetId(line.targetId);
+  const selectedPriceTier = stringValue(line.selectedPriceTier);
+  if (targetType !== "PRODUCT" && targetType !== "BUNDLE") throw new PosInputError("INVALID_STATE");
+  if (!PRICE_TIERS.has(selectedPriceTier)) throw new PosInputError("INVALID_STATE");
+  const expectedBaseUnitPrice = moneySnapshot(line.expectedBaseUnitPrice);
+  const rawDiscount = line.manualDiscountPerUnit;
+  const manualDiscountPerUnit = rawDiscount === null || rawDiscount === undefined
+    ? null
+    : moneySnapshot(rawDiscount);
+  if (manualDiscountPerUnit?.isNegative()) throw new PosInputError("INVALID_MANUAL_DISCOUNT");
+  return {
+    targetType,
+    targetId: targetType === "PRODUCT" ? asProductId(rawTargetId) : asBundleId(rawTargetId),
+    quantity: quantity(line.quantity),
+    selectedPriceTier,
+    expectedBaseUnitPrice,
+    manualDiscountPerUnit,
+  } as CompletePhysicalSaleCommand["lines"][number];
+}
+
+function parseSalePayment(value: JsonValue): CompletePhysicalSaleCommand["payments"][number] {
+  const payment = record(value);
+  const method = stringValue(payment.method);
+  if (!PAYMENT_METHODS.has(method)) throw new PosInputError("INVALID_PAYMENT_METHOD");
+  const externalReferenceValue = payment.externalReference;
+  const externalReference = externalReferenceValue === null || externalReferenceValue === undefined
+    ? null
+    : stringValue(externalReferenceValue);
+  if (externalReference !== null && externalReference.length > 200) throw new PosInputError("INVALID_STATE");
+  return {
+    method,
+    amount: moneySnapshot(payment.amount),
+    externalReference: externalReference || null,
+  } as CompletePhysicalSaleCommand["payments"][number];
 }
 
 function safeErrorCode(error: CompletePhysicalSaleError): PosCheckoutErrorCode {
@@ -207,7 +211,7 @@ export async function completePhysicalSaleAction(
     try {
       revalidatePath("/pos");
     } catch {
-      // CompletePhysicalSale has already committed. Cache invalidation is best-effort.
+      void 0;
     }
     return success;
   } catch (error) {
@@ -216,7 +220,7 @@ export async function completePhysicalSaleAction(
     try {
       await runtime?.close();
     } catch {
-      // Runtime cleanup must not override the already-safe action outcome.
+      void 0;
     }
   }
 }

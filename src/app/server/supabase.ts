@@ -15,9 +15,7 @@ export async function createRequestSupabaseClient() {
         try {
           for (const value of values) cookieStore.set(value.name, value.value, value.options);
         } catch {
-          // Server Components cannot always write refreshed cookies. Server
-          // Actions can, and Supabase middleware can be added when routing
-          // requires proactive refresh. Verification still uses getUser().
+          void 0;
         }
       },
     },
