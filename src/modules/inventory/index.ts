@@ -117,6 +117,7 @@ export {
 } from "./application/queries/inventory-queries";
 export {
   createInventoryRequestRuntime,
+  createInventoryRequestRuntimeFromSession,
   type InventoryRequestRuntime,
   type InventoryRequestSelection,
 } from "./infrastructure/inventory-request-runtime";

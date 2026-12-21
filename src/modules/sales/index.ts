@@ -1,5 +1,5 @@
 /** Public surface placeholder. Sales behavior begins in Sprint 3. */
-export {};
+
 export {
   SALES_CHANNELS,
   PAYMENT_TERMS,
@@ -221,6 +221,7 @@ export {
 } from "./application/ports/return-repository";
 export {
   createSalesRequestRuntime,
+  createSalesRequestRuntimeFromSession,
   type SalesRequestRuntime,
   type SalesRequestSelection,
 } from "./infrastructure/sales-request-runtime";

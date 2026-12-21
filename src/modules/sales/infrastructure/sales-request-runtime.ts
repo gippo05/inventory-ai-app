@@ -1,11 +1,8 @@
 import {
-  createDrizzleOrganizationRepositoryFactory,
-  createSupabaseAuthenticatedActorProvider,
-  createTransactionalExecutionContextResolver,
+  createVerifiedRequestSession,
+  type BorrowedRequestSession,
   type RequestBoundSupabaseClient,
 } from "../../organization";
-import { createVerifiedRuntimeDatabaseConnection } from "../../../shared/infrastructure/database/client";
-import { DrizzleTransactionManager } from "../../../shared/infrastructure/database/transaction-manager";
 import type { ExecutionContext } from "../../../shared/primitives/execution-context";
 import type { BusinessId, LocationId } from "../../../shared/primitives/identifiers";
 import {
@@ -63,119 +60,71 @@ export interface SalesRequestRuntime {
   close(): Promise<void>;
 }
 
+function salesOrderServices(
+  session: BorrowedRequestSession,
+  salesRepositories: DrizzleSalesRepositoryFactory,
+  salesQueryRepositories: DrizzleSalesQueryRepositoryFactory,
+  catalogReaders: TransactionBoundCatalogCommerceReaderFactory,
+  inventoryWriters: TransactionBoundInventoryCommerceWriterFactory,
+  wholesaleInventoryWriters: TransactionBoundWholesaleInventoryCommerceWriterFactory,
+): Pick<SalesRequestRuntime, "completePhysicalSale" | "createWholesaleOrder" | "fulfillWholesaleOrder" | "cancelWholesaleOrder" | "recordOrderPayment" | "orders"> {
+  const contexts = { getExecutionContext: session.getExecutionContext };
+  const transactions = session.transactions;
+  return {
+    completePhysicalSale: new CompletePhysicalSale(contexts, transactions, salesRepositories, catalogReaders, inventoryWriters),
+    createWholesaleOrder: new CreateWholesaleOrder(contexts, transactions, salesRepositories, catalogReaders, wholesaleInventoryWriters),
+    fulfillWholesaleOrder: new FulfillWholesaleOrder(contexts, transactions, salesRepositories, wholesaleInventoryWriters),
+    cancelWholesaleOrder: new CancelWholesaleOrder(contexts, transactions, salesRepositories, wholesaleInventoryWriters),
+    recordOrderPayment: new RecordOrderPayment(contexts, transactions, salesRepositories),
+    orders: new SalesOrderQueryService(contexts, transactions, salesQueryRepositories),
+  };
+}
+
+function salesReturnServices(
+  session: BorrowedRequestSession,
+  returnRepositories: DrizzleReturnRepositoryFactory,
+  returnQueryRepositories: DrizzleReturnQueryRepositoryFactory,
+  inventoryReturnWriters: TransactionBoundInventoryReturnWriterFactory,
+): Pick<SalesRequestRuntime, "createReturn" | "receiveReturn" | "inspectReturn" | "requestRefund" | "approveRefund" | "rejectRefund" | "returns"> {
+  const contexts = { getExecutionContext: session.getExecutionContext };
+  const transactions = session.transactions;
+  return {
+    createReturn: new CreateReturn(contexts, transactions, returnRepositories, inventoryReturnWriters),
+    receiveReturn: new ReceiveReturn(contexts, transactions, returnRepositories, inventoryReturnWriters),
+    inspectReturn: new InspectReturn(contexts, transactions, returnRepositories, inventoryReturnWriters),
+    requestRefund: new RequestRefund(contexts, transactions, returnRepositories, inventoryReturnWriters),
+    approveRefund: new ApproveRefund(contexts, transactions, returnRepositories, inventoryReturnWriters),
+    rejectRefund: new RejectRefund(contexts, transactions, returnRepositories, inventoryReturnWriters),
+    returns: new SalesReturnQueryService(contexts, transactions, returnQueryRepositories),
+  };
+}
+
+export function createSalesRequestRuntimeFromSession(session: BorrowedRequestSession): SalesRequestRuntime {
+  return {
+    ...salesOrderServices(
+      session,
+      new DrizzleSalesRepositoryFactory(),
+      new DrizzleSalesQueryRepositoryFactory(),
+      new TransactionBoundCatalogCommerceReaderFactory(new DrizzleCatalogRepositoryFactory()),
+      new TransactionBoundInventoryCommerceWriterFactory(new DrizzleInventoryRepositoryFactory()),
+      new TransactionBoundWholesaleInventoryCommerceWriterFactory(new DrizzleInventoryRepositoryFactory()),
+    ),
+    ...salesReturnServices(
+      session,
+      new DrizzleReturnRepositoryFactory(),
+      new DrizzleReturnQueryRepositoryFactory(),
+      new TransactionBoundInventoryReturnWriterFactory(new DrizzleInventoryRepositoryFactory()),
+    ),
+    getExecutionContext: session.getExecutionContext,
+    close: () => Promise.resolve(),
+  };
+}
+
 export async function createSalesRequestRuntime(
   supabase: RequestBoundSupabaseClient,
   selection: SalesRequestSelection,
 ): Promise<SalesRequestRuntime> {
-  const connection = await createVerifiedRuntimeDatabaseConnection();
-  const transactions = new DrizzleTransactionManager(connection);
-  const resolver = createTransactionalExecutionContextResolver(
-    createSupabaseAuthenticatedActorProvider(supabase),
-    transactions,
-    createDrizzleOrganizationRepositoryFactory(),
-  );
-  let contextPromise: Promise<ExecutionContext> | undefined;
-  const getExecutionContext = () => {
-    contextPromise ??= resolver.resolve(selection);
-    return contextPromise;
-  };
-  const catalogReaderFactory = new TransactionBoundCatalogCommerceReaderFactory(
-    new DrizzleCatalogRepositoryFactory(),
-  );
-  const inventoryWriterFactory = new TransactionBoundInventoryCommerceWriterFactory(
-    new DrizzleInventoryRepositoryFactory(),
-  );
-  const inventoryReturnWriterFactory = new TransactionBoundInventoryReturnWriterFactory(
-    new DrizzleInventoryRepositoryFactory(),
-  );
-  const wholesaleInventoryWriterFactory = new TransactionBoundWholesaleInventoryCommerceWriterFactory(
-    new DrizzleInventoryRepositoryFactory(),
-  );
-  const salesRepositoryFactory = new DrizzleSalesRepositoryFactory();
-  const salesQueryRepositoryFactory = new DrizzleSalesQueryRepositoryFactory();
-  const returnRepositoryFactory = new DrizzleReturnRepositoryFactory();
-  const returnQueryRepositoryFactory = new DrizzleReturnQueryRepositoryFactory();
-  const returnContextProvider = { getExecutionContext };
-
-  return {
-    completePhysicalSale: new CompletePhysicalSale(
-      { getExecutionContext },
-      transactions,
-      salesRepositoryFactory,
-      catalogReaderFactory,
-      inventoryWriterFactory,
-    ),
-    createWholesaleOrder: new CreateWholesaleOrder(
-      { getExecutionContext },
-      transactions,
-      salesRepositoryFactory,
-      catalogReaderFactory,
-      wholesaleInventoryWriterFactory,
-    ),
-    fulfillWholesaleOrder: new FulfillWholesaleOrder(
-      { getExecutionContext },
-      transactions,
-      salesRepositoryFactory,
-      wholesaleInventoryWriterFactory,
-    ),
-    cancelWholesaleOrder: new CancelWholesaleOrder(
-      { getExecutionContext },
-      transactions,
-      salesRepositoryFactory,
-      wholesaleInventoryWriterFactory,
-    ),
-    recordOrderPayment: new RecordOrderPayment(
-      { getExecutionContext },
-      transactions,
-      salesRepositoryFactory,
-    ),
-    orders: new SalesOrderQueryService(
-      { getExecutionContext },
-      transactions,
-      salesQueryRepositoryFactory,
-    ),
-    createReturn: new CreateReturn(
-      returnContextProvider,
-      transactions,
-      returnRepositoryFactory,
-      inventoryReturnWriterFactory,
-    ),
-    receiveReturn: new ReceiveReturn(
-      returnContextProvider,
-      transactions,
-      returnRepositoryFactory,
-      inventoryReturnWriterFactory,
-    ),
-    inspectReturn: new InspectReturn(
-      returnContextProvider,
-      transactions,
-      returnRepositoryFactory,
-      inventoryReturnWriterFactory,
-    ),
-    requestRefund: new RequestRefund(
-      returnContextProvider,
-      transactions,
-      returnRepositoryFactory,
-      inventoryReturnWriterFactory,
-    ),
-    approveRefund: new ApproveRefund(
-      returnContextProvider,
-      transactions,
-      returnRepositoryFactory,
-      inventoryReturnWriterFactory,
-    ),
-    rejectRefund: new RejectRefund(
-      returnContextProvider,
-      transactions,
-      returnRepositoryFactory,
-      inventoryReturnWriterFactory,
-    ),
-    returns: new SalesReturnQueryService(
-      returnContextProvider,
-      transactions,
-      returnQueryRepositoryFactory,
-    ),
-    getExecutionContext,
-    close: () => connection.close(),
-  };
+  const session = await createVerifiedRequestSession(supabase, selection);
+  const runtime = createSalesRequestRuntimeFromSession(session);
+  return { ...runtime, close: () => session.close() };
 }

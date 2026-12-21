@@ -89,6 +89,7 @@ export {
 } from "./infrastructure/drizzle-catalog-repository";
 export {
   createCatalogRequestRuntime,
+  createCatalogRequestRuntimeFromSession,
   type CatalogRequestRuntime,
   type CatalogRequestSelection,
 } from "./infrastructure/catalog-request-runtime";

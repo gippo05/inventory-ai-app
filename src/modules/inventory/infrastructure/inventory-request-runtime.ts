@@ -1,11 +1,8 @@
 import {
-  createDrizzleOrganizationRepositoryFactory,
-  createSupabaseAuthenticatedActorProvider,
-  createTransactionalExecutionContextResolver,
+  createVerifiedRequestSession,
+  type BorrowedRequestSession,
   type RequestBoundSupabaseClient,
 } from "../../organization";
-import { createVerifiedRuntimeDatabaseConnection } from "../../../shared/infrastructure/database/client";
-import { DrizzleTransactionManager } from "../../../shared/infrastructure/database/transaction-manager";
 import type { ExecutionContext } from "../../../shared/primitives/execution-context";
 import type { BusinessId, LocationId } from "../../../shared/primitives/identifiers";
 import { DrizzleCatalogRepositoryFactory } from "../../catalog";
@@ -34,71 +31,37 @@ export interface InventoryRequestRuntime {
   close(): Promise<void>;
 }
 
-/** Server-entry composition for the first authoritative Inventory command. */
+function inventoryServices(session: BorrowedRequestSession): Omit<InventoryRequestRuntime, "getExecutionContext" | "close"> {
+  const contexts: ReceiveStockExecutionContextProvider = {
+    getExecutionContext: session.getExecutionContext,
+  };
+  const inventoryRepositories = new DrizzleInventoryRepositoryFactory();
+  const catalogRepositories = new DrizzleCatalogRepositoryFactory();
+  return {
+    receiveStock: new ReceiveStock(contexts, session.transactions, inventoryRepositories, catalogRepositories),
+    adjustStock: new AdjustStock(contexts, session.transactions, inventoryRepositories, catalogRepositories),
+    reserveStock: new ReserveStock(contexts, session.transactions, inventoryRepositories, catalogRepositories),
+    reserveBundleStock: new ReserveBundleStock(contexts, session.transactions, inventoryRepositories, catalogRepositories),
+    releaseStock: new ReleaseStock(contexts, session.transactions, inventoryRepositories),
+    consumeStock: new ConsumeStock(contexts, session.transactions, inventoryRepositories),
+    queries: new InventoryQueryService(contexts, session.transactions, inventoryRepositories),
+    commerceWriterFactory: new TransactionBoundInventoryCommerceWriterFactory(inventoryRepositories),
+  };
+}
+
+export function createInventoryRequestRuntimeFromSession(session: BorrowedRequestSession): InventoryRequestRuntime {
+  return {
+    ...inventoryServices(session),
+    getExecutionContext: session.getExecutionContext,
+    close: () => Promise.resolve(),
+  };
+}
+
 export async function createInventoryRequestRuntime(
   supabase: RequestBoundSupabaseClient,
   selection: InventoryRequestSelection,
 ): Promise<InventoryRequestRuntime> {
-  const connection = await createVerifiedRuntimeDatabaseConnection();
-  const transactions = new DrizzleTransactionManager(connection);
-  const resolver = createTransactionalExecutionContextResolver(
-    createSupabaseAuthenticatedActorProvider(supabase),
-    transactions,
-    createDrizzleOrganizationRepositoryFactory(),
-  );
-
-  let contextPromise: Promise<ExecutionContext> | undefined;
-  const getExecutionContext = () => {
-    contextPromise ??= resolver.resolve(selection);
-    return contextPromise;
-  };
-  const contexts: ReceiveStockExecutionContextProvider = {
-    getExecutionContext: async () => getExecutionContext(),
-  };
-  const inventoryRepositories = new DrizzleInventoryRepositoryFactory();
-
-  return {
-    receiveStock: new ReceiveStock(
-      contexts,
-      transactions,
-      inventoryRepositories,
-      new DrizzleCatalogRepositoryFactory(),
-    ),
-    adjustStock: new AdjustStock(
-      contexts,
-      transactions,
-      inventoryRepositories,
-      new DrizzleCatalogRepositoryFactory(),
-    ),
-    reserveStock: new ReserveStock(
-      contexts,
-      transactions,
-      inventoryRepositories,
-      new DrizzleCatalogRepositoryFactory(),
-    ),
-    reserveBundleStock: new ReserveBundleStock(
-      contexts,
-      transactions,
-      inventoryRepositories,
-      new DrizzleCatalogRepositoryFactory(),
-    ),
-    releaseStock: new ReleaseStock(
-      contexts,
-      transactions,
-      inventoryRepositories,
-    ),
-    consumeStock: new ConsumeStock(
-      contexts,
-      transactions,
-      inventoryRepositories,
-    ),
-    queries: new InventoryQueryService(
-      contexts,
-      transactions,
-      inventoryRepositories,
-    ),
-    commerceWriterFactory: new TransactionBoundInventoryCommerceWriterFactory(inventoryRepositories),
-    getExecutionContext,
-    close: () => connection.close(),
-  };
+  const session = await createVerifiedRequestSession(supabase, selection);
+  const runtime = createInventoryRequestRuntimeFromSession(session);
+  return { ...runtime, close: () => session.close() };
 }

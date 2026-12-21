@@ -26,6 +26,16 @@ export {
   type RequestBoundSupabaseClient,
 } from "./infrastructure/supabase-authenticated-actor-provider";
 export {
+  composeVerifiedRequestSession,
+  createVerifiedRequestSession,
+  withVerifiedRequestSession,
+  type BorrowedRequestSession,
+  type VerifiedRequestSelection,
+  type VerifiedRequestSession,
+  type VerifiedRequestSessionFactory,
+  type VerifiedRequestSessionResources,
+} from "./infrastructure/verified-request-session";
+export {
   BootstrapBusiness,
   BootstrapBusinessUnauthenticatedError,
   BootstrapBusinessValidationError,

@@ -1,11 +1,8 @@
 import {
-  createDrizzleOrganizationRepositoryFactory,
-  createSupabaseAuthenticatedActorProvider,
-  createTransactionalExecutionContextResolver,
+  createVerifiedRequestSession,
+  type BorrowedRequestSession,
   type RequestBoundSupabaseClient,
 } from "../../organization";
-import { createVerifiedRuntimeDatabaseConnection } from "../../../shared/infrastructure/database/client";
-import { DrizzleTransactionManager } from "../../../shared/infrastructure/database/transaction-manager";
 import type { ExecutionContext } from "../../../shared/primitives/execution-context";
 import type { BusinessId, LocationId } from "../../../shared/primitives/identifiers";
 import { CatalogCommandService, CatalogQueryService, type CatalogExecutionContextProvider } from "../application/catalog-operations";
@@ -23,38 +20,24 @@ export interface CatalogRequestRuntime {
   close(): Promise<void>;
 }
 
-/**
- * Server-entry composition for one verified Supabase request. It keeps Next.js
- * and cookie concerns in `src/app`, while all reads and writes still flow
- * through actor-scoped application transactions over APP_DATABASE_URL.
- */
+export function createCatalogRequestRuntimeFromSession(session: BorrowedRequestSession): CatalogRequestRuntime {
+  const contexts: CatalogExecutionContextProvider = {
+    getExecutionContext: session.getExecutionContext,
+  };
+  const repositories = new DrizzleCatalogRepositoryFactory();
+  return {
+    commands: new CatalogCommandService(contexts, session.transactions, repositories),
+    queries: new CatalogQueryService(contexts, session.transactions, repositories),
+    getExecutionContext: session.getExecutionContext,
+    close: () => Promise.resolve(),
+  };
+}
+
 export async function createCatalogRequestRuntime(
   supabase: RequestBoundSupabaseClient,
   selection: CatalogRequestSelection,
 ): Promise<CatalogRequestRuntime> {
-  const connection = await createVerifiedRuntimeDatabaseConnection();
-  const transactions = new DrizzleTransactionManager(connection);
-  const organizationRepositories = createDrizzleOrganizationRepositoryFactory();
-  const resolver = createTransactionalExecutionContextResolver(
-    createSupabaseAuthenticatedActorProvider(supabase),
-    transactions,
-    organizationRepositories,
-  );
-
-  let contextPromise: Promise<ExecutionContext> | undefined;
-  const getExecutionContext = () => {
-    contextPromise ??= resolver.resolve(selection);
-    return contextPromise;
-  };
-  const contexts: CatalogExecutionContextProvider = {
-    getExecutionContext: async () => getExecutionContext(),
-  };
-  const repositories = new DrizzleCatalogRepositoryFactory();
-
-  return {
-    commands: new CatalogCommandService(contexts, transactions, repositories),
-    queries: new CatalogQueryService(contexts, transactions, repositories),
-    getExecutionContext,
-    close: () => connection.close(),
-  };
+  const session = await createVerifiedRequestSession(supabase, selection);
+  const runtime = createCatalogRequestRuntimeFromSession(session);
+  return { ...runtime, close: () => session.close() };
 }
