@@ -116,13 +116,62 @@ function DraftLines({
   readonly onRemove: (key: string) => void;
 }) {
   if (lines.length === 0) return <div className="wholesale-draft-empty"><span className="state-icon"><Icon name="orders" /></span><h3>No lines in this transient draft</h3><p>Add an active Product or Bundle from the lookup. Nothing is persisted until you confirm the order.</p></div>;
-  return <div className="wholesale-draft-lines">{lines.map((line) => { const available = safeBigInt(line.availableQuantity); const quantity = safeBigInt(line.quantity); const price = parseOrderMoneyInput(line.negotiatedBaseUnitPrice); const discount = parseOrderMoneyInput(line.discountPerUnit, true); const lineValid = /^[1-9]\d*$/.test(line.quantity) && quantity <= available && price.ok && discount.ok && (!discount.ok || !price.ok || minorUnits(discount.snapshot) <= minorUnits(price.snapshot)); return <article className={`wholesale-draft-line${lineValid ? "" : " has-warning"}`} key={line.key}><div className="wholesale-draft-line-heading"><div><ProductGlyph item={{ id: line.targetId, targetType: line.targetType, name: line.name, sku: line.sku, availableQuantity: line.availableQuantity, componentSummary: null, retailPrice: null, technicianPrice: null, acquisitionCost: null }} /><span><strong>{line.name}</strong><small className="mono">{line.sku} · {line.targetType}</small></span></div><Button className="icon-button" aria-label={`Remove ${line.name}`} type="button" onPress={() => onRemove(line.key)}><Icon name="x" /></Button></div><div className="wholesale-draft-fields"><TextField className="form-field" name={`quantity-${line.key}`} value={line.quantity} onChange={(value) => onChange(line.key, { quantity: value })}><Label>Quantity</Label><Input inputMode="numeric" /></TextField><TextField className="form-field" name={`price-${line.key}`} value={line.negotiatedBaseUnitPrice} onChange={(value) => onChange(line.key, { negotiatedBaseUnitPrice: value })}><Label>Negotiated PHP / unit</Label><Input inputMode="decimal" placeholder="Required" /></TextField><TextField className="form-field" name={`discount-${line.key}`} value={line.discountPerUnit} onChange={(value) => onChange(line.key, { discountPerUnit: value })}><Label>Fixed discount / unit</Label><Input inputMode="decimal" placeholder="0.00" /></TextField></div><div className="wholesale-quantity-stepper"><Button className="quantity-button" type="button" onPress={() => onChange(line.key, { quantity: quantityInput(line.quantity, BigInt(-1)) })} aria-label={`Decrease ${line.name} quantity`}>−</Button><span>{formatOrderQuantity(line.quantity)} / {formatOrderQuantity(line.availableQuantity)} Available</span><Button className="quantity-button" type="button" onPress={() => onChange(line.key, { quantity: quantityInput(line.quantity, BigInt(1)) })} isDisabled={quantity >= available} aria-label={`Increase ${line.name} quantity`}>+</Button></div>{!lineValid ? <p className="wholesale-line-warning">Enter a valid positive quantity within Available, a nonnegative PHP price, and a discount no greater than price.</p> : null}</article>; })}</div>;
+  return <div className="wholesale-draft-lines">{lines.map((line) => { const available = safeBigInt(line.availableQuantity); const quantity = safeBigInt(line.quantity); const price = parseOrderMoneyInput(line.negotiatedBaseUnitPrice); const discount = parseOrderMoneyInput(line.discountPerUnit, true); const lineValid = /^[1-9]\d*$/.test(line.quantity) && quantity <= available && price.ok && discount.ok && (!discount.ok || !price.ok || minorUnits(discount.snapshot) <= minorUnits(price.snapshot)); return <article className={`wholesale-draft-line${lineValid ? "" : " has-warning"}`} key={line.key}><div className="wholesale-draft-line-heading"><div><ProductGlyph item={{ id: line.targetId, targetType: line.targetType, name: line.name, sku: line.sku, availableQuantity: line.availableQuantity, componentSummary: null, retailPrice: null, technicianPrice: null, acquisitionCost: null }} /><span><strong>{line.name}</strong><small className="mono">{line.sku} · {line.targetType}</small></span></div><Button className="icon-button" aria-label={`Remove ${line.name}`} type="button" onPress={() => onRemove(line.key)}><Icon name="x" /></Button></div><div className="wholesale-draft-fields"><TextField className="form-field" name={`quantity-${line.key}`} value={line.quantity} onChange={(value) => onChange(line.key, { quantity: value })}><Label>Quantity</Label><Input inputMode="numeric" /></TextField><TextField className="form-field" name={`price-${line.key}`} value={line.negotiatedBaseUnitPrice} onChange={(value) => onChange(line.key, { negotiatedBaseUnitPrice: value })}><Label>Negotiated PHP / unit</Label><Input inputMode="decimal" placeholder="Required" /></TextField><TextField className="form-field" name={`discount-${line.key}`} value={line.discountPerUnit} onChange={(value) => onChange(line.key, { discountPerUnit: value })}><Label>Fixed discount / unit</Label><Input inputMode="decimal" placeholder="0.00" /></TextField></div><div className="wholesale-quantity-stepper"><Button className="quantity-button" type="button" onPress={() => onChange(line.key, { quantity: quantityInput(line.quantity, BigInt(-1)) })} aria-label={`Decrease ${line.name} quantity`}>−</Button><span>{formatOrderQuantity(line.quantity)} / {formatOrderQuantity(line.availableQuantity)} Available</span><Button className="quantity-button" type="button" onPress={() => onChange(line.key, { quantity: quantityInput(line.quantity, BigInt(1)) })} isDisabled={quantity >= available} aria-label={`Increase ${line.name} quantity`}>+</Button></div>{lineValid ? null : <p className="wholesale-line-warning">Enter a valid positive quantity within Available, a nonnegative PHP price, and a discount no greater than price.</p>}</article>; })}</div>;
 }
 
 function CreateFeedback({ state, onStartNewAttempt }: { readonly state: WholesaleCreateState; readonly onStartNewAttempt: () => void }) {
   if (state.status === "IDLE") return null;
   if (state.status === "SUCCESS") return <p className="form-message is-success" role="status">{state.message}</p>;
   return <p className="form-message is-error" role="alert">{state.message || wholesaleCreateErrorMessage(state.code)}{isIdempotencyConflict(state.code) ? <Button className="text-button" type="button" onPress={onStartNewAttempt}>Start new attempt</Button> : null}</p>;
+}
+
+interface WholesaleSubmitLine {
+  readonly targetType: OrderTargetType;
+  readonly targetId: string;
+  readonly quantity: string;
+  readonly negotiatedBaseUnitPrice: MoneySnapshot;
+  readonly manualDiscountPerUnit: MoneySnapshot | null;
+}
+
+interface WholesaleSubmitPayment {
+  readonly method: (typeof PAYMENT_METHODS)[number];
+  readonly amount: MoneySnapshot;
+  readonly externalReference: string | null;
+}
+
+interface WholesaleSubmitPayload {
+  readonly idempotencyKey: string;
+  readonly paymentTerms: (typeof PAYMENT_TERMS)[number];
+  readonly lines: readonly WholesaleSubmitLine[];
+  readonly payments: readonly WholesaleSubmitPayment[];
+}
+
+function draftLineIsReady(line: DraftLine): boolean {
+  const available = safeBigInt(line.availableQuantity);
+  const quantity = safeBigInt(line.quantity);
+  const price = parseOrderMoneyInput(line.negotiatedBaseUnitPrice);
+  const discount = parseOrderMoneyInput(line.discountPerUnit, true);
+  return quantity > BigInt(0) && quantity <= available && price.ok && discount.ok && minorUnits(discount.snapshot) <= minorUnits(price.snapshot);
+}
+
+function wholesalePaymentIsValid(paymentAmount: string, parsedPaymentAmount: ReturnType<typeof parseOrderMoneyInput>, paymentMinor: bigint, totalMinor: bigint, paymentTerms: (typeof PAYMENT_TERMS)[number]): boolean {
+  if (paymentAmount.trim() === "") return paymentTerms !== "PAY_NOW";
+  if (!parsedPaymentAmount.ok) return false;
+  if (paymentMinor <= BigInt(0) || paymentMinor > totalMinor) return false;
+  return paymentTerms !== "PAY_NOW" || paymentMinor === totalMinor;
+}
+
+function wholesaleCanSubmit(hasActions: boolean, canManageWholesale: boolean, idempotencyKey: string, draftValid: boolean, validPayment: boolean, paymentTerms: (typeof PAYMENT_TERMS)[number], paymentMinor: bigint, totalMinor: bigint): boolean {
+  return Boolean(hasActions && canManageWholesale && idempotencyKey && draftValid && validPayment && (paymentTerms !== "PAY_NOW" || paymentMinor === totalMinor));
+}
+
+function wholesaleSubmitPayload(idempotencyKey: string, paymentTerms: (typeof PAYMENT_TERMS)[number], lines: readonly DraftLine[], paymentAmount: string, paymentMethod: (typeof PAYMENT_METHODS)[number], parsedPaymentAmount: ReturnType<typeof parseOrderMoneyInput>, externalReference: string): WholesaleSubmitPayload {
+  return {
+    idempotencyKey,
+    paymentTerms,
+    lines: lines.map((line) => { const price = parseOrderMoneyInput(line.negotiatedBaseUnitPrice); const discount = parseOrderMoneyInput(line.discountPerUnit, true); return { targetType: line.targetType, targetId: line.targetId, quantity: line.quantity, negotiatedBaseUnitPrice: snapshotOrZero(price), manualDiscountPerUnit: discount.ok && minorUnits(discount.snapshot) > BigInt(0) ? discount.snapshot : null }; }),
+    payments: paymentAmount.trim() === "" ? [] : [{ method: paymentMethod, amount: snapshotOrZero(parsedPaymentAmount), externalReference: externalReference.trim() || null }],
+  };
 }
 
 export function WholesaleWorkspace({ viewModel, actions }: { readonly viewModel: WholesaleWorkspaceViewModel; readonly actions?: WholesaleWorkspaceActions }) {
@@ -143,7 +192,7 @@ export function WholesaleWorkspace({ viewModel, actions }: { readonly viewModel:
   const parsedPaymentAmount = parseOrderMoneyInput(paymentAmount, true);
   const paymentMinor = parsedPaymentAmount.ok ? minorUnits(parsedPaymentAmount.snapshot) : BigInt(-1);
   const totalMinor = minorUnits(preview.total);
-  const validPayment = paymentAmount.trim() === "" ? paymentTerms !== "PAY_NOW" : parsedPaymentAmount.ok && paymentMinor > BigInt(0) && paymentMinor <= totalMinor && (paymentTerms !== "PAY_NOW" || paymentMinor === totalMinor);
+  const validPayment = wholesalePaymentIsValid(paymentAmount, parsedPaymentAmount, paymentMinor, totalMinor, paymentTerms);
   useEffect(() => {
     if (paymentTerms === "PAY_NOW" && preview.valid) setPaymentAmount(moneyInput(preview.total.minorUnits));
     if (paymentTerms !== "PAY_NOW" && paymentAmount === moneyInput(preview.total.minorUnits)) setPaymentAmount("");
@@ -151,20 +200,9 @@ export function WholesaleWorkspace({ viewModel, actions }: { readonly viewModel:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paymentTerms, preview.total.minorUnits, preview.valid]);
 
-  const draftValid = preview.valid && lines.every((line) => {
-    const available = safeBigInt(line.availableQuantity);
-    const quantity = safeBigInt(line.quantity);
-    const price = parseOrderMoneyInput(line.negotiatedBaseUnitPrice);
-    const discount = parseOrderMoneyInput(line.discountPerUnit, true);
-    return quantity > BigInt(0) && quantity <= available && price.ok && discount.ok && minorUnits(discount.snapshot) <= minorUnits(price.snapshot);
-  });
-  const canSubmit = Boolean(actions && viewModel.actor.canManageWholesale && idempotencyKey && draftValid && validPayment && (paymentTerms !== "PAY_NOW" || paymentMinor === totalMinor));
-  const payload = {
-    idempotencyKey,
-    paymentTerms,
-    lines: lines.map((line) => { const price = parseOrderMoneyInput(line.negotiatedBaseUnitPrice); const discount = parseOrderMoneyInput(line.discountPerUnit, true); return { targetType: line.targetType, targetId: line.targetId, quantity: line.quantity, negotiatedBaseUnitPrice: snapshotOrZero(price), manualDiscountPerUnit: discount.ok && minorUnits(discount.snapshot) > BigInt(0) ? discount.snapshot : null }; }),
-    payments: paymentAmount.trim() === "" ? [] : [{ method: paymentMethod, amount: snapshotOrZero(parsedPaymentAmount), externalReference: externalReference.trim() || null }],
-  };
+  const draftValid = preview.valid && lines.every((line) => draftLineIsReady(line));
+  const canSubmit = wholesaleCanSubmit(Boolean(actions), viewModel.actor.canManageWholesale, idempotencyKey, draftValid, validPayment, paymentTerms, paymentMinor, totalMinor);
+  const payload = wholesaleSubmitPayload(idempotencyKey, paymentTerms, lines, paymentAmount, paymentMethod, parsedPaymentAmount, externalReference);
 
   function addItem(item: WholesaleSellableViewModel) {
     const key = identity(item.targetType, item.id);

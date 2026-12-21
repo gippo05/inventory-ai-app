@@ -57,6 +57,63 @@ const navigation: readonly NavigationGroup[] = [
   },
 ];
 
+type ShellActivePath = "catalog" | "inventory" | "orders" | "pos" | "returns";
+
+interface ShellSelection {
+  readonly businessId: string;
+  readonly locationId: string;
+}
+
+function scopedNavigationPath(label: string): string | undefined {
+  if (label === "Inventory") return "/inventory";
+  if (label === "Returns") return "/returns";
+  if (label === "Orders") return "/orders";
+  if (label === "POS") return "/pos";
+  return undefined;
+}
+
+function navigationActivePath(label: string): ShellActivePath | undefined {
+  if (label === "Products") return "catalog";
+  if (label === "Inventory") return "inventory";
+  if (label === "Orders") return "orders";
+  if (label === "Returns") return "returns";
+  if (label === "POS") return "pos";
+  return undefined;
+}
+
+function scopedNavigationHref(label: string, selection?: ShellSelection): string | undefined {
+  const path = scopedNavigationPath(label);
+  if (path && selection) return `${path}?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`;
+  return label === "Products" ? "/" : undefined;
+}
+
+function NavigationLink({ item, compact, selection, activePath }: {
+  readonly item: NavigationItem;
+  readonly compact: boolean;
+  readonly selection?: ShellSelection;
+  readonly activePath: ShellActivePath;
+}) {
+  const href = scopedNavigationHref(item.label, selection);
+  const isActive = navigationActivePath(item.label) === activePath;
+  const contents = <><Icon name={item.icon} /><span>{item.label}</span></>;
+  const className = `navigation-link${isActive ? " is-active" : ""}`;
+  return href ? (
+    <Link className={className} href={href} aria-current={isActive ? "page" : undefined} title={compact ? item.label : undefined}>
+      {contents}
+    </Link>
+  ) : (
+    <a
+      className={className}
+      href={`#${item.label.toLowerCase().replaceAll(" ", "-")}`}
+      aria-disabled="true"
+      onClick={(event) => event.preventDefault()}
+      title={compact ? item.label : undefined}
+    >
+      {contents}
+    </a>
+  );
+}
+
 function Navigation({
   role,
   compact = false,
@@ -65,8 +122,8 @@ function Navigation({
 }: {
   readonly role: ShellRole;
   readonly compact?: boolean;
-  readonly selection?: { readonly businessId: string; readonly locationId: string };
-  readonly activePath?: "catalog" | "inventory" | "orders" | "pos" | "returns";
+  readonly selection?: ShellSelection;
+  readonly activePath?: ShellActivePath;
 }) {
   return (
     <nav className="shell-navigation" aria-label="Primary navigation">
@@ -76,46 +133,9 @@ function Navigation({
         return (
           <div className="navigation-group" key={group.label}>
             <p className="navigation-label">{group.label}</p>
-            {items.map((item) => {
-              const contents = <><Icon name={item.icon} /><span>{item.label}</span></>;
-              const href = item.label === "Inventory" && selection
-                ? `/inventory?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`
-                : item.label === "Returns" && selection
-                  ? `/returns?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`
-                : item.label === "Orders" && selection
-                  ? `/orders?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`
-                : item.label === "POS" && selection
-                  ? `/pos?businessId=${encodeURIComponent(selection.businessId)}&locationId=${encodeURIComponent(selection.locationId)}`
-                : item.label === "Products" ? "/" : undefined;
-              const isActive = item.label === "Products"
-                ? activePath === "catalog"
-                : item.label === "Inventory"
-                  ? activePath === "inventory"
-                  : item.label === "Orders"
-                    ? activePath === "orders"
-                    : item.label === "Returns"
-                      ? activePath === "returns"
-                    : item.label === "POS"
-                      ? activePath === "pos"
-                      : false;
-              const className = `navigation-link${isActive ? " is-active" : ""}`;
-              return href ? (
-                <Link key={item.label} className={className} href={href} aria-current={isActive ? "page" : undefined} title={compact ? item.label : undefined}>
-                  {contents}
-                </Link>
-              ) : (
-                <a
-                  key={item.label}
-                  className={className}
-                  href={`#${item.label.toLowerCase().replaceAll(" ", "-")}`}
-                  aria-disabled="true"
-                  onClick={(event) => event.preventDefault()}
-                  title={compact ? item.label : undefined}
-                >
-                  {contents}
-                </a>
-              );
-            })}
+            {items.map((item) => (
+              <NavigationLink key={item.label} item={item} compact={compact} selection={selection} activePath={activePath} />
+            ))}
           </div>
         );
       })}

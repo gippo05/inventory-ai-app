@@ -267,117 +267,132 @@ export interface PosCheckoutErrorPresentation {
   readonly canRetrySameAttempt: boolean;
 }
 
-export function presentPosCheckoutError(code: PosCheckoutErrorCode): PosCheckoutErrorPresentation {
-  if (code === "PRICE_CHANGED") return {
-    title: "Price changed",
-    message: "A current item price changed while this sale was being prepared. The sale was not confirmed. Review the updated line price before trying again.",
-    refreshRecommended: true,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "PRICE_NOT_CONFIGURED") return {
-    title: "Price not configured",
-    message: "The selected price tier is not configured for one of the items. The sale was not confirmed.",
-    refreshRecommended: true,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "TARGET_NOT_FOUND" || code === "TARGET_INACTIVE") return {
-    title: "Item unavailable",
-    message: "An item in this sale is no longer active or available. The sale was not confirmed. Review or remove it from the cart.",
-    refreshRecommended: true,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "INSUFFICIENT_AVAILABLE") return {
-    title: "Available stock changed",
-    message: "Available stock changed before checkout. The sale was not confirmed. Review requested quantities against the latest Available values.",
-    refreshRecommended: true,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "MANUAL_DISCOUNT_NOT_AUTHORIZED") return {
-    title: "Discount not permitted",
-    message: "Your role cannot apply a manual line discount. The sale was not confirmed.",
-    refreshRecommended: false,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "INVALID_MANUAL_DISCOUNT") return {
-    title: "Review discount",
-    message: "Enter a nonnegative fixed PHP discount that does not exceed the selected base price. The sale was not confirmed.",
-    refreshRecommended: false,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "INSUFFICIENT_PAYMENT" || code === "PAYMENT_REQUIRED") return {
-    title: "Payment is incomplete",
-    message: "The applied payment did not cover the sale total. The sale was not confirmed.",
-    refreshRecommended: false,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "OVERPAYMENT_NOT_SUPPORTED") return {
-    title: "Payment amount is invalid",
-    message: "The applied payment must equal the current checkout total. The sale was not confirmed.",
-    refreshRecommended: false,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "IDEMPOTENCY_CONFLICT") return {
-    title: "Checkout attempt needs review",
-    message: "This checkout key was already used with different sale details. Start a new checkout attempt before trying again.",
-    refreshRecommended: false,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "NOT_AUTHORIZED") return {
-    title: "Permission required",
-    message: "Your current membership cannot complete this physical sale. The sale was not confirmed.",
-    refreshRecommended: false,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "INVALID_CURRENCY") return {
-    title: "Currency configuration error",
-    message: "The sale uses an unsupported currency configuration. The sale was not confirmed.",
-    refreshRecommended: false,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "INVALID_QUANTITY") return {
-    title: "Review quantity",
-    message: "Every line needs a positive whole quantity within the supported range. The sale was not confirmed.",
-    refreshRecommended: false,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "ZERO_TOTAL_SALE_UNSUPPORTED") return {
-    title: "Sale total must be positive",
-    message: "A zero-total physical sale is not supported in this checkout flow. The sale was not confirmed.",
-    refreshRecommended: false,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
-  if (code === "UNAUTHENTICATED") return {
+const ITEM_UNAVAILABLE: PosCheckoutErrorPresentation = {
+  title: "Item unavailable",
+  message: "An item in this sale is no longer active or available. The sale was not confirmed. Review or remove it from the cart.",
+  refreshRecommended: true,
+  requiresReview: true,
+  canRetrySameAttempt: false,
+};
+
+const PAYMENT_INCOMPLETE: PosCheckoutErrorPresentation = {
+  title: "Payment is incomplete",
+  message: "The applied payment did not cover the sale total. The sale was not confirmed.",
+  refreshRecommended: false,
+  requiresReview: true,
+  canRetrySameAttempt: false,
+};
+
+const SALE_UNCONFIRMED_DEFAULT: PosCheckoutErrorPresentation = {
+  title: "Sale was not confirmed",
+  message: "The sale could not be confirmed. Your cart is unchanged; review it before trying again.",
+  refreshRecommended: false,
+  requiresReview: true,
+  canRetrySameAttempt: false,
+};
+
+const POS_CHECKOUT_ERROR_PRESENTATIONS = {
+  UNAUTHENTICATED: {
     title: "Sign-in required",
     message: "Your session is no longer authenticated. Sign in and review the cart before trying again.",
     refreshRecommended: false,
     requiresReview: true,
     canRetrySameAttempt: false,
-  };
-  if (code === "PERSISTENCE_FAILED") return {
+  },
+  NOT_AUTHORIZED: {
+    title: "Permission required",
+    message: "Your current membership cannot complete this physical sale. The sale was not confirmed.",
+    refreshRecommended: false,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  INVALID_QUANTITY: {
+    title: "Review quantity",
+    message: "Every line needs a positive whole quantity within the supported range. The sale was not confirmed.",
+    refreshRecommended: false,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  INVALID_CURRENCY: {
+    title: "Currency configuration error",
+    message: "The sale uses an unsupported currency configuration. The sale was not confirmed.",
+    refreshRecommended: false,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  EMPTY_SALE: SALE_UNCONFIRMED_DEFAULT,
+  TARGET_NOT_FOUND: ITEM_UNAVAILABLE,
+  TARGET_INACTIVE: ITEM_UNAVAILABLE,
+  PRICE_NOT_CONFIGURED: {
+    title: "Price not configured",
+    message: "The selected price tier is not configured for one of the items. The sale was not confirmed.",
+    refreshRecommended: true,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  PRICE_CHANGED: {
+    title: "Price changed",
+    message: "A current item price changed while this sale was being prepared. The sale was not confirmed. Review the updated line price before trying again.",
+    refreshRecommended: true,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  MANUAL_DISCOUNT_NOT_AUTHORIZED: {
+    title: "Discount not permitted",
+    message: "Your role cannot apply a manual line discount. The sale was not confirmed.",
+    refreshRecommended: false,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  INVALID_MANUAL_DISCOUNT: {
+    title: "Review discount",
+    message: "Enter a nonnegative fixed PHP discount that does not exceed the selected base price. The sale was not confirmed.",
+    refreshRecommended: false,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  INVALID_PAYMENT_METHOD: SALE_UNCONFIRMED_DEFAULT,
+  PAYMENT_REQUIRED: PAYMENT_INCOMPLETE,
+  INSUFFICIENT_PAYMENT: PAYMENT_INCOMPLETE,
+  OVERPAYMENT_NOT_SUPPORTED: {
+    title: "Payment amount is invalid",
+    message: "The applied payment must equal the current checkout total. The sale was not confirmed.",
+    refreshRecommended: false,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  ZERO_TOTAL_SALE_UNSUPPORTED: {
+    title: "Sale total must be positive",
+    message: "A zero-total physical sale is not supported in this checkout flow. The sale was not confirmed.",
+    refreshRecommended: false,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  INSUFFICIENT_AVAILABLE: {
+    title: "Available stock changed",
+    message: "Available stock changed before checkout. The sale was not confirmed. Review requested quantities against the latest Available values.",
+    refreshRecommended: true,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  IDEMPOTENCY_CONFLICT: {
+    title: "Checkout attempt needs review",
+    message: "This checkout key was already used with different sale details. Start a new checkout attempt before trying again.",
+    refreshRecommended: false,
+    requiresReview: true,
+    canRetrySameAttempt: false,
+  },
+  INVALID_STATE: SALE_UNCONFIRMED_DEFAULT,
+  PERSISTENCE_FAILED: {
     title: "Sale was not confirmed",
     message: "The sale could not be confirmed. Your cart is unchanged; you can safely review it and try again.",
     refreshRecommended: false,
     requiresReview: false,
     canRetrySameAttempt: true,
-  };
-  return {
-    title: "Sale was not confirmed",
-    message: "The sale could not be confirmed. Your cart is unchanged; review it before trying again.",
-    refreshRecommended: false,
-    requiresReview: true,
-    canRetrySameAttempt: false,
-  };
+  },
+  UNKNOWN: SALE_UNCONFIRMED_DEFAULT,
+} satisfies Readonly<Record<PosCheckoutErrorCode, PosCheckoutErrorPresentation>>;
+
+export function presentPosCheckoutError(code: PosCheckoutErrorCode): PosCheckoutErrorPresentation {
+  return POS_CHECKOUT_ERROR_PRESENTATIONS[code] ?? SALE_UNCONFIRMED_DEFAULT;
 }

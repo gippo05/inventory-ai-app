@@ -8,7 +8,7 @@ import {
   useTable,
   type SortingState,
 } from "@tanstack/react-table";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Button,
   Dialog,
@@ -347,79 +347,140 @@ export function CatalogWorkspace({
       selection={viewModel.businessId && viewModel.locationId ? { businessId: viewModel.businessId, locationId: viewModel.locationId } : undefined}
       activePath="catalog"
     >
-      <header className="page-heading">
-        <div>
-          <p className="page-eyebrow">Catalog</p>
-          <h1>Products &amp; bundles</h1>
-          <p>Manage sellable identity, store pricing, images, and virtual bundle definitions.</p>
-        </div>
-        <div className="page-actions" aria-describedby="action-authority-note">
-          {viewModel.actions.canCreateBundle && actions ? <CreateBundleDialog action={actions.createBundle} products={componentProducts} /> : null}
-          {viewModel.actions.canCreateProduct && actions ? <CreateProductDialog action={actions.createProduct} /> : null}
-          <span id="action-authority-note" className="sr-only">Action visibility is not authorization. Server checks remain authoritative.</span>
-        </div>
-      </header>
+      <CatalogPageHeading viewModel={viewModel} actions={actions} componentProducts={componentProducts} />
 
-      <section className="catalog-summary" aria-label="Catalog summary">
-        <div><span>Catalog items</span><strong>{viewModel.items.length}</strong></div>
-        <div><span>Active</span><strong>{activeCount}</strong></div>
-        <div><span>Bundles</span><strong>{bundleCount}</strong></div>
-        <p><span className="summary-dot" />Catalog stores definitions only. Inventory quantities remain separate.</p>
-      </section>
+      <CatalogSummaryPanel viewModel={viewModel} activeCount={activeCount} bundleCount={bundleCount} />
 
-      {workspaceState === "LOADING" ? <LoadingState /> : null}
-      {workspaceState === "EMPTY" ? <EmptyState createProductAction={viewModel.actions.canCreateProduct ? actions?.createProduct : undefined} /> : null}
-      {workspaceState === "ERROR" ? <ErrorState message={viewModel.errorMessage ?? "Catalog data could not be loaded. Business state is unchanged."} onRetry={() => window.location.reload()} /> : null}
+      <CatalogStateViews workspaceState={workspaceState} viewModel={viewModel} actions={actions} />
       {workspaceState === "READY" ? (
-        <section className="catalog-surface" aria-labelledby="catalog-table-title">
-          <h2 id="catalog-table-title" className="sr-only">Catalog items</h2>
-          <div className="catalog-toolbar">
-            <TextField className="catalog-search" value={query} onChange={setQuery}>
-              <Label className="sr-only">Search catalog by product, bundle, or SKU</Label>
-              <Icon name="search" />
-              <Input ref={catalogSearchRef} placeholder="Search product, bundle, or SKU…" />
-              <kbd>/</kbd>
-            </TextField>
-            <Tabs className="catalog-kind-tabs" selectedKey={kindFilter} onSelectionChange={(key) => setKindFilter(key as CatalogKindFilter)}>
-              <TabList aria-label="Catalog item type">
-                <Tab id="ALL">All</Tab>
-                <Tab id="PRODUCT">Products</Tab>
-                <Tab id="BUNDLE">Bundles</Tab>
-              </TabList>
-              <TabPanel id="ALL" className="sr-only">All catalog items</TabPanel>
-              <TabPanel id="PRODUCT" className="sr-only">Products only</TabPanel>
-              <TabPanel id="BUNDLE" className="sr-only">Bundles only</TabPanel>
-            </Tabs>
-            <label className="status-filter">
-              <span>Status</span>
-              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as CatalogStatusFilter)}>
-                <option value="ALL">All statuses</option>
-                <option value="ACTIVE">Active</option>
-                <option value="INACTIVE">Inactive</option>
-                <option value="ARCHIVED">Archived</option>
-              </select>
-            </label>
-            <span className="result-count" aria-live="polite">{filteredItems.length} {filteredItems.length === 1 ? "item" : "items"}</span>
-          </div>
-          {filteredItems.length > 0 ? <><CatalogTable items={filteredItems} onSelect={setSelectedItem} /><MobileCatalogList items={filteredItems} onSelect={setSelectedItem} /></> : (
-            <div className="filtered-empty-state">
-              <Icon name="search" />
-              <h3>No matching catalog items</h3>
-              <p>Clear the search or change the item and status filters.</p>
-              <Button className="text-button" onPress={() => { setQuery(""); setKindFilter("ALL"); setStatusFilter("ALL"); }}>Clear filters</Button>
-            </div>
-          )}
-        </section>
+        <CatalogResultsPanel
+          query={query}
+          setQuery={setQuery}
+          kindFilter={kindFilter}
+          setKindFilter={setKindFilter}
+          statusFilter={statusFilter}
+          setStatusFilter={setStatusFilter}
+          filteredItems={filteredItems}
+          onSelect={setSelectedItem}
+          searchRef={catalogSearchRef}
+        />
       ) : null}
 
-      <DetailDrawer
-        item={selectedItem}
-        canArchive={viewModel.actions.canArchiveCatalogItem}
-        canManagePricing={viewModel.actions.canManagePricing}
-        archiveAction={selectedItem ? (selectedItem.kind === "PRODUCT" ? actions?.archiveProduct : actions?.archiveBundle) : undefined}
-        updatePricingAction={selectedItem ? (selectedItem.kind === "PRODUCT" ? actions?.updateProductPricing : actions?.updateBundlePricing) : undefined}
-        onOpenChange={(open) => { if (!open) setSelectedItem(null); }}
-      />
+      <CatalogDetail selectedItem={selectedItem} viewModel={viewModel} actions={actions} onOpenChange={(open) => { if (!open) setSelectedItem(null); }} />
     </AppShell>
+  );
+}
+
+function CatalogPageHeading({ viewModel, actions, componentProducts }: {
+  readonly viewModel: CatalogWorkspaceViewModel;
+  readonly actions?: CatalogWorkspaceActions;
+  readonly componentProducts: readonly CatalogItemListViewModel[];
+}) {
+  return (
+    <header className="page-heading">
+      <div>
+        <p className="page-eyebrow">Catalog</p>
+        <h1>Products &amp; bundles</h1>
+        <p>Manage sellable identity, store pricing, images, and virtual bundle definitions.</p>
+      </div>
+      <div className="page-actions" aria-describedby="action-authority-note">
+        {viewModel.actions.canCreateBundle && actions ? <CreateBundleDialog action={actions.createBundle} products={componentProducts} /> : null}
+        {viewModel.actions.canCreateProduct && actions ? <CreateProductDialog action={actions.createProduct} /> : null}
+        <span id="action-authority-note" className="sr-only">Action visibility is not authorization. Server checks remain authoritative.</span>
+      </div>
+    </header>
+  );
+}
+
+function CatalogSummaryPanel({ viewModel, activeCount, bundleCount }: {
+  readonly viewModel: CatalogWorkspaceViewModel;
+  readonly activeCount: number;
+  readonly bundleCount: number;
+}) {
+  return (
+    <section className="catalog-summary" aria-label="Catalog summary">
+      <div><span>Catalog items</span><strong>{viewModel.items.length}</strong></div>
+      <div><span>Active</span><strong>{activeCount}</strong></div>
+      <div><span>Bundles</span><strong>{bundleCount}</strong></div>
+      <p><span className="summary-dot" />Catalog stores definitions only. Inventory quantities remain separate.</p>
+    </section>
+  );
+}
+
+function CatalogStateViews({ workspaceState, viewModel, actions }: {
+  readonly workspaceState: CatalogWorkspaceState;
+  readonly viewModel: CatalogWorkspaceViewModel;
+  readonly actions?: CatalogWorkspaceActions;
+}) {
+  if (workspaceState === "LOADING") return <LoadingState />;
+  if (workspaceState === "EMPTY") return <EmptyState createProductAction={viewModel.actions.canCreateProduct ? actions?.createProduct : undefined} />;
+  if (workspaceState === "ERROR") return <ErrorState message={viewModel.errorMessage ?? "Catalog data could not be loaded. Business state is unchanged."} onRetry={() => window.location.reload()} />;
+  return null;
+}
+
+function CatalogResultsPanel({ query, setQuery, kindFilter, setKindFilter, statusFilter, setStatusFilter, filteredItems, onSelect, searchRef }: {
+  readonly query: string;
+  readonly setQuery: (value: string) => void;
+  readonly kindFilter: CatalogKindFilter;
+  readonly setKindFilter: (value: CatalogKindFilter) => void;
+  readonly statusFilter: CatalogStatusFilter;
+  readonly setStatusFilter: (value: CatalogStatusFilter) => void;
+  readonly filteredItems: readonly CatalogItemListViewModel[];
+  readonly onSelect: (item: CatalogItemListViewModel) => void;
+  readonly searchRef: RefObject<HTMLInputElement | null>;
+}) {
+  return (
+    <section className="catalog-surface" aria-labelledby="catalog-table-title">
+      <h2 id="catalog-table-title" className="sr-only">Catalog items</h2>
+      <div className="catalog-toolbar">
+        <TextField className="catalog-search" value={query} onChange={setQuery}>
+          <Label className="sr-only">Search catalog by product, bundle, or SKU</Label>
+          <Icon name="search" />
+          <Input ref={searchRef} placeholder="Search product, bundle, or SKU…" />
+          <kbd>/</kbd>
+        </TextField>
+        <Tabs className="catalog-kind-tabs" selectedKey={kindFilter} onSelectionChange={(key) => setKindFilter(key as CatalogKindFilter)}>
+          <TabList aria-label="Catalog item type">
+            <Tab id="ALL">All</Tab>
+            <Tab id="PRODUCT">Products</Tab>
+            <Tab id="BUNDLE">Bundles</Tab>
+          </TabList>
+          <TabPanel id="ALL" className="sr-only">All catalog items</TabPanel><TabPanel id="PRODUCT" className="sr-only">Products only</TabPanel><TabPanel id="BUNDLE" className="sr-only">Bundles only</TabPanel>
+        </Tabs>
+        <label className="status-filter">
+          <span>Status</span>
+          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as CatalogStatusFilter)}>
+            <option value="ALL">All statuses</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="ARCHIVED">Archived</option>
+          </select>
+        </label>
+        <span className="result-count" aria-live="polite">{filteredItems.length} {filteredItems.length === 1 ? "item" : "items"}</span>
+      </div>
+      {filteredItems.length > 0 ? <><CatalogTable items={filteredItems} onSelect={onSelect} /><MobileCatalogList items={filteredItems} onSelect={onSelect} /></> : (
+        <div className="filtered-empty-state">
+          <Icon name="search" />
+          <h3>No matching catalog items</h3>
+          <p>Clear the search or change the item and status filters.</p>
+          <Button className="text-button" onPress={() => { setQuery(""); setKindFilter("ALL"); setStatusFilter("ALL"); }}>Clear filters</Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CatalogDetail({ selectedItem, viewModel, actions, onOpenChange }: {
+  readonly selectedItem: CatalogItemListViewModel | null;
+  readonly viewModel: CatalogWorkspaceViewModel;
+  readonly actions?: CatalogWorkspaceActions;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <DetailDrawer
+      item={selectedItem}
+      canArchive={viewModel.actions.canArchiveCatalogItem}
+      canManagePricing={viewModel.actions.canManagePricing}
+      archiveAction={selectedItem ? (selectedItem.kind === "PRODUCT" ? actions?.archiveProduct : actions?.archiveBundle) : undefined}
+      updatePricingAction={selectedItem ? (selectedItem.kind === "PRODUCT" ? actions?.updateProductPricing : actions?.updateBundlePricing) : undefined}
+      onOpenChange={onOpenChange}
+    />
   );
 }

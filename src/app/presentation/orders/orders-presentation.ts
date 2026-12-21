@@ -161,26 +161,43 @@ export function minorUnits(value: MoneySnapshot | null | undefined): bigint {
   }
 }
 
-export function exactPreviewTotal(lines: readonly {
+interface PreviewLineInput {
   readonly quantity: string;
   readonly negotiatedBaseUnitPrice: string;
   readonly discountPerUnit: string;
-}[]): { readonly total: MoneySnapshot; readonly valid: boolean } {
+}
+
+interface PreviewTotal {
+  readonly total: MoneySnapshot;
+  readonly valid: boolean;
+}
+
+const WHOLE_UNIT_QUANTITY = /^[1-9]\d*$/u;
+const NON_NEGATIVE_MONEY = /^[0-9]+(?:\.[0-9]{1,2})?$/u;
+const REJECTED_PREVIEW: PreviewTotal = { total: { minorUnits: "0", currency: V1_OPERATING_CURRENCY }, valid: false };
+
+function previewLineMinorUnits(line: PreviewLineInput): bigint | null {
+  if (!WHOLE_UNIT_QUANTITY.test(line.quantity)) return null;
+  if (!NON_NEGATIVE_MONEY.test(line.negotiatedBaseUnitPrice)) return null;
+  if (line.discountPerUnit !== "" && !NON_NEGATIVE_MONEY.test(line.discountPerUnit)) return null;
+  const price = parseOrderMoneyInput(line.negotiatedBaseUnitPrice);
+  const discount = parseOrderMoneyInput(line.discountPerUnit, true);
+  if (!price.ok || !discount.ok) return null;
+  const priceMinor = minorUnits(price.snapshot);
+  const discountMinor = minorUnits(discount.snapshot);
+  if (discountMinor > priceMinor) return null;
+  const lineTotal = (priceMinor - discountMinor) * BigInt(line.quantity);
+  if (lineTotal < ZERO) return null;
+  return lineTotal;
+}
+
+export function exactPreviewTotal(lines: readonly PreviewLineInput[]): PreviewTotal {
   let total = ZERO;
   for (const line of lines) {
-    if (!/^[1-9]\d*$/.test(line.quantity) || !/^[0-9]+(?:\.[0-9]{1,2})?$/.test(line.negotiatedBaseUnitPrice) || (line.discountPerUnit !== "" && !/^[0-9]+(?:\.[0-9]{1,2})?$/.test(line.discountPerUnit))) {
-      return { total: { minorUnits: "0", currency: V1_OPERATING_CURRENCY }, valid: false };
-    }
-    const price = parseOrderMoneyInput(line.negotiatedBaseUnitPrice);
-    const discount = parseOrderMoneyInput(line.discountPerUnit, true);
-    if (!price.ok || !discount.ok) return { total: { minorUnits: "0", currency: V1_OPERATING_CURRENCY }, valid: false };
-    const quantity = BigInt(line.quantity);
-    const priceMinor = minorUnits(price.snapshot);
-    const discountMinor = minorUnits(discount.snapshot);
-    if (discountMinor > priceMinor) return { total: { minorUnits: "0", currency: V1_OPERATING_CURRENCY }, valid: false };
-    const lineTotal = (priceMinor - discountMinor) * quantity;
+    const lineTotal = previewLineMinorUnits(line);
+    if (lineTotal === null) return REJECTED_PREVIEW;
     total += lineTotal;
-    if (lineTotal < ZERO || total > MAX_SIGNED_64) return { total: { minorUnits: "0", currency: V1_OPERATING_CURRENCY }, valid: false };
+    if (total > MAX_SIGNED_64) return REJECTED_PREVIEW;
   }
   return { total: { minorUnits: total.toString(), currency: V1_OPERATING_CURRENCY }, valid: lines.length > 0 };
 }

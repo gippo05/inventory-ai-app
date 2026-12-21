@@ -1,10 +1,11 @@
 "use client";
 
-import { useActionState, useEffect, useMemo, useRef, useState } from "react";
+import { useActionState, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Input, Label, Tab, TabList, TabPanel, Tabs, TextField } from "react-aria-components";
 import { AppShell } from "../app-shell";
 import { Icon } from "../icons";
+import type { MoneySnapshot } from "../../../shared/primitives/money";
 import {
   POS_PAYMENT_METHODS,
   addPosCartItem,
@@ -15,6 +16,9 @@ import {
   formatPosMoney,
   formatPosQuantity,
   getPosCheckoutAttemptKey,
+  type CashChangeResult,
+  type PosCartPreview,
+  type PosLinePreview,
   paymentAmountForTotal,
   posPaymentMethodLabel,
   posPriceTierLabel,
@@ -116,7 +120,7 @@ function ResultRow({
       <div className="pos-result-identity">
         <div className="pos-result-title"><strong>{item.name}</strong><ItemKind targetType={item.targetType} /></div>
         <span className="mono">{item.sku}</span>
-        {item.componentCount !== undefined ? <small>{item.componentCount} component{item.componentCount === 1 ? "" : "s"} · derived availability</small> : null}
+        {item.componentCount === undefined ? null : <small>{item.componentCount} component{item.componentCount === 1 ? "" : "s"} · derived availability</small>}
       </div>
       <PricePair item={item} />
       <Availability item={item} />
@@ -224,7 +228,7 @@ function CheckoutSuccess({ result, onNewSale }: { readonly result: PosSaleResult
                 <div><strong>{item.name}</strong><span className="mono">{item.sku}</span></div>
                 <span>{formatPosQuantity(item.quantity)} × {posPriceTierLabel(item.selectedPriceTier)}</span>
                 <span className="pos-confirmed-line-total">{formatPosMoney(item.lineTotal)}</span>
-                {item.manualDiscountPerUnit.minorUnits !== "0" ? <small>Discount {formatPosMoney(item.manualDiscountPerUnit)} / unit · Final {formatPosMoney(item.finalUnitPrice)}</small> : null}
+                {item.manualDiscountPerUnit.minorUnits === "0" ? null : <small>Discount {formatPosMoney(item.manualDiscountPerUnit)} / unit · Final {formatPosMoney(item.finalUnitPrice)}</small>}
               </li>
             ))}
           </ul>
@@ -245,6 +249,66 @@ function linePreviewReason(reason: string): string {
 
 function cartLineLatestItem(viewModel: PosWorkspaceViewModel, line: PosCartLine): PosSellableViewModel | undefined {
   return viewModel.items.find((item) => typedPosLineIdentity(item.targetType, item.id) === line.key);
+}
+
+function posSearchHotkey(event: KeyboardEvent, searchRef: RefObject<HTMLInputElement | null>): void {
+  if (event.key === "/" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") {
+    event.preventDefault();
+    searchRef.current?.focus();
+  }
+}
+
+function posItemMatches(item: PosSellableViewModel, itemFilter: PosItemFilter, normalized: string): boolean {
+  if (itemFilter !== "ALL" && item.targetType !== itemFilter) return false;
+  if (!normalized) return true;
+  return item.name.toLocaleLowerCase().includes(normalized) || item.sku.toLocaleLowerCase().includes(normalized);
+}
+
+function posLineStockIssue(line: PosCartLine, currentItemsByKey: ReadonlyMap<string, PosSellableViewModel>): boolean {
+  const latest = currentItemsByKey.get(line.key);
+  if (!latest) return true;
+  return readQuantity(line.quantity) > readQuantity(latest.availableQuantity);
+}
+
+function buildPosCheckoutPayload(idempotencyKey: string | null, currentCart: readonly PosCartLine[], cartPreview: PosCartPreview, previewByKey: ReadonlyMap<string, PosLinePreview>, stockIssue: boolean, staleLineKeys: ReadonlySet<string>, paymentMethod: PosPaymentMethod, reference: string): PosCheckoutPayload | null {
+  if (!idempotencyKey || currentCart.length === 0 || !cartPreview.isValid || cartPreview.total.minorUnits === "0" || stockIssue || staleLineKeys.size > 0) return null;
+  const lines = currentCart.map((line) => {
+    const preview = previewByKey.get(line.key);
+    if (!preview || !preview.ok) return null;
+    return {
+      targetType: line.targetType,
+      targetId: line.targetId,
+      quantity: preview.quantity.toString(),
+      selectedPriceTier: line.selectedPriceTier,
+      expectedBaseUnitPrice: preview.baseUnitPrice,
+      manualDiscountPerUnit: preview.discountPerUnit.minorUnits === "0" ? null : preview.discountPerUnit,
+    };
+  });
+  if (lines.some((line) => line === null)) return null;
+  const amount = paymentAmountForTotal(cartPreview.total);
+  return {
+    idempotencyKey,
+    lines: lines as PosCheckoutPayload["lines"],
+    payments: [{ method: paymentMethod, amount, externalReference: paymentMethod === "CASH" ? null : reference.trim() || null }],
+  };
+}
+
+function posCheckoutBlockingMessage(cartPreview: PosCartPreview, stockIssue: boolean, staleLineKeys: ReadonlySet<string>, paymentMethod: PosPaymentMethod, cashChange: CashChangeResult): string | null {
+  return cartPreview.isValid
+    ? stockIssue
+      ? "Available stock changed. Review the requested quantities."
+      : staleLineKeys.size > 0
+        ? "Review current prices before completing the sale."
+        : cartPreview.total.minorUnits === "0"
+          ? "A physical sale must have a positive total."
+          : paymentMethod === "CASH" && cashChange.status === "MISSING"
+            ? "Enter cash tendered to calculate change."
+            : paymentMethod === "CASH" && cashChange.status === "INVALID"
+              ? "Enter a valid PHP cash amount."
+              : paymentMethod === "CASH" && cashChange.status === "INSUFFICIENT"
+                ? "Cash tendered is below the checkout total."
+                : null
+    : "Review the highlighted cart line values.";
 }
 
 export function PosWorkspace({
@@ -275,17 +339,17 @@ export function PosWorkspace({
     initialCheckoutState,
   );
 
+  function resetAttemptIdentity() {
+    setIdempotencyKey(getPosCheckoutAttemptKey(null, true));
+  }
+
+
   useEffect(() => {
     setIdempotencyKey((current) => getPosCheckoutAttemptKey(current));
   }, []);
 
   useEffect(() => {
-    const focusSearch = (event: KeyboardEvent) => {
-      if (event.key === "/" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") {
-        event.preventDefault();
-        searchRef.current?.focus();
-      }
-    };
+    const focusSearch = (event: KeyboardEvent) => posSearchHotkey(event, searchRef);
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, []);
@@ -325,65 +389,21 @@ export function PosWorkspace({
   const currentCart = useMemo(() => syncPosCartItems(cart, viewModel.items), [cart, viewModel.items]);
   const filteredItems = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
-    return viewModel.items.filter((item) => {
-      if (itemFilter !== "ALL" && item.targetType !== itemFilter) return false;
-      if (!normalized) return true;
-      return item.name.toLocaleLowerCase().includes(normalized) || item.sku.toLocaleLowerCase().includes(normalized);
-    });
+    return viewModel.items.filter((item) => posItemMatches(item, itemFilter, normalized));
   }, [itemFilter, query, viewModel.items]);
   const cartPreview = useMemo(() => calculatePosCartPreview(currentCart), [currentCart]);
   const previewByKey = useMemo(() => new Map(cartPreview.lines.map((line) => [line.lineKey, line])), [cartPreview.lines]);
   const currentItemsByKey = useMemo(() => new Map(viewModel.items.map((item) => [typedPosLineIdentity(item.targetType, item.id), item])), [viewModel.items]);
-  const stockIssue = currentCart.some((line) => {
-    const latest = currentItemsByKey.get(line.key);
-    if (!latest) return true;
-    return readQuantity(line.quantity) > readQuantity(latest.availableQuantity);
-  });
+  const stockIssue = currentCart.some((line) => posLineStockIssue(line, currentItemsByKey));
   const cashChange = calculateCashChange(cartPreview.total, cashTendered);
-  const checkoutPayload = useMemo<PosCheckoutPayload | null>(() => {
-    if (!idempotencyKey || currentCart.length === 0 || !cartPreview.isValid || cartPreview.total.minorUnits === "0" || stockIssue || staleLineKeys.size > 0) return null;
-    const lines = currentCart.map((line) => {
-      const preview = previewByKey.get(line.key);
-      if (!preview || !preview.ok) return null;
-      return {
-        targetType: line.targetType,
-        targetId: line.targetId,
-        quantity: preview.quantity.toString(),
-        selectedPriceTier: line.selectedPriceTier,
-        expectedBaseUnitPrice: preview.baseUnitPrice,
-        manualDiscountPerUnit: preview.discountPerUnit.minorUnits === "0" ? null : preview.discountPerUnit,
-      };
-    });
-    if (lines.some((line) => line === null)) return null;
-    const amount = paymentAmountForTotal(cartPreview.total);
-    return {
-      idempotencyKey,
-      lines: lines as PosCheckoutPayload["lines"],
-      payments: [{ method: paymentMethod, amount, externalReference: paymentMethod === "CASH" ? null : reference.trim() || null }],
-    };
-  }, [cartPreview, currentCart, idempotencyKey, paymentMethod, previewByKey, reference, staleLineKeys.size, stockIssue]);
+  const checkoutPayload = useMemo(
+    () => buildPosCheckoutPayload(idempotencyKey, currentCart, cartPreview, previewByKey, stockIssue, staleLineKeys, paymentMethod, reference),
+    [cartPreview, currentCart, idempotencyKey, paymentMethod, previewByKey, reference, staleLineKeys, stockIssue],
+  );
   const checkoutPayloadValue = checkoutPayload ? JSON.stringify(checkoutPayload) : "";
   const cashReady = paymentMethod !== "CASH" || cashChange.status === "READY";
   const checkoutBlocked = !checkoutPayload || !cashReady || isPending;
-  const firstBlockingMessage = !cartPreview.isValid
-    ? "Review the highlighted cart line values."
-    : stockIssue
-      ? "Available stock changed. Review the requested quantities."
-      : staleLineKeys.size > 0
-        ? "Review current prices before completing the sale."
-        : cartPreview.total.minorUnits === "0"
-          ? "A physical sale must have a positive total."
-          : paymentMethod === "CASH" && cashChange.status === "MISSING"
-            ? "Enter cash tendered to calculate change."
-            : paymentMethod === "CASH" && cashChange.status === "INVALID"
-              ? "Enter a valid PHP cash amount."
-              : paymentMethod === "CASH" && cashChange.status === "INSUFFICIENT"
-                ? "Cash tendered is below the checkout total."
-                : null;
-
-  function resetAttemptIdentity() {
-    setIdempotencyKey(getPosCheckoutAttemptKey(null, true));
-  }
+  const firstBlockingMessage = posCheckoutBlockingMessage(cartPreview, stockIssue, staleLineKeys, paymentMethod, cashChange);
 
   function markEdited() {
     if (requiresNewAttempt) {
@@ -467,6 +487,9 @@ export function PosWorkspace({
   if (viewModel.state === "ERROR") return <ErrorWorkspace viewModel={viewModel} />;
   if (viewModel.state === "EMPTY") return <EmptyWorkspace viewModel={viewModel} />;
 
+  return <PosReadyWorkspace viewModel={viewModel} success={success} newSale={newSale} filteredItems={filteredItems} query={query} setQuery={setQuery} itemFilter={itemFilter} setItemFilter={setItemFilter} currentCart={currentCart} addItem={addItem} searchRef={searchRef} formAction={formAction} checkoutPayloadValue={checkoutPayloadValue} clearCart={clearCart} previewByKey={previewByKey} staleLineKeys={staleLineKeys} removeItem={removeItem} updateTier={updateTier} updateQuantity={updateQuantity} markEdited={markEdited} setCart={setCart} reviewPrice={reviewPrice} paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} cashTendered={cashTendered} setCashTendered={setCashTendered} reference={reference} setReference={setReference} cashChange={cashChange} feedback={feedback} refreshingProjection={refreshingProjection} startNewAttempt={startNewAttempt} firstBlockingMessage={firstBlockingMessage} checkoutBlocked={checkoutBlocked} isPending={isPending} cartPreview={cartPreview} />;
+}
+function PosReadyWorkspace({ viewModel, success, newSale, filteredItems, query, setQuery, itemFilter, setItemFilter, currentCart, addItem, searchRef, formAction, checkoutPayloadValue, clearCart, previewByKey, staleLineKeys, removeItem, updateTier, updateQuantity, markEdited, setCart, reviewPrice, paymentMethod, setPaymentMethod, cashTendered, setCashTendered, reference, setReference, cashChange, feedback, refreshingProjection, startNewAttempt, firstBlockingMessage, checkoutBlocked, isPending, cartPreview }: { readonly viewModel: PosWorkspaceViewModel; readonly success: PosSaleResultViewModel | null; readonly newSale: () => void; readonly filteredItems: readonly PosSellableViewModel[]; readonly query: string; readonly setQuery: (value: string) => void; readonly itemFilter: PosItemFilter; readonly setItemFilter: (value: PosItemFilter) => void; readonly currentCart: readonly PosCartLine[]; readonly addItem: (item: PosSellableViewModel) => void; readonly searchRef: RefObject<HTMLInputElement | null>; readonly formAction: (formData: FormData) => void; readonly checkoutPayloadValue: string; readonly clearCart: () => void; readonly previewByKey: ReadonlyMap<string, PosLinePreview>; readonly staleLineKeys: ReadonlySet<string>; readonly removeItem: (key: string) => void; readonly updateTier: (key: string, tier: PosPriceTier) => void; readonly updateQuantity: (key: string, quantity: string) => void; readonly markEdited: () => void; readonly setCart: Dispatch<SetStateAction<readonly PosCartLine[]>>; readonly reviewPrice: (key: string) => void; readonly paymentMethod: PosPaymentMethod; readonly setPaymentMethod: (value: PosPaymentMethod) => void; readonly cashTendered: string; readonly setCashTendered: (value: string) => void; readonly reference: string; readonly setReference: (value: string) => void; readonly cashChange: CashChangeResult; readonly feedback: { readonly code: PosCheckoutErrorCode; readonly message: string } | null; readonly refreshingProjection: boolean; readonly startNewAttempt: () => void; readonly firstBlockingMessage: string | null; readonly checkoutBlocked: boolean; readonly isPending: boolean; readonly cartPreview: PosCartPreview }) {
   return (
     <AppShell actor={viewModel.actor} businessName={viewModel.businessName} selection={viewModel.selection} activePath="pos">
       <header className="page-heading pos-page-heading">
@@ -476,7 +499,17 @@ export function PosWorkspace({
 
       {success ? <CheckoutSuccess result={success} onNewSale={newSale} /> : (
         <div className="pos-workspace">
-          <section className="pos-surface pos-selection-panel" aria-labelledby="pos-selection-title">
+          <PosSelectionPanel filteredItems={filteredItems} query={query} setQuery={setQuery} itemFilter={itemFilter} setItemFilter={setItemFilter} currentCart={currentCart} addItem={addItem} searchRef={searchRef} />
+          <PosCartPanel viewModel={viewModel} formAction={formAction} checkoutPayloadValue={checkoutPayloadValue} currentCart={currentCart} clearCart={clearCart} previewByKey={previewByKey} staleLineKeys={staleLineKeys} removeItem={removeItem} updateTier={updateTier} updateQuantity={updateQuantity} markEdited={markEdited} setCart={setCart} reviewPrice={reviewPrice} paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} cashTendered={cashTendered} setCashTendered={setCashTendered} reference={reference} setReference={setReference} cashChange={cashChange} feedback={feedback} refreshingProjection={refreshingProjection} startNewAttempt={startNewAttempt} firstBlockingMessage={firstBlockingMessage} checkoutBlocked={checkoutBlocked} isPending={isPending} cartPreview={cartPreview} />
+        </div>
+      )}
+    </AppShell>
+  );
+}
+
+function PosSelectionPanel({ filteredItems, query, setQuery, itemFilter, setItemFilter, currentCart, addItem, searchRef }: { readonly filteredItems: readonly PosSellableViewModel[]; readonly query: string; readonly setQuery: (value: string) => void; readonly itemFilter: PosItemFilter; readonly setItemFilter: (value: PosItemFilter) => void; readonly currentCart: readonly PosCartLine[]; readonly addItem: (item: PosSellableViewModel) => void; readonly searchRef: RefObject<HTMLInputElement | null> }) {
+  return (
+    <section className="pos-surface pos-selection-panel" aria-labelledby="pos-selection-title">
             <div className="pos-section-heading pos-selection-heading"><div><p className="section-kicker">Sellable lookup</p><h2 id="pos-selection-title">Products &amp; bundles</h2></div><span className="pos-section-meta" aria-live="polite">{filteredItems.length} result{filteredItems.length === 1 ? "" : "s"}</span></div>
             <div className="pos-toolbar">
               <TextField className="pos-search" value={query} onChange={setQuery}>
@@ -495,16 +528,29 @@ export function PosWorkspace({
             <p className="pos-lookup-note"><Icon name="inventory" /> Available is the sellable stock signal. Bundle availability is derived from component Available quantities.</p>
             {filteredItems.length === 0 ? <ResultEmptyState query={query} /> : <ul className="pos-result-list" aria-label="POS product and bundle results">{filteredItems.map((item) => <ResultRow key={typedPosLineIdentity(item.targetType, item.id)} item={item} cartQuantity={currentCart.find((line) => line.key === typedPosLineIdentity(item.targetType, item.id))?.quantity} onAdd={() => addItem(item)} />)}</ul>}
           </section>
+  );
+}
 
-          <section className="pos-surface pos-cart-panel" aria-labelledby="pos-cart-title">
-            <form action={formAction}>
-              <input type="hidden" name="payload" value={checkoutPayloadValue} readOnly />
-              <div className="pos-section-heading pos-cart-heading"><div><p className="section-kicker">Temporary checkout</p><h2 id="pos-cart-title">Current sale</h2></div><div className="pos-cart-heading-actions"><span>{currentCart.length} line{currentCart.length === 1 ? "" : "s"}</span>{currentCart.length > 0 ? <Button className="text-button" onPress={clearCart} type="button">Clear cart</Button> : null}</div></div>
+function PosCartPanel({ viewModel, formAction, checkoutPayloadValue, currentCart, clearCart, previewByKey, staleLineKeys, removeItem, updateTier, updateQuantity, markEdited, setCart, reviewPrice, paymentMethod, setPaymentMethod, cashTendered, setCashTendered, reference, setReference, cashChange, feedback, refreshingProjection, startNewAttempt, firstBlockingMessage, checkoutBlocked, isPending, cartPreview }: { readonly viewModel: PosWorkspaceViewModel; readonly formAction: (formData: FormData) => void; readonly checkoutPayloadValue: string; readonly currentCart: readonly PosCartLine[]; readonly clearCart: () => void; readonly previewByKey: ReadonlyMap<string, PosLinePreview>; readonly staleLineKeys: ReadonlySet<string>; readonly removeItem: (key: string) => void; readonly updateTier: (key: string, tier: PosPriceTier) => void; readonly updateQuantity: (key: string, quantity: string) => void; readonly markEdited: () => void; readonly setCart: Dispatch<SetStateAction<readonly PosCartLine[]>>; readonly reviewPrice: (key: string) => void; readonly paymentMethod: PosPaymentMethod; readonly setPaymentMethod: (value: PosPaymentMethod) => void; readonly cashTendered: string; readonly setCashTendered: (value: string) => void; readonly reference: string; readonly setReference: (value: string) => void; readonly cashChange: CashChangeResult; readonly feedback: { readonly code: PosCheckoutErrorCode; readonly message: string } | null; readonly refreshingProjection: boolean; readonly startNewAttempt: () => void; readonly firstBlockingMessage: string | null; readonly checkoutBlocked: boolean; readonly isPending: boolean; readonly cartPreview: PosCartPreview }) {
+  return (
+    <section className="pos-surface pos-cart-panel" aria-labelledby="pos-cart-title">
+      <form action={formAction}>
+        <input type="hidden" name="payload" value={checkoutPayloadValue} readOnly />
+        <div className="pos-section-heading pos-cart-heading"><div><p className="section-kicker">Temporary checkout</p><h2 id="pos-cart-title">Current sale</h2></div><div className="pos-cart-heading-actions"><span>{currentCart.length} line{currentCart.length === 1 ? "" : "s"}</span>{currentCart.length > 0 ? <Button className="text-button" onPress={clearCart} type="button">Clear cart</Button> : null}</div></div>
 
-              {currentCart.length === 0 ? <div className="pos-cart-empty"><span className="state-icon"><Icon name="pos" /></span><h3>No items in this sale</h3><p>Select a Product or Bundle from the lookup. This cart is temporary and does not reserve stock.</p></div> : (
+        {currentCart.length === 0 ? <div className="pos-cart-empty"><span className="state-icon"><Icon name="pos" /></span><h3>No items in this sale</h3><p>Select a Product or Bundle from the lookup. This cart is temporary and does not reserve stock.</p></div> : (
                 <div className="pos-cart-lines">
-                  {currentCart.map((line) => {
-                    const preview = previewByKey.get(line.key);
+            {currentCart.map((line) => <PosCartLineRow key={line.key} viewModel={viewModel} line={line} preview={previewByKey.get(line.key)} staleLineKeys={staleLineKeys} removeItem={removeItem} updateTier={updateTier} updateQuantity={updateQuantity} markEdited={markEdited} setCart={setCart} reviewPrice={reviewPrice} />)}
+          </div>
+        )}
+
+        <PosPaymentPanel paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} cashTendered={cashTendered} setCashTendered={setCashTendered} reference={reference} setReference={setReference} cashChange={cashChange} feedback={feedback} refreshingProjection={refreshingProjection} startNewAttempt={startNewAttempt} firstBlockingMessage={firstBlockingMessage} checkoutBlocked={checkoutBlocked} isPending={isPending} cartPreview={cartPreview} markEdited={markEdited} />
+      </form>
+    </section>
+  );
+}
+
+function PosCartLineRow({ viewModel, line, preview, staleLineKeys, removeItem, updateTier, updateQuantity, markEdited, setCart, reviewPrice }: { readonly viewModel: PosWorkspaceViewModel; readonly line: PosCartLine; readonly preview: PosLinePreview | undefined; readonly staleLineKeys: ReadonlySet<string>; readonly removeItem: (key: string) => void; readonly updateTier: (key: string, tier: PosPriceTier) => void; readonly updateQuantity: (key: string, quantity: string) => void; readonly markEdited: () => void; readonly setCart: Dispatch<SetStateAction<readonly PosCartLine[]>>; readonly reviewPrice: (key: string) => void }) {
                     const latestItem = cartLineLatestItem(viewModel, line);
                     const itemForAvailability = latestItem ?? line.item;
                     const available = readQuantity(itemForAvailability.availableQuantity);
@@ -513,8 +559,8 @@ export function PosWorkspace({
                     const isOverAvailable = !isUnavailable && quantity > available;
                     const latestPrice = latestItem ? priceForTier(latestItem, line.selectedPriceTier) : null;
                     const isStale = staleLineKeys.has(line.key);
-                    return (
-                      <article className={`pos-cart-line${isStale || isUnavailable || isOverAvailable ? " has-warning" : ""}`} key={line.key}>
+  return (
+    <article className={`pos-cart-line${isStale || isUnavailable || isOverAvailable ? " has-warning" : ""}`} key={line.key}>
                         <div className="pos-cart-line-top"><ProductGlyph item={line.item} /><div className="pos-cart-line-identity"><strong>{line.item.name}</strong><span className="mono">{line.item.sku}</span></div><Button className="icon-button" onPress={() => removeItem(line.key)} aria-label={`Remove ${line.item.name} from sale`} type="button"><Icon name="x" /></Button></div>
                         <div className="pos-cart-line-controls">
                           <label className="pos-field pos-tier-field"><span>Price tier</span><select value={line.selectedPriceTier} onChange={(event) => updateTier(line.key, event.target.value as PosPriceTier)} aria-label={`${line.item.name} price tier`}>
@@ -524,32 +570,47 @@ export function PosWorkspace({
                           <div className="pos-quantity-field"><span>Quantity</span><div className="pos-quantity-control"><Button className="quantity-button" onPress={() => updateQuantity(line.key, quantity > BigInt(1) ? (quantity - BigInt(1)).toString() : line.quantity)} isDisabled={quantity <= BigInt(1)} aria-label={`Decrease ${line.item.name} quantity`} type="button">−</Button><input value={line.quantity} onChange={(event) => updateQuantity(line.key, event.target.value)} aria-label={`${line.item.name} quantity`} inputMode="numeric" /><Button className="quantity-button" onPress={() => updateQuantity(line.key, (quantity + BigInt(1)).toString())} isDisabled={quantity >= available} aria-label={`Increase ${line.item.name} quantity`} type="button">+</Button></div></div>
                         </div>
                         {viewModel.actor.canApplyManualDiscount ? <label className="pos-field pos-discount-field"><span>Discount per unit <small>Fixed PHP</small></span><input value={line.manualDiscountInput} onChange={(event) => { markEdited(); setCart((current) => current.map((candidate) => candidate.key === line.key ? { ...candidate, manualDiscountInput: event.target.value } : candidate)); }} placeholder="0.00" inputMode="decimal" aria-label={`${line.item.name} discount per unit`} /></label> : null}
+                        <PosCartLineWarnings line={line} quantity={quantity} available={available} isStale={isStale} isUnavailable={isUnavailable} isOverAvailable={isOverAvailable} preview={preview} latestPrice={latestPrice} reviewPrice={reviewPrice} />
+                      </article>
+  );
+}
+
+function PosCartLineWarnings({ line, quantity, available, isStale, isUnavailable, isOverAvailable, preview, latestPrice, reviewPrice }: { readonly line: PosCartLine; readonly quantity: bigint; readonly available: bigint; readonly isStale: boolean; readonly isUnavailable: boolean; readonly isOverAvailable: boolean; readonly preview: PosLinePreview | undefined; readonly latestPrice: MoneySnapshot | null; readonly reviewPrice: (key: string) => void }) {
+  return (
+    <>
                         {isStale ? <div className="pos-line-review" role="alert"><strong>Price changed</strong><span>{latestPrice ? `Current ${posPriceTierLabel(line.selectedPriceTier)} price: ${formatPosMoney(latestPrice)}` : "Current price is unavailable for this tier."}</span>{latestPrice ? <Button className="text-button" onPress={() => reviewPrice(line.key)} type="button">Review &amp; update line</Button> : null}</div> : null}
                         {isUnavailable ? <div className="pos-line-warning" role="alert">This item is no longer in the active POS projection. Remove it before completing the sale.</div> : null}
                         {isOverAvailable ? <div className="pos-line-warning" role="alert">Requested {formatPosQuantity(quantity)} · Available {formatPosQuantity(available)}. Adjust the quantity.</div> : null}
                         {preview && !preview.ok ? <div className="pos-line-warning" role="alert">{linePreviewReason(preview.reason)}</div> : null}
-                        {preview && preview.ok ? <div className="pos-cart-line-total"><span>{formatPosMoney(preview.finalUnitPrice)} each{preview.discountPerUnit.minorUnits !== "0" ? ` · ${formatPosMoney(preview.discountPerUnit)} discount` : ""}</span><strong>{formatPosMoney(preview.lineTotal)}</strong></div> : null}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
+                        {preview && preview.ok ? <div className="pos-cart-line-total"><span>{formatPosMoney(preview.finalUnitPrice)} each{preview.discountPerUnit.minorUnits === "0" ? "" : ` · ${formatPosMoney(preview.discountPerUnit)} discount`}</span><strong>{formatPosMoney(preview.lineTotal)}</strong></div> : null}
+    </>
+  );
+}
 
-              <div className="pos-payment-panel" aria-labelledby="pos-payment-title">
-                <div className="pos-section-heading"><div><p className="section-kicker">One applied payment</p><h3 id="pos-payment-title">Payment</h3></div><span className="pos-payment-term">PAY_NOW · Outstanding PHP 0</span></div>
+function PosPaymentPanel({ paymentMethod, setPaymentMethod, cashTendered, setCashTendered, reference, setReference, cashChange, feedback, refreshingProjection, startNewAttempt, firstBlockingMessage, checkoutBlocked, isPending, cartPreview, markEdited }: { readonly paymentMethod: PosPaymentMethod; readonly setPaymentMethod: (value: PosPaymentMethod) => void; readonly cashTendered: string; readonly setCashTendered: (value: string) => void; readonly reference: string; readonly setReference: (value: string) => void; readonly cashChange: CashChangeResult; readonly feedback: { readonly code: PosCheckoutErrorCode; readonly message: string } | null; readonly refreshingProjection: boolean; readonly startNewAttempt: () => void; readonly firstBlockingMessage: string | null; readonly checkoutBlocked: boolean; readonly isPending: boolean; readonly cartPreview: PosCartPreview; readonly markEdited: () => void }) {
+  return (
+    <div className="pos-payment-panel" aria-labelledby="pos-payment-title">
+      <div className="pos-section-heading"><div><p className="section-kicker">One applied payment</p><h3 id="pos-payment-title">Payment</h3></div><span className="pos-payment-term">PAY_NOW · Outstanding PHP 0</span></div>
                 <div className="pos-checkout-total"><span>Checkout total</span><strong>{formatPosMoney(cartPreview.total)}</strong></div>
                 <fieldset className="pos-payment-methods"><legend>Payment method</legend><div className="pos-payment-options">{POS_PAYMENT_METHODS.map((method) => <label key={method} className={paymentMethod === method ? "is-selected" : ""}><input type="radio" name="paymentMethod" value={method} checked={paymentMethod === method} onChange={() => { markEdited(); setPaymentMethod(method); }} /> <span>{posPaymentMethodLabel(method)}</span></label>)}</div></fieldset>
-                {paymentMethod === "CASH" ? <div className="pos-cash-row"><label className="pos-field"><span>Cash tendered</span><input value={cashTendered} onChange={(event) => { markEdited(); setCashTendered(event.target.value); }} placeholder="0.00" inputMode="decimal" aria-describedby="cash-help" /></label><div className="pos-change-preview" aria-live="polite"><span>Change</span><strong>{cashChange.status === "READY" ? formatPosMoney(cashChange.change) : "—"}</strong></div></div> : <label className="pos-field"><span>Reference <small>Optional</small></span><input value={reference} onChange={(event) => { markEdited(); setReference(event.target.value); }} placeholder="Receipt or transfer reference" maxLength={200} /></label>}
-                {paymentMethod === "CASH" ? <p id="cash-help" className="pos-payment-help">The applied Payment amount is the checkout total. Cash tendered and Change are temporary POS facts.</p> : <p className="pos-payment-help">The applied Payment amount equals the checkout total. No provider credentials or card details are collected.</p>}
-                {feedback ? <div className="pos-checkout-feedback" role="alert"><strong>{presentPosCheckoutError(feedback.code).title}</strong><p>{feedback.message}</p>{feedback.code === "IDEMPOTENCY_CONFLICT" ? <Button className="text-button" onPress={startNewAttempt} type="button">Start a new checkout attempt</Button> : null}{refreshingProjection ? <span className="pos-refresh-note">Refreshing current POS data…</span> : null}</div> : null}
-                {firstBlockingMessage ? <p className="pos-blocking-message" role="status">{firstBlockingMessage}</p> : null}
-                <Button className="primary-button pos-complete-button" type="submit" isDisabled={checkoutBlocked} isPending={isPending}><Icon name="check" />{isPending ? "Completing sale…" : "Complete sale"}</Button>
+      {paymentMethod === "CASH" ? <PosCashFields cashTendered={cashTendered} setCashTendered={setCashTendered} cashChange={cashChange} markEdited={markEdited} /> : <PosReferenceField reference={reference} setReference={setReference} markEdited={markEdited} />}
+      {paymentMethod === "CASH" ? <p id="cash-help" className="pos-payment-help">The applied Payment amount is the checkout total. Cash tendered and Change are temporary POS facts.</p> : <p className="pos-payment-help">The applied Payment amount equals the checkout total. No provider credentials or card details are collected.</p>}
+      {feedback ? <div className="pos-checkout-feedback" role="alert"><strong>{presentPosCheckoutError(feedback.code).title}</strong><p>{feedback.message}</p>{feedback.code === "IDEMPOTENCY_CONFLICT" ? <Button className="text-button" onPress={startNewAttempt} type="button">Start a new checkout attempt</Button> : null}{refreshingProjection ? <span className="pos-refresh-note">Refreshing current POS data…</span> : null}</div> : null}
+      {firstBlockingMessage ? <p className="pos-blocking-message" role="status">{firstBlockingMessage}</p> : null}
+      <Button className="primary-button pos-complete-button" type="submit" isDisabled={checkoutBlocked} isPending={isPending}><Icon name="check" />{isPending ? "Completing sale…" : "Complete sale"}</Button>
                 <p className="pos-submit-help">One Payment method is used for this checkout. Backend pricing, payment, stock, authorization, and idempotency checks remain authoritative.</p>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
-    </AppShell>
+    </div>
+  );
+}
+
+function PosCashFields({ cashTendered, setCashTendered, cashChange, markEdited }: { readonly cashTendered: string; readonly setCashTendered: (value: string) => void; readonly cashChange: CashChangeResult; readonly markEdited: () => void }) {
+  return (
+    <div className="pos-cash-row"><label className="pos-field"><span>Cash tendered</span><input value={cashTendered} onChange={(event) => { markEdited(); setCashTendered(event.target.value); }} placeholder="0.00" inputMode="decimal" aria-describedby="cash-help" /></label><div className="pos-change-preview" aria-live="polite"><span>Change</span><strong>{cashChange.status === "READY" ? formatPosMoney(cashChange.change) : "—"}</strong></div></div>
+  );
+}
+
+function PosReferenceField({ reference, setReference, markEdited }: { readonly reference: string; readonly setReference: (value: string) => void; readonly markEdited: () => void }) {
+  return (
+    <label className="pos-field"><span>Reference <small>Optional</small></span><input value={reference} onChange={(event) => { markEdited(); setReference(event.target.value); }} placeholder="Receipt or transfer reference" maxLength={200} /></label>
   );
 }
