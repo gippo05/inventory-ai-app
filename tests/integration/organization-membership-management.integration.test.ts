@@ -197,7 +197,7 @@ describe("Organization membership management application and RLS", () => {
         `insert into public.business_memberships (business_id, user_id, role)
          values ($1::uuid, $2::uuid, 'CASHIER')`,
         [foreignBusinessId, foreignCashierActor],
-      ).then(() => undefined));
+      ));
 
       runtimeRole = `membership_runtime_${randomUUID().replaceAll("-", "")}`;
       const password = randomUUID();
@@ -217,7 +217,7 @@ describe("Organization membership management application and RLS", () => {
         await admin.close();
         admin = undefined;
       }
-      throw new Error(`Membership integration setup failed: ${String(error)}`);
+      throw new Error(`Membership integration setup failed: ${String(error)}`, { cause: error });
     }
   });
 
@@ -326,17 +326,17 @@ describe("Organization membership management application and RLS", () => {
       `insert into public.business_memberships (business_id, user_id, role)
        values ($1::uuid, $2::uuid, 'CASHIER')`,
       [businessId, unusedActor],
-    ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+    ))).rejects.toThrow(/permission denied/i);
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
       `insert into public.business_memberships (business_id, user_id, role)
        values ($1::uuid, $2::uuid, 'OWNER')`,
       [businessId, unusedActor],
-    ).then(() => undefined))).rejects.toThrow(/OWNER membership is immutable/i);
+    ))).rejects.toThrow(/OWNER membership is immutable/i);
 
     await expect(asAuthenticated(ownerActor, (client) => client.unsafe(
       "delete from public.business_memberships where id = $1::uuid",
       [cashierMembershipId],
-    ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+    ))).rejects.toThrow(/permission denied/i);
 
     await expect(database().sql`
       update public.business_memberships set is_active = false where id = ${ownerMembershipId}::uuid
@@ -366,7 +366,7 @@ describe("Organization membership management application and RLS", () => {
     await expect(asInventoryActor(managerActor, (client) => client.unsafe(
       "update public.business_memberships set role = 'MANAGER' where id = $1::uuid",
       [cashierMembershipId],
-    ).then(() => undefined))).rejects.toThrow(/row-level security/i);
+    ))).rejects.toThrow(/row-level security/i);
 
     await asInventoryActor(foreignOwnerActor, async (client) => {
       const rows = await client.unsafe(

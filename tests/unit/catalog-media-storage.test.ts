@@ -11,10 +11,8 @@ import { describe, expect, it } from "vitest";
 import {
   createObjectKey,
   createSha256Hex,
-  type ObjectKey,
   type ObjectStorage,
   type PutObjectInput,
-  type Sha256Hex,
 } from "../../src/modules/catalog/application/ports/object-storage";
 import { SharpProductImageNormalizer } from "../../src/modules/catalog/infrastructure/media/sharp-product-image-normalizer";
 import {
@@ -90,7 +88,7 @@ describe("media identifiers", () => {
 describe("InMemoryObjectStorage", () => {
   it("satisfies the provider-neutral storage contract", async () => {
     const storage = new InMemoryObjectStorage();
-    await assertObjectStorageContract(storage);
+    await expect(assertObjectStorageContract(storage)).resolves.toBeUndefined();
   });
 
   it("copies incoming and outgoing bytes", async () => {
@@ -151,7 +149,7 @@ describe("CloudflareR2ObjectStorage", () => {
     expect(await storage.putIfAbsent(input)).toMatchObject({ ok: true });
     const command = client.commands[0];
     expect(command).toBeInstanceOf(PutObjectCommand);
-    if (!(command instanceof PutObjectCommand)) throw new Error("Expected PutObjectCommand");
+    if (!(command instanceof PutObjectCommand)) throw new TypeError("Expected PutObjectCommand");
     expect(command.input).toMatchObject({
       Bucket: "catalog-media",
       Key: objectKey,

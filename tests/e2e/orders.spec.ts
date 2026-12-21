@@ -51,6 +51,14 @@ function orderIdFromUrl(page: Page): string {
   return orderId;
 }
 
+async function fillProductLine(page: Page, price: string, discount = "") {
+  const line = await addProduct(page, "Wholesale Product");
+  await line.getByRole("textbox", { name: "Quantity" }).fill("1");
+  await line.getByRole("textbox", { name: "Negotiated PHP / unit" }).fill(price);
+  await line.getByRole("textbox", { name: "Fixed discount / unit" }).fill(discount);
+  return line;
+}
+
 test.describe("Sprint 3G Orders, Wholesale UI, and later Payment acceptance", () => {
   const ownerEmail = `orders-owner-${randomUUID()}@example.test`;
   const ownerPassword = `Orders-${randomUUID()}!`;
@@ -59,7 +67,6 @@ test.describe("Sprint 3G Orders, Wholesale UI, and later Payment acceptance", ()
   const businessId = asBusinessId(randomUUID());
   const locationId = asLocationId(randomUUID());
   const productId = randomUUID();
-  // Deliberately share a UUID across Product and Bundle namespaces.
   const bundleId = productId;
   const componentId = randomUUID();
   const ownerWorkspace = `/orders?businessId=${businessId}&locationId=${locationId}`;
@@ -114,14 +121,6 @@ test.describe("Sprint 3G Orders, Wholesale UI, and later Payment acceptance", ()
     await expect(bundle).toContainText("Available");
     if (expectedBundleAvailability) await expect(bundle.locator(".wholesale-available strong")).toHaveText(expectedBundleAvailability);
     await page.getByRole("tab", { name: "Products" }).click();
-  }
-
-  async function fillProductLine(page: Page, price: string, discount = "") {
-    const line = await addProduct(page, "Wholesale Product");
-    await line.getByRole("textbox", { name: "Quantity" }).fill("1");
-    await line.getByRole("textbox", { name: "Negotiated PHP / unit" }).fill(price);
-    await line.getByRole("textbox", { name: "Fixed discount / unit" }).fill(discount);
-    return line;
   }
 
   test.beforeAll(async () => {

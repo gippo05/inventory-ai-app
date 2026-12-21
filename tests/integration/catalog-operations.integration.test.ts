@@ -24,6 +24,10 @@ import {
 import { DrizzleTransactionManager } from "../../src/shared/infrastructure/database/transaction-manager";
 import type { TransactionSql } from "postgres";
 
+function contextProvider(context: ExecutionContext): CatalogExecutionContextProvider {
+  return { getExecutionContext: async () => context };
+}
+
 describe("Catalog command/query repository integration", () => {
   let admin: DatabaseConnection | undefined;
   let runtime: DatabaseConnection | undefined;
@@ -58,10 +62,6 @@ describe("Catalog command/query repository integration", () => {
       membershipId: asMembershipId(randomUUID()),
       role,
     };
-  }
-
-  function contextProvider(context: ExecutionContext): CatalogExecutionContextProvider {
-    return { getExecutionContext: async () => context };
   }
 
   function services(context: ExecutionContext) {
@@ -266,7 +266,7 @@ describe("Catalog command/query repository integration", () => {
       ["PRODUCT_RETAIL_PRICE", BigInt(250)],
       ["PRODUCT_TECHNICIAN_PRICE", BigInt(225)],
     ]);
-    expect(history.map((entry) => entry.revision)).toEqual([...history.map((entry) => entry.revision)].sort((a, b) => a < b ? -1 : 1));
+    expect(history.map((entry) => entry.revision)).toEqual(history.map((entry) => entry.revision).sort((a, b) => a < b ? -1 : 1));
 
     const archived = await owner.commands.archiveProduct(businessId, created.id);
     expect(archived).toMatchObject({ status: "INACTIVE" });
@@ -276,11 +276,11 @@ describe("Catalog command/query repository integration", () => {
     await expect(asAuthenticatedActor(ownerActor, (client) => client.unsafe(
       "update public.products set status = 'ACTIVE', archived_at = null where id = $1::uuid",
       [created.id],
-    ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+    ))).rejects.toThrow(/permission denied/i);
     await expect(asRuntimeActor(ownerActor, (client) => client.unsafe(
       "update public.products set status = 'ACTIVE', archived_at = null where id = $1::uuid",
       [created.id],
-    ).then(() => undefined))).rejects.toThrow(/Archived Catalog item is immutable/i);
+    ))).rejects.toThrow(/Archived Catalog item is immutable/i);
     const unchangedArchive = await database().sql`
       select status, archived_at, name from public.products where id = ${created.id}::uuid
     `;
@@ -332,7 +332,7 @@ describe("Catalog command/query repository integration", () => {
     const bundleHistory = await manager.queries.priceHistory(businessId, { kind: "BUNDLE", id: created.id });
     expect(bundleHistory.map((entry) => entry.money?.minorUnits ?? null)).toEqual([BigInt(500), null, BigInt(450)]);
     expect(bundleHistory.map((entry) => entry.revision)).toEqual(
-      [...bundleHistory.map((entry) => entry.revision)].sort((a, b) => a < b ? -1 : 1),
+      bundleHistory.map((entry) => entry.revision).sort((a, b) => a < b ? -1 : 1),
     );
 
     const archived = await manager.commands.archiveBundle(businessId, created.id);
@@ -343,7 +343,7 @@ describe("Catalog command/query repository integration", () => {
     await expect(asRuntimeActor(managerActor, (client) => client.unsafe(
       "update public.bundles set name = 'Direct mutation' where id = $1::uuid",
       [created.id],
-    ).then(() => undefined))).rejects.toThrow(/Archived Catalog item is immutable/i);
+    ))).rejects.toThrow(/Archived Catalog item is immutable/i);
     const unchangedBundle = await database().sql`
       select status, archived_at, name from public.bundles where id = ${created.id}::uuid
     `;
@@ -391,7 +391,7 @@ describe("Catalog command/query repository integration", () => {
     });
     const completedBeforeRelease = await Promise.race([
       mutation.then(() => true, () => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 150)),
+      new Promise<boolean>((resolve) => { setTimeout(() => { resolve(false); }, 150); }),
     ]);
     expect(completedBeforeRelease).toBe(false);
 
@@ -454,7 +454,7 @@ describe("Catalog command/query repository integration", () => {
     );
     const completedBeforeRelease = await Promise.race([
       replacement.then(() => true, () => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 150)),
+      new Promise<boolean>((resolve) => { setTimeout(() => { resolve(false); }, 150); }),
     ]);
     expect(completedBeforeRelease).toBe(false);
 

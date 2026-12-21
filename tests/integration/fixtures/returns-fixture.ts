@@ -121,11 +121,7 @@ export class ReturnsFixture {
 
   async close() {
     await this.runtime?.close();
-    for (const business of this.businesses.reverse()) {
-      // These append-only/lifecycle guards intentionally reject application
-      // deletes. Disable only the four Return guards inside this fixture-owned
-      // cleanup transaction, remove rows for this exact Business, and restore
-      // the guards before the tenant root is deleted.
+    for (const business of this.businesses.toReversed()) {
       await this.admin.sql.begin(async (tx) => {
         await tx.unsafe("alter table public.returns disable trigger returns_guard");
         await tx.unsafe("alter table public.return_items disable trigger return_items_guard");

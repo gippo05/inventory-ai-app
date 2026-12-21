@@ -84,7 +84,8 @@ describe("POS presentation behavior", () => {
       finalUnitPrice: price(1224),
       lineTotal: price(3672),
     });
-    if (preview.ok) expect(formatPosMoney(preview.lineTotal)).toBe("PHP 36.72");
+    if (!preview.ok) throw new Error("Expected ok preview");
+    expect(formatPosMoney(preview.lineTotal)).toBe("PHP 36.72");
   });
 
   it("calculates cash tender and change without sending tender as payment", () => {

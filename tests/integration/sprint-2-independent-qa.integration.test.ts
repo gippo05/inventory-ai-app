@@ -527,7 +527,7 @@ describe("Sprint 2 independent adversarial PostgreSQL QA", () => {
     const api = services();
     await api.receive.execute(receive(productA, "qa-bundle-deadlock-a", BigInt(5)));
     await api.receive.execute(receive(productB, "qa-bundle-deadlock-b", BigInt(5)));
-    const timeout = new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("bundle deadlock timeout")), 5_000));
+    const timeout = new Promise<never>((_resolve, reject) => { setTimeout(() => { reject(new Error("bundle deadlock timeout")); }, 5_000); });
     await Promise.race([
       Promise.all([
         api.reserveBundle.execute(reserveBundle(bundleX, "qa-bundle-x", "qa-bundle-x")),

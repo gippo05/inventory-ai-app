@@ -54,7 +54,6 @@ test.describe("Sprint 3E Physical Store POS acceptance", () => {
   const businessId = asBusinessId(randomUUID());
   const locationId = asLocationId(randomUUID());
   const retailProductId = randomUUID();
-  // Deliberately share a UUID across the Product and Bundle namespaces.
   const bundleId = retailProductId;
   const technicianProductId = randomUUID();
   const discountProductId = randomUUID();
@@ -339,7 +338,7 @@ test.describe("Sprint 3E Physical Store POS acceptance", () => {
     await resultRow(page, "POS Double Submit Product").getByRole("button", { name: "Add POS Double Submit Product to sale" }).click();
     await page.getByLabel("Cash tendered").fill("70");
     await page.route("**/pos*", async (route) => {
-      if (route.request().method() === "POST") await new Promise<void>((resolve) => setTimeout(resolve, 750));
+      if (route.request().method() === "POST") await new Promise<void>((resolve) => { setTimeout(resolve, 750); });
       await route.continue();
     });
     const before = await countOrdersForProduct(doubleSubmitProductId);
