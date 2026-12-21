@@ -6,7 +6,7 @@ import {
   SalesDomainError,
   sumOrderItems,
 } from "../../src/modules/sales";
-import { Money } from "../../src/shared/primitives/money";
+import { Money, MoneyOutOfRangeError } from "../../src/shared/primitives/money";
 
 const php = (minor: number | string) => Money.fromMinorUnits(BigInt(minor), "PHP");
 
@@ -96,7 +96,7 @@ describe("Sales domain", () => {
       selectedPriceTier: "RETAIL",
       baseUnitPrice: php("9223372036854775807"),
       unitCostSnapshot: null,
-    })).toThrow();
+    })).toThrow(MoneyOutOfRangeError);
 
     expect(() => calculateOrderItemSnapshot({
       targetType: "PRODUCT",

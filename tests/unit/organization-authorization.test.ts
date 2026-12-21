@@ -164,11 +164,11 @@ describe("trusted execution context resolution", () => {
   });
 });
 
-describe("request-bound Supabase actor provider", () => {
-  function client(getUser: () => Promise<unknown>): RequestBoundSupabaseClient {
-    return { auth: { getUser } } as unknown as RequestBoundSupabaseClient;
-  }
+function client(getUser: () => Promise<unknown>): RequestBoundSupabaseClient {
+  return { auth: { getUser } } as unknown as RequestBoundSupabaseClient;
+}
 
+describe("request-bound Supabase actor provider", () => {
   it("returns the authenticated user id", async () => {
     const provider = new SupabaseAuthenticatedActorProvider(
       client(async () => ({ data: { user: { id: actorId } }, error: null })),

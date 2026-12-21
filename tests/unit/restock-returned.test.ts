@@ -7,7 +7,7 @@ import {
 } from "../../src/modules/inventory";
 import { asProductId } from "../../src/modules/catalog";
 import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
-import type { TransactionContext } from "../../src/shared/primitives/transaction";
+import type { TransactionContext, TransactionQuery } from "../../src/shared/primitives/transaction";
 
 const a = asProductId("11111111-1111-1111-1111-111111111111");
 const b = asProductId("22222222-2222-2222-2222-222222222222");
@@ -53,14 +53,16 @@ function setup() {
   const lockOrder: string[] = [];
   const movements: AppendStockMovementInput[] = [];
   const repository: InventoryRepository = {
-    claimIdempotency: vi.fn(), completeIdempotency: vi.fn(), appendOutboxEvent: vi.fn(),
-    lockOrCreatePosition: vi.fn(async (state) => {
+    claimIdempotency: vi.fn<InventoryRepository["claimIdempotency"]>(),
+    completeIdempotency: vi.fn<InventoryRepository["completeIdempotency"]>(),
+    appendOutboxEvent: vi.fn<InventoryRepository["appendOutboxEvent"]>(),
+    lockOrCreatePosition: vi.fn<InventoryRepository["lockOrCreatePosition"]>(async (state) => {
       lockOrder.push(state.productId);
       return { id: asInventoryPositionId("77777777-7777-7777-7777-777777777777"),
         state: { ...state, onHandQuantity: BigInt(10), reservedQuantity: BigInt(3) } };
     }),
-    savePosition: vi.fn(async () => {}),
-    appendStockMovement: vi.fn(async (input) => {
+    savePosition: vi.fn<InventoryRepository["savePosition"]>(async () => {}),
+    appendStockMovement: vi.fn<InventoryRepository["appendStockMovement"]>(async (input) => {
       movements.push(input);
       return asStockMovementId("88888888-8888-8888-8888-888888888888");
     }),
@@ -79,7 +81,7 @@ describe("transaction-bound Return restock", () => {
     const transaction: TransactionContext = {
       kind: "transaction",
       driver: {},
-      query: vi.fn(async () => [{
+      query: vi.fn<TransactionQuery["query"]>(async () => [{
         id: "88888888-8888-8888-8888-888888888888",
         inventory_position_id: "77777777-7777-7777-7777-777777777777",
         business_id: businessId,

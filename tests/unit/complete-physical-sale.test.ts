@@ -62,6 +62,7 @@ class FakeTransaction implements TransactionContext {
   }
 }
 
+const assertCompletedRecordId = (recordId: string): void => expect(recordId).toBe("66666666-6666-6666-6666-666666666666");
 class FakeSalesRepository implements SalesRepository {
   private committed: { fingerprint: string; outcome: unknown } | null = null;
   orders: SalesOrderInsert[] = [];
@@ -84,8 +85,7 @@ class FakeSalesRepository implements SalesRepository {
   }
 
   async completeIdempotency(recordId: string, outcome: unknown): Promise<void> {
-    expect(recordId).toBe("66666666-6666-6666-6666-666666666666");
-    this.committed = { fingerprint: this.pendingFingerprint!, outcome };
+    assertCompletedRecordId(recordId); this.committed = { fingerprint: this.pendingFingerprint!, outcome };
   }
 
   async createOrder(input: SalesOrderInsert): Promise<void> {
@@ -126,8 +126,8 @@ class FakeSalesRepository implements SalesRepository {
 class FakeInventoryWriter implements InventoryCommerceWriter {
   demands: readonly { readonly productId: string; readonly quantity: bigint }[] = [];
 
-  async fulfillAvailable(command: { readonly demands: readonly { readonly productId: string; readonly quantity: bigint }[] }) {
-    this.demands = command.demands;
+  async fulfillAvailable(fulfillmentCommand: { readonly demands: readonly { readonly productId: string; readonly quantity: bigint }[] }) {
+    this.demands = fulfillmentCommand.demands;
     return [];
   }
 }

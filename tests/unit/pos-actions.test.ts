@@ -13,12 +13,22 @@ const mocks = vi.hoisted(() => {
 
   return {
     CompletePhysicalSaleError: TestCompletePhysicalSaleError,
-    createRequestSupabaseClient: vi.fn(),
-    createSalesRequestRuntime: vi.fn(),
-    parseCatalogSelection: vi.fn(),
-    revalidatePath: vi.fn(),
+    createRequestSupabaseClient: vi.fn<() => Promise<Record<string, never>>>(),
+    createSalesRequestRuntime: vi.fn<(supabase: RequestBoundSupabaseClient, selection: SalesRequestSelection) => Promise<ActionRuntime>>(),
+    parseCatalogSelection: vi.fn<(values: { readonly businessId: string; readonly locationId: string }) => {
+      readonly ok: true;
+      readonly selection: { readonly businessId: string; readonly locationId: string };
+    }>(),
+    revalidatePath: vi.fn<(originalPath: string, type?: "layout" | "page") => undefined>(),
   };
 });
+
+interface ActionRuntime {
+  readonly completePhysicalSale: {
+    readonly execute: (command: CompletePhysicalSaleCommand) => Promise<ReturnType<typeof successfulSale>>;
+  };
+  readonly close: () => Promise<void>;
+}
 
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("../../src/app/server/supabase", () => ({ createRequestSupabaseClient: mocks.createRequestSupabaseClient }));
@@ -29,6 +39,8 @@ vi.mock("../../src/modules/sales", () => ({
 }));
 
 import { completePhysicalSaleAction } from "../../src/app/actions/pos-actions";
+import type { RequestBoundSupabaseClient } from "../../src/modules/organization";
+import type { CompletePhysicalSaleCommand, SalesRequestSelection } from "../../src/modules/sales";
 import { asBusinessId, asLocationId } from "../../src/shared/primitives/identifiers";
 import { Money, V1_OPERATING_CURRENCY } from "../../src/shared/primitives/money";
 
@@ -86,8 +98,10 @@ function successfulSale() {
 
 function configureRuntime(options: { readonly error?: unknown } = {}) {
   const runtime = {
-    completePhysicalSale: { execute: vi.fn() },
-    close: vi.fn().mockResolvedValue(undefined),
+    completePhysicalSale: {
+      execute: vi.fn<(command: CompletePhysicalSaleCommand) => Promise<ReturnType<typeof successfulSale>>>(),
+    },
+    close: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
   };
   if (options.error) runtime.completePhysicalSale.execute.mockRejectedValue(options.error);
   else runtime.completePhysicalSale.execute.mockResolvedValue(successfulSale());
@@ -104,7 +118,7 @@ describe("POS action confirmed-outcome boundary", () => {
     vi.clearAllMocks();
     mocks.createRequestSupabaseClient.mockResolvedValue({});
     mocks.parseCatalogSelection.mockImplementation((input: { readonly businessId: string; readonly locationId: string }) => ({ ok: true, selection: input }));
-    mocks.revalidatePath.mockImplementation(() => undefined);
+    mocks.revalidatePath.mockImplementation(() => {});
   });
 
   it("keeps SUCCESS when cache revalidation fails after the sale commits", async () => {
