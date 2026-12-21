@@ -296,7 +296,7 @@
       },
       "verifier_files": {
         "tests/integration/database.integration.test.ts": {
-          "content_hash": "470126a075c43d345cb8a7dde7e7f799e79bee517d09e6102c791aac62f5be25"
+          "content_hash": "119b8fca628a8c50761257b5c17f7f279e0b9d28bff82154e165b2c82146482a"
         }
       }
     },

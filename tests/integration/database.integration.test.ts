@@ -14,7 +14,7 @@ describe("local PostgreSQL integration", () => {
       await connection.sql`select 1`;
     } catch (error) {
       await connection.close();
-      throw new Error(`Local PostgreSQL is not reachable. Run \"npm run db:start\" first. ${String(error)}`);
+      throw new Error(`Local PostgreSQL is not reachable. Run "npm run db:start" first. ${String(error)}`, { cause: error });
     }
   });
 
