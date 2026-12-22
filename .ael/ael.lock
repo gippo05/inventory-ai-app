@@ -25,7 +25,7 @@
           "content_hash": "0dd48705e0f092d0e28e30dc0cf055be33f689d55992ef5c6478379fd21543b7"
         },
         "tests/integration/returns-refunds.integration.test.ts": {
-          "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
+          "content_hash": "a8cd58e7df72c59297ae7cfd762cdaf4441444db72c34c9e66b5b2fa6b0640ca"
         }
       }
     },
@@ -45,7 +45,7 @@
           "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
         },
         "tests/integration/returns-refunds.integration.test.ts": {
-          "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
+          "content_hash": "a8cd58e7df72c59297ae7cfd762cdaf4441444db72c34c9e66b5b2fa6b0640ca"
         },
         "tests/unit/returns-domain.test.ts": {
           "content_hash": "66a16a935bf3f0ddcb74e048058e064a623bf12f2c716bd73b4ce79226429cf4"
@@ -55,7 +55,7 @@
     "invariant.return_historical_bundle_immutability": {
       "verifier_files": {
         "tests/integration/returns-refunds.integration.test.ts": {
-          "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
+          "content_hash": "a8cd58e7df72c59297ae7cfd762cdaf4441444db72c34c9e66b5b2fa6b0640ca"
         },
         "tests/unit/restock-returned.test.ts": {
           "content_hash": "2d3ee3a9c35e90cacc286614d8d5c1d89569478b9f6ec555b9d86e8621f58a92"
@@ -233,7 +233,7 @@
     "component.sales_commands": {
       "verifier_files": {
         "tests/integration/returns-refunds.integration.test.ts": {
-          "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
+          "content_hash": "a8cd58e7df72c59297ae7cfd762cdaf4441444db72c34c9e66b5b2fa6b0640ca"
         },
         "tests/unit/complete-physical-sale.test.ts": {
           "content_hash": "cea507e6cecd2cb4ba8b6ccd5f8f1fb8ea93d250caeb7c8a4efff3ca062b5ed1"

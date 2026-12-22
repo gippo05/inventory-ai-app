@@ -11,6 +11,7 @@ import { InventoryQueryService } from "../../src/modules/inventory";
 import type { TransactionContext, TransactionManager } from "../../src/shared/primitives/transaction";
 import { ReturnsFixture, php, type ReturnTenant, type TestRole } from "./fixtures/returns-fixture";
 
+const disposition = (result: { returnId: string; returnItemId: string }, sellableQuantity: bigint, unsellableQuantity: bigint, idempotencyKey = randomUUID()) => ({ ...result, sellableQuantity, unsellableQuantity, idempotencyKey });
 describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
   const fixture = new ReturnsFixture();
   let tenant: ReturnTenant;
@@ -35,7 +36,6 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     await services("CASHIER").receive.execute({ ...result, idempotencyKey: randomUUID() });
     return result;
   }
-  const disposition = (result: { returnId: string; returnItemId: string }, sellableQuantity: bigint, unsellableQuantity: bigint, idempotencyKey = randomUUID()) => ({ ...result, sellableQuantity, unsellableQuantity, idempotencyKey });
   async function refundRequest(orderId: string, amount = BigInt(500), key = randomUUID()) {
     return services("CASHIER").request.execute({ orderId, amount: php(amount), reason: "Refund requested", idempotencyKey: key });
   }
@@ -104,7 +104,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     await services("CASHIER").create.execute(command);
     await services().create.execute({ ...command, idempotencyKey: randomUUID() });
     const before = await tenant.counts();
-    await expect(services().create.execute({ ...command, idempotencyKey: randomUUID() })).rejects.toThrow();
+    await expect(services().create.execute({ ...command, idempotencyKey: randomUUID() })).rejects.toThrow("Return workflow failed: OVER_RETURN");
     expect(await tenant.counts()).toEqual(before);
     const remaining = await services().create.execute({ ...command, items: [{ orderItemId: sale.orderItemId, quantity: BigInt(1) }], idempotencyKey: randomUUID() });
     expect(remaining.items[0]!.quantity).toBe("1");
@@ -125,7 +125,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     expect(total[0]!.quantity).toBe("3");
     await expect(services("CASHIER").create.execute({
       orderId: sale.orderId, items: [{ orderItemId: tenant.productA, quantity: BigInt(1) }], reason: "Component is unsupported", idempotencyKey: randomUUID(),
-    })).rejects.toThrow();
+    })).rejects.toThrow("Return workflow failed: INVALID_STATE");
   });
 
   it("allows Manager and Owner to record and receive Returns", async () => {
@@ -171,13 +171,13 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const command = { orderId: sale.orderId, items: [{ orderItemId: sale.orderItemId, quantity: BigInt(1) }], reason: "Same operation", idempotencyKey: randomUUID() };
     const [a, b] = await Promise.all([services().create.execute(command), services().create.execute(command)]);
     expect(a).toEqual(b);
-    await expect(services().create.execute({ ...command, items: [{ orderItemId: sale.orderItemId, quantity: BigInt(2) }] })).rejects.toThrow();
+    await expect(services().create.execute({ ...command, items: [{ orderItemId: sale.orderItemId, quantity: BigInt(2) }] })).rejects.toThrow("Return workflow failed: IDEMPOTENCY_CONFLICT");
     expect((await tenant.counts()).returns).toBe(1);
   });
 
   it("rejects physical Return against unfulfilled Wholesale units", async () => {
     const sale = await tenant.sold(BigInt(1), false, BigInt(0), false);
-    await expect(services().create.execute({ orderId: sale.orderId, items: [{ orderItemId: sale.orderItemId, quantity: BigInt(1) }], reason: "Not yet sold physically", idempotencyKey: randomUUID() })).rejects.toThrow();
+    await expect(services().create.execute({ orderId: sale.orderId, items: [{ orderItemId: sale.orderItemId, quantity: BigInt(1) }], reason: "Not yet sold physically", idempotencyKey: randomUUID() })).rejects.toThrow("Return workflow failed: INVALID_STATE");
     expect((await tenant.counts()).returns).toBe(0);
   });
 
@@ -196,7 +196,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
   it("records full receipt without stock and requires receipt before inspection", async () => {
     const result = await recorded(BigInt(3));
     const stock = await tenant.stock();
-    await expect(services().inspect.execute(disposition(result, BigInt(3), BigInt(0)))).rejects.toThrow();
+    await expect(services().inspect.execute(disposition(result, BigInt(3), BigInt(0)))).rejects.toThrow("Return workflow failed: INVALID_STATE");
     const key = randomUUID();
     const a = await services("CASHIER").receive.execute({ ...result, idempotencyKey: key });
     const b = await services("CASHIER").receive.execute({ ...result, idempotencyKey: key });
@@ -261,13 +261,13 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
   it("exposes RETURN_RESTOCK in the Manager inventory history projection", async () => {
     const result = await received();
     await services("MANAGER").inspect.execute(disposition(result, BigInt(1), BigInt(0)));
-    const inventory = new InventoryQueryService(
+    const inventoryQuery = new InventoryQueryService(
       { getExecutionContext: async () => tenant.context("MANAGER") },
       tenant.transactions,
       new DrizzleInventoryRepositoryFactory(),
     );
 
-    const snapshot = await inventory.snapshot(tenant.businessId, tenant.locationId);
+    const snapshot = await inventoryQuery.snapshot(tenant.businessId, tenant.locationId);
     expect(snapshot.movements.filter((movement) => movement.movementType === "RETURN_RESTOCK")).toHaveLength(1);
   });
 
@@ -286,9 +286,9 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
   it("denies Cashier inspection and mismatched disposition quantities", async () => {
     const result = await received(BigInt(3));
     const before = await tenant.counts();
-    await expect(services("CASHIER").inspect.execute(disposition(result, BigInt(3), BigInt(0)))).rejects.toThrow();
-    await expect(services().inspect.execute(disposition(result, BigInt(1), BigInt(1)))).rejects.toThrow();
-    await expect(services().inspect.execute(disposition(result, BigInt(-1), BigInt(4)))).rejects.toThrow();
+    await expect(services("CASHIER").inspect.execute(disposition(result, BigInt(3), BigInt(0)))).rejects.toThrow("Return workflow failed: NOT_AUTHORIZED");
+    await expect(services().inspect.execute(disposition(result, BigInt(1), BigInt(1)))).rejects.toThrow("Return workflow failed: INVALID_QUANTITY");
+    await expect(services().inspect.execute(disposition(result, BigInt(-1), BigInt(4)))).rejects.toThrow("Return workflow failed: INVALID_QUANTITY");
     expect(await tenant.counts()).toEqual(before);
     expect((await itemState(result.returnItemId)).state).toBe("RECEIVED");
   });
@@ -314,7 +314,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const command = disposition(result, BigInt(1), BigInt(0));
     const [a, b] = await Promise.all([services().inspect.execute(command), services().inspect.execute(command)]);
     expect(a).toEqual(b);
-    await expect(services().inspect.execute({ ...command, sellableQuantity: BigInt(0), unsellableQuantity: BigInt(1) })).rejects.toThrow();
+    await expect(services().inspect.execute({ ...command, sellableQuantity: BigInt(0), unsellableQuantity: BigInt(1) })).rejects.toThrow("Return workflow failed: IDEMPOTENCY_CONFLICT");
     expect(await tenant.stock()).toMatchObject({ on_hand: "100" });
   });
 
@@ -375,7 +375,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const beforeStock = await tenant.stock();
     const request = await refundRequest(sale.orderId, BigInt(200));
     expect(await financial(sale.orderId)).toEqual({ paid: "1000", refunded: "0" });
-    await expect(services("CASHIER").approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() })).rejects.toThrow();
+    await expect(services("CASHIER").approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() })).rejects.toThrow("Return workflow failed: NOT_AUTHORIZED");
     await services("OWNER").approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() });
     expect(await financial(sale.orderId)).toEqual({ paid: "1000", refunded: "200" });
     expect(await tenant.stock()).toEqual(beforeStock);
@@ -430,7 +430,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const key = randomUUID();
     const [a, b] = await Promise.all([refundRequest(sale.orderId, BigInt(500), key), refundRequest(sale.orderId, BigInt(500), key)]);
     expect(a).toEqual(b);
-    await expect(refundRequest(sale.orderId, BigInt(600), key)).rejects.toThrow();
+    await expect(refundRequest(sale.orderId, BigInt(600), key)).rejects.toThrow("Return workflow failed: IDEMPOTENCY_CONFLICT");
     const command = { refundRequestId: a.refundRequestId, idempotencyKey: randomUUID() };
     const [approvedA, approvedB] = await Promise.all([services().approve.execute(command), services().approve.execute(command)]);
     expect(approvedA).toEqual(approvedB);
@@ -443,7 +443,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const command = { refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() };
     const a = await services().reject.execute(command);
     expect(await services().reject.execute(command)).toEqual(a);
-    await expect(services().approve.execute({ ...command, idempotencyKey: randomUUID() })).rejects.toThrow();
+    await expect(services().approve.execute({ ...command, idempotencyKey: randomUUID() })).rejects.toThrow("Return workflow failed: INVALID_STATE");
     expect(await financial(sale.orderId)).toEqual({ paid: "1000", refunded: "0" });
   });
 
@@ -498,7 +498,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const beforeRefundFailure = await tenant.counts();
     await expect(services("MANAGER", tenant, tenant.transactions, failRefund()).approve.execute({
       refundRequestId: refundFailureRequest.refundRequestId, idempotencyKey: randomUUID(),
-    })).rejects.toThrow();
+    })).rejects.toThrow("Return workflow failed: PERSISTENCE_FAILED");
     expect(await tenant.counts()).toEqual(beforeRefundFailure);
     expect(await financial(refundFailureSale.orderId)).toEqual({ paid: "1000", refunded: "0" });
     expect((await fixture.admin.sql`select status from public.refund_requests where id=${refundFailureRequest.refundRequestId}::uuid`)[0]!.status).toBe("PENDING");
@@ -508,7 +508,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const beforeIdempotencyFailure = await tenant.counts();
     await expect(services("MANAGER", tenant, tenant.transactions, failIdempotencyCompletion()).approve.execute({
       refundRequestId: idempotencyFailureRequest.refundRequestId, idempotencyKey: randomUUID(),
-    })).rejects.toThrow();
+    })).rejects.toThrow("Return workflow failed: PERSISTENCE_FAILED");
     expect(await tenant.counts()).toEqual(beforeIdempotencyFailure);
     expect(await financial(idempotencyFailureSale.orderId)).toEqual({ paid: "1000", refunded: "0" });
     expect((await fixture.admin.sql`select status from public.refund_requests where id=${idempotencyFailureRequest.refundRequestId}::uuid`)[0]!.status).toBe("PENDING");
@@ -596,11 +596,11 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const request = await refundRequest(result.orderId);
     const foreign = await fixture.tenant();
     const bad = services("MANAGER", foreign);
-    await expect(bad.create.execute({ orderId: result.orderId, items: [{ orderItemId: result.orderItemId, quantity: BigInt(1) }], reason: "Foreign", idempotencyKey: randomUUID() })).rejects.toThrow();
-    await expect(bad.receive.execute({ ...result, idempotencyKey: randomUUID() })).rejects.toThrow();
-    await expect(bad.inspect.execute(disposition(result, BigInt(1), BigInt(0)))).rejects.toThrow();
-    await expect(bad.request.execute({ orderId: result.orderId, amount: php(1), reason: "Foreign", idempotencyKey: randomUUID() })).rejects.toThrow();
-    await expect(bad.approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() })).rejects.toThrow();
+    await expect(bad.create.execute({ orderId: result.orderId, items: [{ orderItemId: result.orderItemId, quantity: BigInt(1) }], reason: "Foreign", idempotencyKey: randomUUID() })).rejects.toThrow("Return workflow failed: ORDER_NOT_FOUND");
+    await expect(bad.receive.execute({ ...result, idempotencyKey: randomUUID() })).rejects.toThrow("Return workflow failed: RETURN_NOT_FOUND");
+    await expect(bad.inspect.execute(disposition(result, BigInt(1), BigInt(0)))).rejects.toThrow("Return workflow failed: RETURN_NOT_FOUND");
+    await expect(bad.request.execute({ orderId: result.orderId, amount: php(1), reason: "Foreign", idempotencyKey: randomUUID() })).rejects.toThrow("Return workflow failed: ORDER_NOT_FOUND");
+    await expect(bad.approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() })).rejects.toThrow("Return workflow failed: REFUND_REQUEST_NOT_FOUND");
     expect((await foreign.counts()).returns).toBe(0);
     expect((await itemState(result.returnItemId)).state).toBe("RECEIVED");
     expect(await financial(result.orderId)).toEqual({ paid: "1000", refunded: "0" });
@@ -609,7 +609,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
   it("rolls back Return/ReturnItem/idempotency if outbox persistence fails", async () => {
     const sale = await tenant.sold();
     const before = await tenant.counts();
-    await expect(services("MANAGER", tenant, tenant.transactions, failOutbox()).create.execute({ orderId: sale.orderId, items: [{ orderItemId: sale.orderItemId, quantity: BigInt(1) }], reason: "Injected rollback", idempotencyKey: randomUUID() })).rejects.toThrow();
+    await expect(services("MANAGER", tenant, tenant.transactions, failOutbox()).create.execute({ orderId: sale.orderId, items: [{ orderItemId: sale.orderItemId, quantity: BigInt(1) }], reason: "Injected rollback", idempotencyKey: randomUUID() })).rejects.toThrow("Return workflow failed: PERSISTENCE_FAILED");
     expect(await tenant.counts()).toEqual(before);
   });
 
@@ -619,7 +619,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     await expect(services("CASHIER", tenant, tenant.transactions, failOutbox()).receive.execute({
       ...result,
       idempotencyKey: randomUUID(),
-    })).rejects.toThrow();
+    })).rejects.toThrow("Return workflow failed: PERSISTENCE_FAILED");
     expect(await tenant.counts()).toEqual(before);
     expect(await itemState(result.returnItemId)).toMatchObject({ state: "RECORDED", received_by: null, received_at: null });
   });
@@ -628,7 +628,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const result = await received();
     const before = await tenant.counts();
     const stock = await tenant.stock();
-    await expect(services("MANAGER", tenant, tenant.transactions, failOutbox()).inspect.execute(disposition(result, BigInt(1), BigInt(0)))).rejects.toThrow();
+    await expect(services("MANAGER", tenant, tenant.transactions, failOutbox()).inspect.execute(disposition(result, BigInt(1), BigInt(0)))).rejects.toThrow("Return workflow failed: PERSISTENCE_FAILED");
     expect(await tenant.counts()).toEqual(before);
     expect(await tenant.stock()).toEqual(stock);
     expect((await itemState(result.returnItemId)).state).toBe("RECEIVED");
@@ -638,7 +638,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const sale = await tenant.sold();
     const request = await refundRequest(sale.orderId);
     const before = await tenant.counts();
-    await expect(services("MANAGER", tenant, tenant.transactions, failOutbox()).approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() })).rejects.toThrow();
+    await expect(services("MANAGER", tenant, tenant.transactions, failOutbox()).approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() })).rejects.toThrow("Return workflow failed: PERSISTENCE_FAILED");
     expect(await tenant.counts()).toEqual(before);
     expect(await financial(sale.orderId)).toEqual({ paid: "1000", refunded: "0" });
     const row = await fixture.admin.sql`select status from public.refund_requests where id=${request.refundRequestId}::uuid`;
