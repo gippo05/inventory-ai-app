@@ -84,7 +84,7 @@
     "invariant.tenant_and_capability_isolation": {
       "verifier_files": {
         "tests/integration/organization-rls.integration.test.ts": {
-          "content_hash": "def6928a413aee84a0da31cc42922cdf4c566f29432646f30106055192d40987"
+          "content_hash": "186c950281fb9c835e3dc078f46f4c9b37ca6053278f0af31b898ee4fde5dcc3"
         },
         "tests/integration/return-security.integration.test.ts": {
           "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
@@ -226,7 +226,7 @@
           "content_hash": "1de0779a5e5831db1b85e1f976f03fd1e2d6b6d2509a336a7dcfd89509b2cd79"
         },
         "tests/integration/organization-rls.integration.test.ts": {
-          "content_hash": "def6928a413aee84a0da31cc42922cdf4c566f29432646f30106055192d40987"
+          "content_hash": "186c950281fb9c835e3dc078f46f4c9b37ca6053278f0af31b898ee4fde5dcc3"
         }
       }
     },

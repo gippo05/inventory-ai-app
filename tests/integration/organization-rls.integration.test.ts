@@ -114,14 +114,12 @@ describe("organization tenant isolation and RLS", () => {
     } catch (error) {
       await connection.close();
       connection = undefined;
-      throw new Error(`Local PostgreSQL organization RLS setup failed: ${String(error)}`);
+      throw new Error(`Local PostgreSQL organization RLS setup failed: ${String(error)}`, { cause: error });
     }
   });
 
   afterAll(async () => {
     if (!connection) return;
-    // Cleanup is performed as the database owner because these are test rows,
-    // never application behavior.
     if (bootstrapBusinessId) {
       await connection.sql`delete from public.businesses where id = ${bootstrapBusinessId}::uuid`;
     }
@@ -156,7 +154,7 @@ describe("organization tenant isolation and RLS", () => {
           [businessA],
         ),
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/locations_one_active_per_business/iu);
   });
 
   it("does not let a forged business ID or foreign location widen the actor scope", async () => {
@@ -185,7 +183,7 @@ describe("organization tenant isolation and RLS", () => {
           [businessB],
         ),
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/row-level security policy for table "locations"/iu);
     await expect(asAuthenticated(inactiveActor, async (client) => {
       await client.unsafe(
         "update public.business_memberships set role = 'OWNER' where business_id = $1::uuid and user_id = $2::uuid",
@@ -214,7 +212,7 @@ describe("organization tenant isolation and RLS", () => {
           [businessA],
         ),
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/row-level security policy for table "locations"/iu);
 
     await asAuthenticated(cashierActor, (client) =>
       client.unsafe("update public.businesses set name = 'Cashier attempt' where id = $1::uuid", [businessA]).then(() => undefined));
@@ -237,7 +235,7 @@ describe("organization tenant isolation and RLS", () => {
           [businessA, actorB],
         ),
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/permission denied for table business_memberships/iu);
   });
 
   it("does not let a Manager alter Owner or Manager membership rows", async () => {
@@ -273,7 +271,7 @@ describe("organization tenant isolation and RLS", () => {
           [businessA, actorB],
         ),
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/permission denied for table business_memberships/iu);
     await expect(asAuthenticated(managerActor, async (client) => {
       await client.unsafe(
         "delete from public.business_memberships where business_id = $1::uuid and user_id = $2::uuid",
@@ -352,7 +350,7 @@ describe("organization tenant isolation and RLS", () => {
 
     await expect(
       asAuthenticated(actorA, (client) => client.unsafe("truncate table public.locations")),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/permission denied for table locations/iu);
   });
 
   it("allows two-step creator bootstrap once and keeps the initial Owner immutable", async () => {
@@ -391,7 +389,7 @@ describe("organization tenant isolation and RLS", () => {
           [createdBusinessId],
         ),
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/bootstrap_completed_at is immutable/iu);
     await expect(
       asAuthenticated(actorB, (client) =>
         client.unsafe(
@@ -399,7 +397,7 @@ describe("organization tenant isolation and RLS", () => {
           [createdBusinessId],
         ),
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/bootstrap_completed_at is immutable/iu);
 
     await expect(asAuthenticated(actorA, (client) =>
       client.unsafe(
@@ -425,7 +423,7 @@ describe("organization tenant isolation and RLS", () => {
           [createdBusinessId, actorB],
         ),
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/permission denied for table business_memberships/iu);
 
     const markerAfterDeleteAttempt = await database().sql`
       select bootstrap_completed_at from public.businesses where id = ${createdBusinessId}::uuid
