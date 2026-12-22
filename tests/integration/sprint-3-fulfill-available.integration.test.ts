@@ -3,18 +3,18 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
 import {
-  AdjustStock,
-  DrizzleInventoryRepositoryFactory,
-  ReceiveStock,
-  ReserveStock,
+  AdjustStock, DrizzleInventoryRepositoryFactory, ReceiveStock, ReserveStock,
   TransactionBoundInventoryCommerceWriterFactory,
-  FULFILL_AVAILABLE_OPERATION_MARKER,
-  type ProductDemand,
+  FULFILL_AVAILABLE_OPERATION_MARKER, type ProductDemand,
 } from "../../src/modules/inventory";
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
 import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
 import { createDatabaseConnection, createVerifiedRuntimeDatabaseConnection, type DatabaseConnection } from "../../src/shared/infrastructure/database/client";
 import { DrizzleTransactionManager } from "../../src/shared/infrastructure/database/transaction-manager";
+
+function demand(productId: string, quantity: number | string): ProductDemand {
+  return { productId: productId as never, quantity: BigInt(quantity) };
+}
 
 describe("Sprint 3B transaction-bound immediate fulfillment", () => {
   let admin: DatabaseConnection | undefined;
@@ -47,7 +47,9 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
       actorId: role === "MANAGER" ? managerActor : cashierActor,
       businessId,
       locationId,
-      membershipId: asMembershipId(role === "MANAGER" ? managerMembershipId : cashierMembershipId),
+      membershipId: asMembershipId(
+        role === "MANAGER" ? managerMembershipId : cashierMembershipId
+      ),
       role,
     };
   }
@@ -99,10 +101,6 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
         idempotencyKey,
       });
     });
-  }
-
-  function demand(productId: string, quantity: number | string): ProductDemand {
-    return { productId: productId as never, quantity: BigInt(quantity) };
   }
 
   async function cleanInventory(): Promise<void> {
@@ -230,8 +228,10 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
     await cleanInventory();
     await seedStock(productA, 10);
     await reserveService().execute({
-      businessId, locationId, productId: productA as never, quantity: BigInt(8),
-      sourceNamespace: "sprint-3-test", sourceReference: "reserved-protection", sourceLineReference: null,
+      businessId, locationId, productId: productA as never,
+      quantity: BigInt(8),
+      sourceNamespace: "sprint-3-test",
+      sourceReference: "reserved-protection", sourceLineReference: null,
       idempotencyKey: "reserved-protection-reserve",
     });
     await expect(fulfill(context(), [demand(productA, 3)], "reserved-protection-fulfill"))

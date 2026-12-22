@@ -185,7 +185,7 @@
           "content_hash": "0dd48705e0f092d0e28e30dc0cf055be33f689d55992ef5c6478379fd21543b7"
         },
         "tests/integration/sprint-3-fulfill-available.integration.test.ts": {
-          "content_hash": "110f55c093bddbfc133eea17cc91d096aa5fbcf5469783b76e25d6627b6a2940"
+          "content_hash": "4647600da2044019c34571db0e836b055be4f14672c6c2584312e78499662c0f"
         }
       }
     },
