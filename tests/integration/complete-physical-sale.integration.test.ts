@@ -21,6 +21,8 @@ import { Money } from "../../src/shared/primitives/money";
 import { createDatabaseConnection, createVerifiedRuntimeDatabaseConnection, type DatabaseConnection } from "../../src/shared/infrastructure/database/client";
 import { DrizzleTransactionManager } from "../../src/shared/infrastructure/database/transaction-manager";
 
+const php = (minor: number | string) => Money.fromMinorUnits(BigInt(minor), "PHP");
+
 describe("CompletePhysicalSale PostgreSQL integration", () => {
   let admin: DatabaseConnection | undefined;
   let runtime: DatabaseConnection | undefined;
@@ -36,14 +38,11 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
   const locationId = asLocationId(randomUUID());
   const productA = randomUUID();
   const productB = randomUUID();
-  // Deliberately share a UUID across the Product and Bundle namespaces.
   const bundleId = productB;
   const tenantBId = randomUUID();
   const tenantBLocationId = randomUUID();
   const tenantBProductId = randomUUID();
   const tenantBBundleId = randomUUID();
-
-  const php = (minor: number | string) => Money.fromMinorUnits(BigInt(minor), "PHP");
 
   function database(): DatabaseConnection {
     if (!admin) throw new Error("Admin database is not initialized");
@@ -534,7 +533,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
         ) values ($1::uuid, $2::uuid, $3::uuid, 'PRODUCT', $4::uuid, 'Sale Product A', 'SALE-A', 1, 'RETAIL', 1000, 'PHP', 100, 'PHP', 900, 'PHP', 900, 'PHP')`,
         [randomUUID(), businessId, positiveCashierOrderId, productA],
       );
-    })).rejects.toThrow();
+    })).rejects.toThrow(/row-level security policy for table "order_items"/iu);
 
     const zeroDiscountOrderId = randomUUID();
     await runtimeDatabase().sql.begin(async (client) => {
@@ -620,7 +619,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
     await expect(database().sql.begin(async (transaction) => {
       await transaction.unsafe("set local role authenticated");
       await transaction.unsafe("insert into public.payments (business_id, order_id, method, amount_minor, amount_currency, recorded_by) values ($1::uuid, $2::uuid, 'CASH', 1, 'PHP', $3::uuid)", [businessId, randomUUID(), managerActor]);
-    })).rejects.toThrow();
+    })).rejects.toThrow(/permission denied for table payments/iu);
     const marker = await runtimeDatabase().sql.begin(async (client) => {
       await client.unsafe("set local role inventory_app");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [cashierActor]);
