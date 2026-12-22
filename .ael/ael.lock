@@ -146,7 +146,7 @@
     "component.catalog_infrastructure": {
       "verifier_files": {
         "tests/integration/catalog-persistence.integration.test.ts": {
-          "content_hash": "e96483b43bf0eda4ac80e073c621cb1bd4d30439b791c152dac185699e41a633"
+          "content_hash": "d9205f1f76660fce6c20634493125224d8c42ef77cd84002ea7ad4990ab9a74c"
         },
         "tests/integration/catalog-upload.integration.test.ts": {
           "content_hash": "bd429b3ee5084967440050cb06e3814bd532ffc62a550fd315fd66d7781b4117"

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { TransactionSql } from "postgres";
 
 import {
@@ -175,7 +175,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       )`;
       await connection.close();
       connection = undefined;
-      throw new Error(`Local PostgreSQL Catalog setup failed: ${String(error)}`);
+      throw new Error(`Local PostgreSQL Catalog setup failed: ${String(error)}`, { cause: error });
     }
   });
 
@@ -375,9 +375,6 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       expect(rows).toHaveLength(0);
     });
 
-    // The cross-table uniqueness trigger is SECURITY DEFINER. It must reject
-    // the tenant before looking up a SKU, so both an existing and a novel
-    // foreign-tenant value expose only the same authorization result.
     for (const sku of ["FOREIGN-1", "FOREIGN-NOVEL"]) {
       await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
         `insert into public.bundles (business_id, sku, sku_normalized, name)
@@ -470,26 +467,19 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
     });
 
     const waitingPid = await secondPid;
-    let observedAdvisoryWait = false;
     try {
-      for (let attempt = 0; attempt < 100; attempt += 1) {
+      await vi.waitFor(async () => {
         const waiting = await database().sql`
           select exists (
             select 1 from pg_locks
             where pid = ${waitingPid} and locktype = 'advisory' and not granted
           ) as waiting
         `;
-        if (waiting[0]?.waiting) {
-          observedAdvisoryWait = true;
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+        expect(waiting[0]?.waiting).toBe(true);
+      }, { timeout: 2_000, interval: 10 });
     } finally {
       releaseFirst();
     }
-
-    expect(observedAdvisoryWait).toBe(true);
     await firstWriter;
     await expect(secondWriter).rejects.toThrow(/catalog SKU already exists/i);
     const surviving = await database().sql`
@@ -589,7 +579,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
         current_retail_price_minor, current_retail_price_currency
       ) values ($1::uuid, 'BAD-BUNDLE-MONEY', 'ignored', 'Bad Bundle', -1, 'php')`,
       [business],
-    ).then(() => undefined))).rejects.toThrow();
+    ).then(() => undefined))).rejects.toThrow(/bundles_(nonnegative_retail_price|retail_operating_currency|default_price_currency_format)/iu);
 
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
       "update public.bundles set archived_at = now() where id = $1::uuid",
