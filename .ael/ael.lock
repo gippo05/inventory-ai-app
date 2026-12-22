@@ -42,7 +42,7 @@
           "content_hash": "54d260c6dde8bd5e4a679b0c2c7472282c05d88cd65865fb076f3d0bee2e3dbc"
         },
         "tests/integration/return-security.integration.test.ts": {
-          "content_hash": "36fa27eed2e9d4619ca74a734de86f409ec64835c46b30230c821b62529801b7"
+          "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
         },
         "tests/integration/returns-refunds.integration.test.ts": {
           "content_hash": "21fadb6b5c35bee6a898bcc32b1992437a710b777d99489844a4cd34a98c27cc"
@@ -71,7 +71,7 @@
           "content_hash": "ace04bf5bc63efd73b496608fc74092d1cb05d8287ee829cd9eee3b338a6ac4b"
         },
         "tests/integration/return-security.integration.test.ts": {
-          "content_hash": "36fa27eed2e9d4619ca74a734de86f409ec64835c46b30230c821b62529801b7"
+          "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
         },
         "tests/unit/domain-invariants.pbt.test.ts": {
           "content_hash": "00ce84cbda0f8da3721e81736d13cf349c97ef9f8239aae52fd2657ddfad37c5"
@@ -87,7 +87,7 @@
           "content_hash": "def6928a413aee84a0da31cc42922cdf4c566f29432646f30106055192d40987"
         },
         "tests/integration/return-security.integration.test.ts": {
-          "content_hash": "36fa27eed2e9d4619ca74a734de86f409ec64835c46b30230c821b62529801b7"
+          "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
         },
         "tests/unit/organization-authorization.test.ts": {
           "content_hash": "828e0303f1e3555e8b9aa45a0b51926fbad81a62caeb8e2babc29a905f8766f4"
@@ -273,7 +273,7 @@
           "content_hash": "7d0539c7bc062244cfbec4157c2f7385de83fa6c2b8cf42056f0a8aad37911eb"
         },
         "tests/integration/return-security.integration.test.ts": {
-          "content_hash": "36fa27eed2e9d4619ca74a734de86f409ec64835c46b30230c821b62529801b7"
+          "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
         },
         "tests/integration/wholesale-workflow.integration.test.ts": {
           "content_hash": "ba0cd400077b84c0b21e80cb3e2d6a782e5b846afc30faf878eb636ebf7f0d5c"

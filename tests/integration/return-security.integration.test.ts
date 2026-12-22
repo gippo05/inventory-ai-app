@@ -7,6 +7,21 @@ import { DrizzleInventoryRepositoryFactory, TransactionBoundInventoryReturnWrite
 import type { TransactionContext } from "../../src/shared/primitives/transaction";
 import { ReturnsFixture, php, type ReturnTenant, type TestRole } from "./fixtures/returns-fixture";
 
+async function rejected(work: Promise<unknown>, codes: readonly string[] = ["42501", "23514", "23505"]) {
+  let error: unknown;
+  try { await work; } catch (caught) { error = caught; }
+  expect(error).not.equal(undefined, "The forbidden SQL transaction must reject");
+  expect(codes).toContain((error as { code?: string }).code);
+}
+async function cloneRestock(tx: TransactionContext, movementId: string, actorId: string, overrides: { quantity?: string; returnId?: string } = {}) {
+  return tx.query(`insert into public.stock_movements(business_id,inventory_position_id,product_id,location_id,
+    movement_type,quantity_delta,on_hand_before,on_hand_after,reserved_after,available_after,actor_id,
+    operation_namespace,idempotency_key,source_return_id,source_return_item_id,source_order_id,source_order_item_id,historical_bundle_source)
+    select business_id,inventory_position_id,product_id,location_id,movement_type,
+    coalesce($2::bigint,quantity_delta),on_hand_before,on_hand_after,reserved_after,available_after,$5::uuid,
+    operation_namespace,$3,coalesce($4::uuid,source_return_id),source_return_item_id,source_order_id,source_order_item_id,historical_bundle_source
+    from public.stock_movements where id=$1::uuid`, [movementId, overrides.quantity ?? null, randomUUID(), overrides.returnId ?? null, actorId]);
+}
 describe("Sprint 4 direct PostgreSQL and RLS boundaries", () => {
   const fixture = new ReturnsFixture();
   let tenant: ReturnTenant;
@@ -35,21 +50,6 @@ describe("Sprint 4 direct PostgreSQL and RLS boundaries", () => {
       await tx.query("select set_config('request.inventory_internal_operation','inventory.restock-returned',true)");
       return work(tx);
     });
-  }
-  async function rejected(work: Promise<unknown>, codes: readonly string[] = ["42501", "23514", "23505"]) {
-    let error: unknown;
-    try { await work; } catch (caught) { error = caught; }
-    expect(error, "The forbidden SQL transaction must reject").toBeDefined();
-    expect(codes).toContain((error as { code?: string }).code);
-  }
-  async function cloneRestock(tx: TransactionContext, movementId: string, actorId: string, overrides: { quantity?: string; returnId?: string } = {}) {
-    return tx.query(`insert into public.stock_movements(business_id,inventory_position_id,product_id,location_id,
-      movement_type,quantity_delta,on_hand_before,on_hand_after,reserved_after,available_after,actor_id,
-      operation_namespace,idempotency_key,source_return_id,source_return_item_id,source_order_id,source_order_item_id,historical_bundle_source)
-      select business_id,inventory_position_id,product_id,location_id,movement_type,
-      coalesce($2::bigint,quantity_delta),on_hand_before,on_hand_after,reserved_after,available_after,$5::uuid,
-      operation_namespace,$3,coalesce($4::uuid,source_return_id),source_return_item_id,source_order_id,source_order_item_id,historical_bundle_source
-      from public.stock_movements where id=$1::uuid`, [movementId, overrides.quantity ?? null, randomUUID(), overrides.returnId ?? null, actorId]);
   }
 
   it("denies browser Inventory/Return/refund writes even with both internal markers", async () => {
