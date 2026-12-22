@@ -97,7 +97,7 @@
     "invariant.wholesale_fulfillment_lifecycle": {
       "verifier_files": {
         "tests/integration/wholesale-workflow.integration.test.ts": {
-          "content_hash": "ba0cd400077b84c0b21e80cb3e2d6a782e5b846afc30faf878eb636ebf7f0d5c"
+          "content_hash": "8e686a503c7700b78ef7669769ae9add030c474373476b877209555fdef42301"
         },
         "tests/unit/wholesale-workflow.test.ts": {
           "content_hash": "7eb19e6f13be4762da991d908e140e1b71f36d6f2b4077e35e6230a4abf30568"
@@ -276,7 +276,7 @@
           "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
         },
         "tests/integration/wholesale-workflow.integration.test.ts": {
-          "content_hash": "ba0cd400077b84c0b21e80cb3e2d6a782e5b846afc30faf878eb636ebf7f0d5c"
+          "content_hash": "8e686a503c7700b78ef7669769ae9add030c474373476b877209555fdef42301"
         }
       }
     },

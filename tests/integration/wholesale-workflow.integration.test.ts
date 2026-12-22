@@ -10,9 +10,7 @@ import {
   DrizzleSalesQueryRepositoryFactory,
   RecordOrderPayment,
   SalesOrderQueryService,
-  type CancelWholesaleOrderCommand,
   type CreateWholesaleOrderCommand,
-  type FulfillWholesaleOrderCommand,
 } from "../../src/modules/sales";
 import {
   DrizzleCatalogRepositoryFactory,
@@ -30,6 +28,8 @@ import { Money } from "../../src/shared/primitives/money";
 import { createDatabaseConnection, createVerifiedRuntimeDatabaseConnection, type DatabaseConnection } from "../../src/shared/infrastructure/database/client";
 import { DrizzleTransactionManager } from "../../src/shared/infrastructure/database/transaction-manager";
 
+const php = (minor: number | string) => Money.fromMinorUnits(BigInt(minor), "PHP");
+
 describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", () => {
   let admin: DatabaseConnection | undefined;
   let runtime: DatabaseConnection | undefined;
@@ -45,14 +45,11 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
   const locationId = asLocationId(randomUUID());
   const productA = randomUUID();
   const productB = randomUUID();
-  // Deliberate Product/Bundle UUID collision for typed target identity tests.
   const bundleId = productB;
   const tenantBId = randomUUID();
   const tenantBLocationId = randomUUID();
   const tenantBProductId = randomUUID();
   const tenantBBundleId = randomUUID();
-
-  const php = (minor: number | string) => Money.fromMinorUnits(BigInt(minor), "PHP");
 
   function database(): DatabaseConnection {
     if (!admin) throw new Error("Admin database is not initialized");
@@ -796,7 +793,7 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
         ) values ($1::uuid, $2::uuid, $3::uuid, 'WHOLESALE', 'COD', 'RESERVED', 1, 'PHP', $4::uuid)`,
         [randomUUID(), businessId, locationId, cashierActor],
       );
-    })).rejects.toThrow();
+    })).rejects.toThrow(/Wholesale order insert is not authorized/u);
 
     await expect(runtimeDatabase().sql.begin(async (client) => {
       await client.unsafe("set local role inventory_app");
@@ -812,7 +809,7 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
           1, null, 100, 'PHP', 0, 'PHP', 100, 'PHP', 100, 'PHP')`,
         [randomUUID(), businessId, created.orderId, productA],
       );
-    })).rejects.toThrow();
+    })).rejects.toThrow(/Wholesale order item insert is not authorized/u);
 
     await expect(runtimeDatabase().sql.begin(async (client) => {
       await client.unsafe("set local role inventory_app");
@@ -824,7 +821,7 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
         ) values ($1::uuid, $2::uuid, $3::uuid, 'CASH', 1, 'PHP', $4::uuid)`,
         [randomUUID(), businessId, created.orderId, cashierActor],
       );
-    })).rejects.toThrow();
+    })).rejects.toThrow(/Wholesale payment insert is not authorized/u);
 
     await runtimeDatabase().sql.begin(async (client) => {
       await client.unsafe("set local role inventory_app");
@@ -862,7 +859,7 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
           where id = $1::uuid and business_id = $2::uuid`,
         [created.orderId, businessId],
       );
-    })).rejects.toThrow();
+    })).rejects.toThrow(/Wholesale order snapshots are immutable/u);
 
     const physical = await completePhysicalSale("CASHIER").execute({
       idempotencyKey: "physical-for-wholesale-guard",
@@ -967,7 +964,7 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
           where id = $1::uuid and business_id = $2::uuid`,
         [created.orderId, businessId],
       );
-    })).rejects.toThrow();
+    })).rejects.toThrow(/Wholesale order transition marker is invalid/u);
   });
 
   it("keeps later payment collection tenant and role scoped", async () => {
