@@ -33,6 +33,11 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
     return runtimeConnection;
   }
 
+  async function openCandidate(): Promise<void> {
+    const candidate = await createVerifiedRuntimeDatabaseConnection(runtimeUrl, { max: 1 });
+    await candidate.close();
+  }
+
   beforeAll(async () => {
     connection = createDatabaseConnection(undefined, { max: 1 });
     try {
@@ -72,9 +77,9 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
       });
       runtimeRoleName = `inventory_runtime_${randomUUID().replaceAll("-", "")}`;
       runtimePassword = randomUUID();
-      // The generated UUID alphabet is restricted to safe string characters;
-      // no credential is persisted in source or test output.
-      await connection.sql.unsafe(`create role ${runtimeRoleName} login nosuperuser nocreatedb nocreaterole noinherit noreplication nobypassrls password '${runtimePassword}'`);
+      await connection.sql.unsafe(
+        `create role ${runtimeRoleName} login nosuperuser nocreatedb nocreaterole noinherit noreplication nobypassrls password '${runtimePassword}'`,
+      );
       await connection.sql.unsafe(`grant inventory_app to ${runtimeRoleName} with inherit false, set true`);
       runtimeUrl = `postgresql://${runtimeRoleName}:${runtimePassword}@127.0.0.1:54322/postgres`;
       runtimeConnection = await createVerifiedRuntimeDatabaseConnection(
@@ -89,7 +94,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
       if (runtimeRoleName) await connection.sql.unsafe(`drop role ${runtimeRoleName}`);
       await connection.close();
       connection = undefined;
-      throw new Error(`Local PostgreSQL Organization setup failed: ${String(error)}`);
+      throw new Error(`Local PostgreSQL Organization setup failed: ${String(error)}`, { cause: error });
     }
   });
 
@@ -336,11 +341,6 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
   });
 
   it("rejects direct destructive privileges and alternate SET-capable memberships on the runtime login", async () => {
-    async function openCandidate(): Promise<void> {
-      const candidate = await createVerifiedRuntimeDatabaseConnection(runtimeUrl, { max: 1 });
-      await candidate.close();
-    }
-
     await database().sql.unsafe(`grant truncate on public.businesses to ${runtimeRoleName}`);
     try {
       await expect(openCandidate()).rejects.toThrow("runtime role validation failed");

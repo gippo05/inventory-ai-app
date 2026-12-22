@@ -223,7 +223,7 @@
     "component.organization_infrastructure": {
       "verifier_files": {
         "tests/integration/organization-bootstrap.integration.test.ts": {
-          "content_hash": "13bba5de0d7bc00e4bba029a0b9293c05146ccddae5db04b23ff67441e057e7b"
+          "content_hash": "1de0779a5e5831db1b85e1f976f03fd1e2d6b6d2509a336a7dcfd89509b2cd79"
         },
         "tests/integration/organization-rls.integration.test.ts": {
           "content_hash": "def6928a413aee84a0da31cc42922cdf4c566f29432646f30106055192d40987"
