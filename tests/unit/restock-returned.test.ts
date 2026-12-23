@@ -27,11 +27,11 @@ function setup() {
   const statements: string[] = [];
   const transaction: TransactionContext = {
     kind: "transaction", driver: {},
-    async query(statement, parameters) {
+    query(statement, parameters) {
       statements.push(statement);
-      if (statement.includes("current_setting")) return [{ value: marker }];
+      if (statement.includes("current_setting")) return Promise.resolve([{ value: marker }]);
       if (statement.includes("set_config")) marker = parameters?.[1] as string;
-      return [];
+      return Promise.resolve([]);
     },
     async withOperationScope(operation, work) {
       const rows = await transaction.query("select current_setting($1, true) as value", ["request.inventory_internal_operation"]);
@@ -56,15 +56,15 @@ function setup() {
     claimIdempotency: vi.fn<InventoryRepository["claimIdempotency"]>(),
     completeIdempotency: vi.fn<InventoryRepository["completeIdempotency"]>(),
     appendOutboxEvent: vi.fn<InventoryRepository["appendOutboxEvent"]>(),
-    lockOrCreatePosition: vi.fn<InventoryRepository["lockOrCreatePosition"]>(async (state) => {
+    lockOrCreatePosition: vi.fn<InventoryRepository["lockOrCreatePosition"]>((state) => {
       lockOrder.push(state.productId);
-      return { id: asInventoryPositionId("77777777-7777-7777-7777-777777777777"),
-        state: { ...state, onHandQuantity: BigInt(10), reservedQuantity: BigInt(3) } };
+      return Promise.resolve({ id: asInventoryPositionId("77777777-7777-7777-7777-777777777777"),
+        state: { ...state, onHandQuantity: BigInt(10), reservedQuantity: BigInt(3) } });
     }),
     savePosition: vi.fn<InventoryRepository["savePosition"]>(async () => {}),
-    appendStockMovement: vi.fn<InventoryRepository["appendStockMovement"]>(async (input) => {
+    appendStockMovement: vi.fn<InventoryRepository["appendStockMovement"]>((input) => {
       movements.push(input);
-      return asStockMovementId("88888888-8888-8888-8888-888888888888");
+      return Promise.resolve(asStockMovementId("88888888-8888-8888-8888-888888888888"));
     }),
   };
   const writer = new TransactionBoundInventoryReturnWriterFactory({ forTransaction: (tx) => {
@@ -81,7 +81,7 @@ describe("transaction-bound Return restock", () => {
     const transaction: TransactionContext = {
       kind: "transaction",
       driver: {},
-      query: vi.fn<TransactionQuery["query"]>(async () => [{
+      query: vi.fn<TransactionQuery["query"]>(() => Promise.resolve([{
         id: "88888888-8888-8888-8888-888888888888",
         inventory_position_id: "77777777-7777-7777-7777-777777777777",
         business_id: businessId,
@@ -97,7 +97,7 @@ describe("transaction-bound Return restock", () => {
         operation_namespace: "sales.inspect-return",
         idempotency_key: "inspection:return-item:product",
         occurred_at: new Date("2026-09-06T00:00:00.000Z"),
-      }]),
+      }])),
       withOperationScope: (_operation, work) => work(transaction),
     };
 
@@ -118,7 +118,7 @@ describe("transaction-bound Return restock", () => {
     expect(f.repository.claimIdempotency).not.toHaveBeenCalled();
     expect(f.repository.completeIdempotency).not.toHaveBeenCalled();
     expect(f.marker()).toBe("caller-marker");
-    expect(f.statements.some((statement) => /begin|commit|savepoint/i.test(statement))).toBe(false);
+    expect(f.statements.some((statement) => /begin|commit|savepoint/iu.test(statement))).toBe(false);
   });
   it("rejects Cashier before setting markers or touching Inventory", async () => {
     const f = setup();
@@ -135,7 +135,7 @@ describe("transaction-bound Return restock", () => {
   });
   it("restores caller marker on a domain failure before writes", async () => {
     const f = setup();
-    vi.mocked(f.repository.lockOrCreatePosition).mockImplementation(async (state) => ({
+    vi.mocked(f.repository.lockOrCreatePosition).mockImplementation((state) => Promise.resolve({
       id: asInventoryPositionId("77777777-7777-7777-7777-777777777777"),
       state: { ...state, onHandQuantity: BigInt("9223372036854775807"), reservedQuantity: BigInt(0) },
     }));

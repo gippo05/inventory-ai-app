@@ -36,11 +36,11 @@ class FakeTransactionManager implements TransactionManager {
   readonly transaction: FakeTransaction = new FakeTransaction();
 
   async withinTransaction<T>(work: (context: TransactionContext) => Promise<T>): Promise<T> {
-    return work(this.transaction);
+    return await work(this.transaction);
   }
 
   async withinActorTransaction<T>(_actorId: typeof actorId, work: (context: TransactionContext) => Promise<T>): Promise<T> {
-    return work(this.transaction);
+    return await work(this.transaction);
   }
 }
 
@@ -49,12 +49,12 @@ class FakeTransaction implements TransactionContext {
   readonly driver = {};
   marker = "";
 
-  async query(statement: string, parameters: readonly unknown[] = []): Promise<readonly Record<string, unknown>[]> {
-    if (statement.includes("current_setting")) return [{ value: this.marker }];
+  query(statement: string, parameters: readonly unknown[] = []): Promise<readonly Record<string, unknown>[]> {
+    if (statement.includes("current_setting")) return Promise.resolve([{ value: this.marker }]);
     if (statement.includes("set_config")) {
       this.marker = String(parameters[1] ?? "");
     }
-    return [];
+    return Promise.resolve([]);
   }
 
   withOperationScope<T>(_operation: TransactionOperation, work: (scopedContext: TransactionContext) => Promise<T>): Promise<T> {
@@ -70,54 +70,59 @@ class FakeSalesRepository implements SalesRepository {
   payments: SalesPaymentInsert[] = [];
   outbox: SalesOutboxInsert[] = [];
 
-  async claimIdempotency(input: { requestFingerprint: string }): Promise<SalesIdempotencyClaim> {
+  claimIdempotency(input: { requestFingerprint: string }): Promise<SalesIdempotencyClaim> {
     this.pendingFingerprint = input.requestFingerprint;
-    if (!this.committed) return { kind: "CLAIMED", recordId: "66666666-6666-6666-6666-666666666666" };
-    if (this.committed.fingerprint !== input.requestFingerprint) throw new SalesRepositoryError("IDEMPOTENCY_CONFLICT");
-    return {
+    if (!this.committed) return Promise.resolve({ kind: "CLAIMED", recordId: "66666666-6666-6666-6666-666666666666" });
+    if (this.committed.fingerprint !== input.requestFingerprint) return Promise.reject(new SalesRepositoryError("IDEMPOTENCY_CONFLICT"));
+    return Promise.resolve({
       kind: "COMMITTED",
       record: {
         id: "66666666-6666-6666-6666-666666666666",
         requestFingerprint: this.committed.fingerprint,
         outcome: this.committed.outcome,
       },
-    };
+    });
   }
 
-  async completeIdempotency(recordId: string, outcome: unknown): Promise<void> {
+  completeIdempotency(recordId: string, outcome: unknown): Promise<void> {
     assertCompletedRecordId(recordId); this.committed = { fingerprint: this.pendingFingerprint!, outcome };
+    return Promise.resolve();
   }
 
-  async createOrder(input: SalesOrderInsert): Promise<void> {
+  createOrder(input: SalesOrderInsert): Promise<void> {
     this.orders.push(input);
+    return Promise.resolve();
   }
 
-  async createOrderItems(input: readonly SalesOrderItemInsert[]): Promise<void> {
+  createOrderItems(input: readonly SalesOrderItemInsert[]): Promise<void> {
     this.items.push(...input);
+    return Promise.resolve();
   }
 
-  async createPayments(input: readonly SalesPaymentInsert[]): Promise<void> {
+  createPayments(input: readonly SalesPaymentInsert[]): Promise<void> {
     this.payments.push(...input);
+    return Promise.resolve();
   }
 
-  async lockOrderForWholesale(): Promise<Order | null> {
-    return null;
+  lockOrderForWholesale(): Promise<Order | null> {
+    return Promise.resolve(null);
   }
 
-  async listOrderPayments(): Promise<readonly PaymentRecord[]> {
-    return [];
+  listOrderPayments(): Promise<readonly PaymentRecord[]> {
+    return Promise.resolve([]);
   }
 
-  async markWholesaleFulfilled(): Promise<void> {
-    throw new SalesRepositoryError("INVALID_STATE");
+  markWholesaleFulfilled(): Promise<void> {
+    return Promise.reject(new SalesRepositoryError("INVALID_STATE"));
   }
 
-  async markWholesaleCancelled(): Promise<void> {
-    throw new SalesRepositoryError("INVALID_STATE");
+  markWholesaleCancelled(): Promise<void> {
+    return Promise.reject(new SalesRepositoryError("INVALID_STATE"));
   }
 
-  async appendOutboxEvent(input: SalesOutboxInsert): Promise<void> {
+  appendOutboxEvent(input: SalesOutboxInsert): Promise<void> {
     this.outbox.push(input);
+    return Promise.resolve();
   }
 
   pendingFingerprint: string | null = null;
@@ -126,9 +131,9 @@ class FakeSalesRepository implements SalesRepository {
 class FakeInventoryWriter implements InventoryCommerceWriter {
   demands: readonly { readonly productId: string; readonly quantity: bigint }[] = [];
 
-  async fulfillAvailable(fulfillmentCommand: { readonly demands: readonly { readonly productId: string; readonly quantity: bigint }[] }) {
+  fulfillAvailable(fulfillmentCommand: { readonly demands: readonly { readonly productId: string; readonly quantity: bigint }[] }) {
     this.demands = fulfillmentCommand.demands;
-    return [];
+    return Promise.resolve([]);
   }
 }
 
@@ -167,16 +172,16 @@ function command(overrides: Partial<CompletePhysicalSaleCommand> = {}): Complete
 
 function service(role: "OWNER" | "MANAGER" | "CASHIER", sales: FakeSalesRepository, inventory: FakeInventoryWriter) {
   const reader: CatalogCommerceReader = {
-    resolveProduct: async () => product(),
-    resolveBundle: async () => null,
-    resolvePrice: async () => null,
+    resolveProduct: () => Promise.resolve(product()),
+    resolveBundle: () => Promise.resolve(null),
+    resolvePrice: () => Promise.resolve(null),
   };
   const catalogReaders: CatalogCommerceReaderFactory = { forTransaction: () => reader };
   const inventoryWriters: InventoryCommerceWriterFactory = { forTransaction: () => inventory };
   const salesRepositories: SalesRepositoryFactory = { forTransaction: () => sales };
   const transactions = new FakeTransactionManager();
   const execution = new CompletePhysicalSale(
-    { getExecutionContext: async () => context(role) },
+    { getExecutionContext: () => Promise.resolve(context(role)) },
     transactions,
     salesRepositories,
     catalogReaders,
@@ -192,11 +197,11 @@ describe("CompletePhysicalSale", () => {
     const bundleId = asBundleId("99999999-9999-9999-9999-999999999999");
     const components = [{ productId, requiredQuantity: BigInt(3) }];
     const execution = new CompletePhysicalSale(
-      { getExecutionContext: async () => context("CASHIER") }, new FakeTransactionManager(),
+      { getExecutionContext: () => Promise.resolve(context("CASHIER")) }, new FakeTransactionManager(),
       { forTransaction: () => sales },
       { forTransaction: () => ({
-        resolveProduct: async () => product(), resolvePrice: async () => null,
-        resolveBundle: async () => ({ targetType: "BUNDLE", bundleId, businessId, name: "Historical kit", sku: "KIT",
+        resolveProduct: () => Promise.resolve(product()), resolvePrice: () => Promise.resolve(null),
+        resolveBundle: () => Promise.resolve({ targetType: "BUNDLE", bundleId, businessId, name: "Historical kit", sku: "KIT",
           currentRetailPrice: php(1000), currentTechnicianPrice: php(800), currentCost: null, components }),
       }) },
       { forTransaction: () => inventory },
@@ -220,14 +225,14 @@ describe("CompletePhysicalSale", () => {
       unitCostSnapshot: null,
     };
     expect(() => calculateOrderItemSnapshot({ ...base, bundleComponentsSnapshot: null }))
-      .toThrowError(/INVALID_ORDER_STATE/);
+      .toThrowError(/INVALID_ORDER_STATE/u);
     expect(() => calculateOrderItemSnapshot({ ...base, bundleComponentsSnapshot: [
       { productId, requiredQuantity: BigInt(1) },
       { productId, requiredQuantity: BigInt(2) },
-    ] })).toThrowError(/INVALID_ORDER_STATE/);
+    ] })).toThrowError(/INVALID_ORDER_STATE/u);
     expect(() => calculateOrderItemSnapshot({ ...base, bundleComponentsSnapshot: [
       { productId, requiredQuantity: BigInt(0) },
-    ] })).toThrowError(/INVALID_ORDER_STATE/);
+    ] })).toThrowError(/INVALID_ORDER_STATE/u);
   });
   it("creates a safe paid Product sale and aggregates Product demand", async () => {
     const sales = new FakeSalesRepository();
@@ -291,10 +296,7 @@ describe("CompletePhysicalSale", () => {
       const sales = new FakeSalesRepository();
       const inventory = new FakeInventoryWriter();
       const { execution } = service("CASHIER", sales, inventory);
-      const malformedLine = {
-        ...command().lines[0]!,
-        expectedBaseUnitPrice,
-      } as unknown as CompletePhysicalSaleCommand["lines"][number];
+      const malformedLine = Object.assign({ ...command().lines[0]! }, { expectedBaseUnitPrice });
 
       await expect(execution.execute(command({
         idempotencyKey: `missing-price-${label}`,

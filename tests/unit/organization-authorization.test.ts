@@ -67,12 +67,12 @@ describe("trusted execution context resolution", () => {
   };
   const location: AuthoritativeLocation = { id: locationId, businessId, isActive: true };
 
-  const actorProvider = { getActorId: async () => actorId };
+  const actorProvider = { getActorId: () => Promise.resolve(actorId) };
 
   function port(overrides: Partial<OrganizationAuthorizationPort> = {}): OrganizationAuthorizationPort {
     return {
-      findMembership: async () => membership,
-      findLocation: async () => location,
+      findMembership: () => Promise.resolve(membership),
+      findLocation: () => Promise.resolve(location),
       ...overrides,
     };
   }
@@ -96,7 +96,7 @@ describe("trusted execution context resolution", () => {
   });
 
   it("fails closed when the authenticated actor provider has no actor", async () => {
-    const unauthenticated = { getActorId: async () => null };
+    const unauthenticated = { getActorId: () => Promise.resolve(null) };
     await expect(new ExecutionContextResolver(port(), unauthenticated).resolve({ businessId, locationId })).rejects.toMatchObject({
       code: "UNAUTHENTICATED",
     });
@@ -104,7 +104,7 @@ describe("trusted execution context resolution", () => {
 
   it("fails closed when membership is missing or inactive", async () => {
     const missingMembership = new ExecutionContextResolver(
-      port({ findMembership: async () => null }),
+      port({ findMembership: () => Promise.resolve(null) }),
       actorProvider,
     );
     await expect(missingMembership.resolve({ businessId, locationId })).rejects.toMatchObject({
@@ -112,7 +112,7 @@ describe("trusted execution context resolution", () => {
     });
 
     const inactiveMembership = new ExecutionContextResolver(
-      port({ findMembership: async () => ({ ...membership, isActive: false }) }),
+      port({ findMembership: () => Promise.resolve({ ...membership, isActive: false }) }),
       actorProvider,
     );
     await expect(inactiveMembership.resolve({ businessId, locationId })).rejects.toMatchObject({
@@ -122,7 +122,7 @@ describe("trusted execution context resolution", () => {
 
   it("fails closed for foreign and inactive locations", async () => {
     const foreignLocation = new ExecutionContextResolver(
-      port({ findLocation: async () => ({ ...location, businessId: asBusinessId("55555555-5555-5555-5555-555555555555") }) }),
+      port({ findLocation: () => Promise.resolve({ ...location, businessId: asBusinessId("55555555-5555-5555-5555-555555555555") }) }),
       actorProvider,
     );
     await expect(foreignLocation.resolve({ businessId, locationId })).rejects.toMatchObject({
@@ -130,7 +130,7 @@ describe("trusted execution context resolution", () => {
     });
 
     const inactiveLocation = new ExecutionContextResolver(
-      port({ findLocation: async () => ({ ...location, isActive: false }) }),
+      port({ findLocation: () => Promise.resolve({ ...location, isActive: false }) }),
       actorProvider,
     );
     await expect(inactiveLocation.resolve({ businessId, locationId })).rejects.toMatchObject({
@@ -140,7 +140,7 @@ describe("trusted execution context resolution", () => {
 
   it("does not accept a membership with a forged actor or business", async () => {
     const forgedMembership = new ExecutionContextResolver(
-      port({ findMembership: async () => ({ ...membership, actorId: asActorId("66666666-6666-6666-6666-666666666666") }) }),
+      port({ findMembership: () => Promise.resolve({ ...membership, actorId: asActorId("66666666-6666-6666-6666-666666666666") }) }),
       actorProvider,
     );
     await expect(forgedMembership.resolve({ businessId, locationId })).rejects.toMatchObject({
@@ -148,7 +148,7 @@ describe("trusted execution context resolution", () => {
     });
 
     const forgedBusiness = new ExecutionContextResolver(
-      port({ findMembership: async () => ({ ...membership, businessId: asBusinessId("77777777-7777-7777-7777-777777777777") }) }),
+      port({ findMembership: () => Promise.resolve({ ...membership, businessId: asBusinessId("77777777-7777-7777-7777-777777777777") }) }),
       actorProvider,
     );
     await expect(forgedBusiness.resolve({ businessId, locationId })).rejects.toThrow(
@@ -165,26 +165,26 @@ describe("trusted execution context resolution", () => {
 });
 
 function client(getUser: () => Promise<unknown>): RequestBoundSupabaseClient {
-  return { auth: { getUser } } as unknown as RequestBoundSupabaseClient;
+  return { auth: { getUser } } as RequestBoundSupabaseClient;
 }
 
 describe("request-bound Supabase actor provider", () => {
   it("returns the authenticated user id", async () => {
     const provider = new SupabaseAuthenticatedActorProvider(
-      client(async () => ({ data: { user: { id: actorId } }, error: null })),
+      client(() => Promise.resolve({ data: { user: { id: actorId } }, error: null })),
     );
     await expect(provider.getActorId()).resolves.toBe(actorId);
   });
 
   it("fails closed for missing, failed, or throwing auth responses", async () => {
     await expect(
-      new SupabaseAuthenticatedActorProvider(client(async () => ({ data: { user: null }, error: null }))).getActorId(),
+      new SupabaseAuthenticatedActorProvider(client(() => Promise.resolve({ data: { user: null }, error: null }))).getActorId(),
     ).resolves.toBeNull();
     await expect(
-      new SupabaseAuthenticatedActorProvider(client(async () => ({ data: { user: null }, error: new Error("auth failed") }))).getActorId(),
+      new SupabaseAuthenticatedActorProvider(client(() => Promise.resolve({ data: { user: null }, error: new Error("auth failed") }))).getActorId(),
     ).resolves.toBeNull();
     await expect(
-      new SupabaseAuthenticatedActorProvider(client(async () => { throw new Error("auth failed"); })).getActorId(),
+      new SupabaseAuthenticatedActorProvider(client(() => Promise.reject(new Error("auth failed")))).getActorId(),
     ).resolves.toBeNull();
   });
 });
@@ -192,20 +192,20 @@ describe("request-bound Supabase actor provider", () => {
 describe("transactional execution context resolution", () => {
   it("uses the verified request actor inside an actor-scoped transaction and ignores forged body authority", async () => {
     let scopedActor: string | undefined;
-    const transaction: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, work) => work(transaction) };
+    const transaction: TransactionContext = { kind: "transaction", driver: {}, query: () => Promise.resolve([]), withOperationScope: (_operation, work) => work(transaction) };
     const transactions: TransactionManager = {
-      withinTransaction: async (work) => work(transaction),
-      withinActorTransaction: async (actor, work) => {
+      withinTransaction: (work) => work(transaction),
+      withinActorTransaction: (actor, work) => {
         scopedActor = actor;
         return work(transaction);
       },
     };
     const authorization: OrganizationAuthorizationPort = {
-      findMembership: async () => ({ id: membershipId, actorId, businessId, role: "OWNER", isActive: true }),
-      findLocation: async () => ({ id: locationId, businessId, isActive: true }),
+      findMembership: () => Promise.resolve({ id: membershipId, actorId, businessId, role: "OWNER", isActive: true }),
+      findLocation: () => Promise.resolve({ id: locationId, businessId, isActive: true }),
     };
     const repositories: OrganizationAuthorizationPortFactory = { forTransaction: () => authorization };
-    const resolver = new TransactionalExecutionContextResolver({ getActorId: async () => actorId }, transactions, repositories);
+    const resolver = new TransactionalExecutionContextResolver({ getActorId: () => Promise.resolve(actorId) }, transactions, repositories);
 
     const result = await resolver.resolve({
       businessId,

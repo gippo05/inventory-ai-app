@@ -19,7 +19,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
   const inventory = new TransactionBoundInventoryReturnWriterFactory(new DrizzleInventoryRepositoryFactory());
 
   function services(role: TestRole = "MANAGER", selected = tenant, transactions: TransactionManager = selected.transactions, repositoryFactory: ReturnRepositoryFactory = repositories) {
-    const contexts = { getExecutionContext: async () => selected.context(role) };
+    const contexts = { getExecutionContext: () => Promise.resolve(selected.context(role)) };
     const deps = [contexts, transactions, repositoryFactory, inventory] as const;
     return {
       create: new CreateReturn(...deps), receive: new ReceiveReturn(...deps), inspect: new InspectReturn(...deps),
@@ -37,7 +37,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     return result;
   }
   async function refundRequest(orderId: string, amount = BigInt(500), key = randomUUID()) {
-    return services("CASHIER").request.execute({ orderId, amount: php(amount), reason: "Refund requested", idempotencyKey: key });
+    return await services("CASHIER").request.execute({ orderId, amount: php(amount), reason: "Refund requested", idempotencyKey: key });
   }
   async function financial(orderId: string) {
     const rows = await fixture.admin.sql`select
@@ -69,7 +69,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
   function failOutbox(): ReturnRepositoryFactory {
     return { forTransaction: (tx) => new Proxy(repositories.forTransaction(tx), {
       get(target, key, receiver) {
-        if (key === "appendOutboxEvent") return async () => { throw new Error("Injected outbox failure"); };
+        if (key === "appendOutboxEvent") return () => Promise.reject(new Error("Injected outbox failure"));
         const value = Reflect.get(target, key, receiver);
         return typeof value === "function" ? value.bind(target) : value;
       },
@@ -78,7 +78,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
   function failRefund(): ReturnRepositoryFactory {
     return { forTransaction: (tx) => new Proxy(repositories.forTransaction(tx), {
       get(target, key, receiver) {
-        if (key === "createRefund") return async () => { throw new Error("Injected refund failure"); };
+        if (key === "createRefund") return () => Promise.reject(new Error("Injected refund failure"));
         const value = Reflect.get(target, key, receiver);
         return typeof value === "function" ? value.bind(target) : value;
       },
@@ -87,16 +87,16 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
   function failIdempotencyCompletion(): ReturnRepositoryFactory {
     return { forTransaction: (tx) => new Proxy(repositories.forTransaction(tx), {
       get(target, key, receiver) {
-        if (key === "completeIdempotency") return async () => { throw new Error("Injected idempotency completion failure"); };
+        if (key === "completeIdempotency") return () => Promise.reject(new Error("Injected idempotency completion failure"));
         const value = Reflect.get(target, key, receiver);
         return typeof value === "function" ? value.bind(target) : value;
       },
     }) };
   }
 
-  beforeAll(async () => fixture.start());
+  beforeAll(() => fixture.start());
   beforeEach(async () => { tenant = await fixture.tenant(); });
-  afterAll(async () => fixture.close());
+  afterAll(() => fixture.close());
 
   it("records multiple fixed quantities and rejects aggregate over-return without partial residue", async () => {
     const sale = await tenant.sold(BigInt(5));
@@ -262,7 +262,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const result = await received();
     await services("MANAGER").inspect.execute(disposition(result, BigInt(1), BigInt(0)));
     const inventoryQuery = new InventoryQueryService(
-      { getExecutionContext: async () => tenant.context("MANAGER") },
+      { getExecutionContext: () => Promise.resolve(tenant.context("MANAGER")) },
       tenant.transactions,
       new DrizzleInventoryRepositoryFactory(),
     );
@@ -381,7 +381,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     expect(await tenant.stock()).toEqual(beforeStock);
     const history = await fixture.admin.sql`select requested_by,decided_by from public.refund_requests where id=${request.refundRequestId}::uuid`;
     expect(history[0]).toMatchObject({ requested_by: tenant.actors.CASHIER, decided_by: tenant.actors.OWNER });
-    const query = new SalesOrderQueryService({ getExecutionContext: async () => tenant.context() }, tenant.transactions, new DrizzleSalesQueryRepositoryFactory());
+    const query = new SalesOrderQueryService({ getExecutionContext: () => Promise.resolve(tenant.context()) }, tenant.transactions, new DrizzleSalesQueryRepositoryFactory());
     const detail = await query.getOrderDetail({ businessId: tenant.businessId, locationId: tenant.locationId, orderId: sale.orderId as never });
     expect(detail.outstandingAmount).toEqual(php(0));
     expect(detail.paidAmount).toEqual(php(1000));
@@ -393,7 +393,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const request = await refundRequest(sale.orderId, BigInt(200));
     await services().approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() });
     expect(await financial(sale.orderId)).toEqual({ paid: "500", refunded: "200" });
-    const query = new SalesOrderQueryService({ getExecutionContext: async () => tenant.context() }, tenant.transactions, new DrizzleSalesQueryRepositoryFactory());
+    const query = new SalesOrderQueryService({ getExecutionContext: () => Promise.resolve(tenant.context()) }, tenant.transactions, new DrizzleSalesQueryRepositoryFactory());
     const detail = await query.getOrderDetail({ businessId: tenant.businessId, locationId: tenant.locationId, orderId: sale.orderId as never });
     expect(detail.outstandingAmount).toEqual(php(500));
     expect(detail.paymentStatus).toBe("PARTIALLY_PAID");
@@ -415,7 +415,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const sale = await tenant.sold(BigInt(1), false, BigInt(500));
     const request = await refundRequest(sale.orderId, BigInt(500));
     const payment = new RecordOrderPayment(
-      { getExecutionContext: async () => tenant.context("MANAGER") }, tenant.transactions, new DrizzleSalesRepositoryFactory(),
+      { getExecutionContext: () => Promise.resolve(tenant.context("MANAGER")) }, tenant.transactions, new DrizzleSalesRepositoryFactory(),
     );
     const outcomes = await Promise.allSettled([
       services("MANAGER").approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() }),
@@ -482,7 +482,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     expect(approved.status).toBe("APPROVED");
     expect(approved.refundId).toBeTruthy();
     const query = new SalesReturnQueryService(
-      { getExecutionContext: async () => tenant.context("MANAGER") }, tenant.transactions, new DrizzleReturnQueryRepositoryFactory(),
+      { getExecutionContext: () => Promise.resolve(tenant.context("MANAGER")) }, tenant.transactions, new DrizzleReturnQueryRepositoryFactory(),
     );
     await expect(query.getOrderReturnable({ businessId: tenant.businessId, locationId: tenant.locationId, orderId: sale.orderId }))
       .resolves.toMatchObject({ paidAmount: "1000", refundedAmount: "1000", netPaidAmount: "0", refundableAmount: "0", outstandingAmount: "0", paymentStatus: "PAID", refundStatus: "REFUNDED" });
@@ -565,7 +565,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     expect(movements).toEqual([
       { historical_bundle_source: "LEGACY_SALE_MOVEMENTS", product_id: tenant.productA, quantity: "1" },
       { historical_bundle_source: "LEGACY_SALE_MOVEMENTS", product_id: tenant.productB, quantity: "2" },
-    ].sort((left, right) => left.product_id.localeCompare(right.product_id)));
+    ].toSorted((left, right) => left.product_id.localeCompare(right.product_id)));
   });
 
   it("keeps an ambiguous legacy Bundle recordable/receivable but fails closed for positive restock", async () => {

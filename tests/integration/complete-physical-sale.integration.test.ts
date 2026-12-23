@@ -67,7 +67,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
   function completePhysicalSale(role: "MANAGER" | "CASHIER" | "OWNER" = "CASHIER"): CompletePhysicalSale {
     const transactions = new DrizzleTransactionManager(runtimeDatabase());
     return new CompletePhysicalSale(
-      { getExecutionContext: async () => context(role) },
+      { getExecutionContext: () => Promise.resolve(context(role)) },
       transactions,
       new DrizzleSalesRepositoryFactory(),
       new TransactionBoundCatalogCommerceReaderFactory(new DrizzleCatalogRepositoryFactory()),
@@ -93,7 +93,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
 
   async function receive(productId: string, quantity: number): Promise<void> {
     const service = new ReceiveStock(
-      { getExecutionContext: async () => context("MANAGER") },
+      { getExecutionContext: () => Promise.resolve(context("MANAGER")) },
       new DrizzleTransactionManager(runtimeDatabase()),
       new DrizzleInventoryRepositoryFactory(),
       new DrizzleCatalogRepositoryFactory(),
@@ -288,7 +288,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
     expect(stock).toEqual([
       { product_id: productA, on_hand_quantity: "2" },
       { product_id: productB, on_hand_quantity: "4" },
-    ].sort((left, right) => left.product_id.localeCompare(right.product_id)));
+    ].toSorted((left, right) => left.product_id.localeCompare(right.product_id)));
   });
 
   it("resolves same-UUID Product and Bundle targets independently", async () => {
@@ -319,7 +319,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
     expect(stock).toEqual([
       { product_id: productA, on_hand_quantity: "1" },
       { product_id: productB, on_hand_quantity: "0" },
-    ].sort((left, right) => left.product_id.localeCompare(right.product_id)));
+    ].toSorted((left, right) => left.product_id.localeCompare(right.product_id)));
   });
 
   it("rolls back underpayment, overpayment, stale price, and insufficient Available", async () => {

@@ -35,7 +35,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
     actorId: string,
     work: (client: QueryClient) => Promise<T>,
   ): Promise<T> {
-    return database().sql.begin(async (client) => {
+    return await database().sql.begin(async (client) => {
       await client.unsafe("set local role authenticated");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
@@ -46,7 +46,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
     actorId: string,
     work: (client: QueryClient) => Promise<T>,
   ): Promise<T> {
-    return runtimeDatabase().sql.begin(async (client) => {
+    return await runtimeDatabase().sql.begin(async (client) => {
       await client.unsafe("set local role inventory_app");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
@@ -324,15 +324,15 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
         `insert into public.products (business_id, sku, sku_normalized, name, category)
          values ($1::uuid, $2, 'ignored', 'Denied', 'General')`,
         [targetBusiness, `ACL-DENIED-${randomUUID()}`],
-      ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+      ))).rejects.toThrow(/permission denied/iu);
       await expect(asAuthenticatedActor(actorId, (client) => client.unsafe(
         "update public.bundles set name = 'Denied' where id = $1::uuid",
         [bundleId],
-      ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+      ))).rejects.toThrow(/permission denied/iu);
       await expect(asAuthenticatedActor(actorId, (client) => client.unsafe(
         "delete from public.bundle_components where bundle_id = $1::uuid",
         [bundleId],
-      ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+      ))).rejects.toThrow(/permission denied/iu);
     }
 
     const unchanged = await database().sql`
@@ -344,7 +344,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
     `;
     expect(unchanged).toEqual([{ name: "ACL Bundle", component_count: 1 }]);
     await expect(asAuthenticatedActor(ownerActor, (client) =>
-      client.unsafe("select id from public.products where id = $1::uuid", [productId]))).rejects.toThrow(/permission denied/i);
+      client.unsafe("select id from public.products where id = $1::uuid", [productId]))).rejects.toThrow(/permission denied/iu);
   });
 
   it("enforces OWNER/MANAGER mutation, CASHIER read-only, and foreign-tenant denial", async () => {
@@ -357,16 +357,16 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       `insert into public.products (id, business_id, sku, sku_normalized, name, category)
        values ($1::uuid, $2::uuid, 'FOREIGN-1', 'ignored', 'Foreign', 'General')`,
       [foreignProduct, foreignBusiness],
-    ).then(() => undefined));
+    ));
 
     await expect(asAuthenticatedActor(cashierActor, (client) =>
-      client.unsafe("select id from public.products order by id"))).rejects.toThrow(/permission denied/i);
+      client.unsafe("select id from public.products order by id"))).rejects.toThrow(/permission denied/iu);
     await expect(
       asAuthenticatedActor(cashierActor, (client) => insertProduct(client, randomUUID(), "CASHIER-DENIED")),
-    ).rejects.toThrow(/permission denied/i);
+    ).rejects.toThrow(/permission denied/iu);
 
     await expect(asAuthenticatedActor(ownerActor, (client) =>
-      client.unsafe("select id from public.products where id = $1::uuid", [foreignProduct]))).rejects.toThrow(/permission denied/i);
+      client.unsafe("select id from public.products where id = $1::uuid", [foreignProduct]))).rejects.toThrow(/permission denied/iu);
     await asInventoryActor(ownerActor, async (client) => {
       const rows = await client.unsafe(
         "update public.products set name = 'forged' where id = $1::uuid returning id",
@@ -380,7 +380,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
         `insert into public.bundles (business_id, sku, sku_normalized, name)
          values ($1::uuid, $2, 'ignored', 'Denied')`,
         [foreignBusiness, sku],
-      ).then(() => undefined))).rejects.toThrow(/catalog mutation not authorized/i);
+      ))).rejects.toThrow(/catalog mutation not authorized/iu);
     }
 
     const directImage = productImageValues(ownerProduct, 0, true);
@@ -391,15 +391,15 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       ) values ($1::uuid, $2::uuid, $3::uuid, $4, 'image/webp',
         128, 100, 100, repeat('a', 64), $5, $6)`,
       directImage.parameters,
-    ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+    ))).rejects.toThrow(/permission denied/iu);
     await expect(asAuthenticatedActor(cashierActor, (client) => client.unsafe(
       "update public.product_images set is_primary = false where product_id = $1::uuid",
       [ownerProduct],
-    ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+    ))).rejects.toThrow(/permission denied/iu);
     await expect(asAuthenticatedActor(foreignActor, (client) => client.unsafe(
       "delete from public.product_images where product_id = $1::uuid",
       [ownerProduct],
-    ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+    ))).rejects.toThrow(/permission denied/iu);
   });
 
   it("normalizes display SKUs and enforces Business-wide uniqueness across Product and Bundle", async () => {
@@ -413,7 +413,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
     await asInventoryActor(ownerActor, (client) => client.unsafe(
       "update public.products set sku_normalized = 'forged-normalization' where id = $1::uuid",
       [productId],
-    ).then(() => undefined));
+    ));
     const normalizationProtected = await database().sql`
       select sku_normalized from public.products where id = ${productId}::uuid
     `;
@@ -423,20 +423,20 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       `insert into public.bundles (business_id, sku, sku_normalized, name)
        values ($1::uuid, 'merchant sku', 'forged', 'Duplicate')`,
       [business],
-    ).then(() => undefined))).rejects.toThrow(/catalog SKU already exists|unique/i);
+    ))).rejects.toThrow(/catalog SKU already exists|unique/iu);
 
     await expect(asInventoryActor(ownerActor, (client) => insertProduct(
       client, randomUUID(), "MERCHANT SKU", "Duplicate Product",
-    ))).rejects.toThrow(/unique/i);
+    ))).rejects.toThrow(/unique/iu);
 
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
       "update public.products set archived_at = now() where id = $1::uuid",
       [productId],
-    ).then(() => undefined))).rejects.toThrow(/archive_requires_inactive/i);
+    ))).rejects.toThrow(/archive_requires_inactive/iu);
     await asInventoryActor(ownerActor, (client) => client.unsafe(
       "update public.products set status = 'INACTIVE', archived_at = now() where id = $1::uuid",
       [productId],
-    ).then(() => undefined));
+    ));
   });
 
   it("serializes a concurrent Product-vs-Bundle normalized SKU collision", async () => {
@@ -481,7 +481,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       releaseFirst();
     }
     await firstWriter;
-    await expect(secondWriter).rejects.toThrow(/catalog SKU already exists/i);
+    await expect(secondWriter).rejects.toThrow(/catalog SKU already exists/iu);
     const surviving = await database().sql`
       select
         (select count(*)::int from public.products where business_id = ${business}::uuid and sku_normalized = ${sku.toLowerCase()}) as products,
@@ -562,7 +562,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
         current_cost_minor, current_cost_currency
       ) values ($1::uuid, 'BAD-MONEY-PAIR', 'ignored', 'Bad', 'General', 1, null)`,
       [business],
-    ).then(() => undefined))).rejects.toThrow(/products_cost_pair/i);
+    ))).rejects.toThrow(/products_cost_pair/iu);
 
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
       `insert into public.products (
@@ -571,7 +571,7 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
         current_retail_price_minor, current_retail_price_currency
       ) values ($1::uuid, 'BAD-CURRENCY', 'ignored', 'Bad', 'General', 1, 'PHP', 2, 'USD')`,
       [business],
-    ).then(() => undefined))).rejects.toThrow(/products_(money_same_currency|retail_operating_currency)/i);
+    ))).rejects.toThrow(/products_(money_same_currency|retail_operating_currency)/iu);
 
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
       `insert into public.bundles (
@@ -579,20 +579,20 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
         current_retail_price_minor, current_retail_price_currency
       ) values ($1::uuid, 'BAD-BUNDLE-MONEY', 'ignored', 'Bad Bundle', -1, 'php')`,
       [business],
-    ).then(() => undefined))).rejects.toThrow(/bundles_(nonnegative_retail_price|retail_operating_currency|default_price_currency_format)/iu);
+    ))).rejects.toThrow(/bundles_(nonnegative_retail_price|retail_operating_currency|default_price_currency_format)/iu);
 
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
       "update public.bundles set archived_at = now() where id = $1::uuid",
       [bundleId],
-    ).then(() => undefined))).rejects.toThrow(/archive_requires_inactive/i);
+    ))).rejects.toThrow(/archive_requires_inactive/iu);
     await asInventoryActor(ownerActor, (client) => client.unsafe(
       "update public.bundles set status = 'INACTIVE', archived_at = now() where id = $1::uuid",
       [bundleId],
-    ).then(() => undefined));
+    ));
 
     await expect(database().sql`
       update public.catalog_price_history set amount_minor = 999 where product_id = ${productId}::uuid
-    `).rejects.toThrow(/append-only/i);
+    `).rejects.toThrow(/append-only/iu);
   });
 
   it("keeps Bundle components tenant-consistent, unique, and strictly positive", async () => {
@@ -616,12 +616,12 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       `insert into public.bundle_components (business_id, bundle_id, product_id, required_quantity)
        values ($1::uuid, $2::uuid, $3::uuid, 1)`,
       [business, bundleId, productId],
-    ).then(() => undefined))).rejects.toThrow(/bundle_components_bundle_product_key/i);
+    ))).rejects.toThrow(/bundle_components_bundle_product_key/iu);
     await expect(asInventoryActor(managerActor, (client) => client.unsafe(
       `update public.bundle_components set required_quantity = 0
        where bundle_id = $1::uuid and product_id = $2::uuid`,
       [bundleId, productId],
-    ).then(() => undefined))).rejects.toThrow(/required_quantity/i);
+    ))).rejects.toThrow(/required_quantity/iu);
   });
 
   it("enforces normalized ProductImage metadata, contiguous order, and exactly one primary", async () => {
@@ -642,24 +642,24 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
     await expect(asAuthenticatedActor(ownerActor, (client) => client.unsafe(
       "delete from public.products where id = $1::uuid",
       [productId],
-    ).then(() => undefined))).rejects.toThrow(/permission denied/i);
+    ))).rejects.toThrow(/permission denied/iu);
     await expect(database().sql`
       delete from public.products where id = ${productId}::uuid
-    `).rejects.toThrow(/archived, not deleted/i);
+    `).rejects.toThrow(/archived, not deleted/iu);
     await expect(database().sql`
       delete from public.businesses where id = ${business}::uuid
-    `).rejects.toThrow(/object cleanup before deletion/i);
+    `).rejects.toThrow(/object cleanup before deletion/iu);
 
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
       "update public.product_images set width = 50 where product_id = $1::uuid and sort_order = 0",
       [productId],
-    ).then(() => undefined))).rejects.toThrow(/normalized object metadata are immutable/i);
+    ))).rejects.toThrow(/normalized object metadata are immutable/iu);
 
-    await expect(asInventoryActor(ownerActor, (client) => insertImage(client, productId, 8))).rejects.toThrow(/sort_order/i);
+    await expect(asInventoryActor(ownerActor, (client) => insertImage(client, productId, 8))).rejects.toThrow(/sort_order/iu);
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
       "update public.product_images set is_primary = false where product_id = $1::uuid and is_primary",
       [productId],
-    ).then(() => undefined))).rejects.toThrow(/exactly one primary/i);
+    ))).rejects.toThrow(/exactly one primary/iu);
 
     await asInventoryActor(ownerActor, async (client) => {
       await client.unsafe(

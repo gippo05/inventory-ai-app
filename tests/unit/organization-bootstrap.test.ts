@@ -17,18 +17,18 @@ const locationId = asLocationId("33333333-3333-3333-3333-333333333333");
 const membershipId = asMembershipId("44444444-4444-4444-4444-444444444444");
 
 function context(): TransactionContext {
-  const tx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, work) => work(tx) };
+  const tx: TransactionContext = { kind: "transaction", driver: {}, query: () => Promise.resolve([]), withOperationScope: (_operation, work) => work(tx) };
   return tx;
 }
 
 class FakeTransactionManager implements TransactionManager {
   actorCalls: string[] = [];
   async withinTransaction<T>(work: (transaction: TransactionContext) => Promise<T>): Promise<T> {
-    return work(context());
+    return await work(context());
   }
   async withinActorTransaction<T>(actor: typeof actorId, work: (transaction: TransactionContext) => Promise<T>): Promise<T> {
     this.actorCalls.push(actor);
-    return work(context());
+    return await work(context());
   }
 }
 
@@ -37,17 +37,17 @@ function repository(calls: string[], overrides: Partial<OrganizationBootstrapRep
   const membership: BusinessMembership = { id: membershipId, businessId, actorId, role: "OWNER", isActive: true };
   const location: Location = { id: locationId, businessId, name: "Main", isActive: true };
   return {
-    createBusiness: async (name, creator) => { calls.push(`business:${name}:${creator}`); return business; },
-    createOwnerMembership: async (tenant, creator) => { calls.push(`membership:${tenant}:${creator}`); return membership; },
-    createActiveLocation: async (tenant, name) => { calls.push(`location:${tenant}:${name}`); return location; },
-    findMembership: async (creator, tenant) => { calls.push(`find-membership:${creator}:${tenant}`); return membership; },
-    findLocation: async (tenant, locationKey) => { calls.push(`find-location:${tenant}:${locationKey}`); return location; },
+    createBusiness: (name, creator) => { calls.push(`business:${name}:${creator}`); return Promise.resolve(business); },
+    createOwnerMembership: (tenant, creator) => { calls.push(`membership:${tenant}:${creator}`); return Promise.resolve(membership); },
+    createActiveLocation: (tenant, name) => { calls.push(`location:${tenant}:${name}`); return Promise.resolve(location); },
+    findMembership: (creator, tenant) => { calls.push(`find-membership:${creator}:${tenant}`); return Promise.resolve(membership); },
+    findLocation: (tenant, locationKey) => { calls.push(`find-location:${tenant}:${locationKey}`); return Promise.resolve(location); },
     ...overrides,
   };
 }
 
 function actorProvider(actor: typeof actorId | null): AuthenticatedActorProvider {
-  return { getActorId: async () => actor };
+  return { getActorId: () => Promise.resolve(actor) };
 }
 
 describe("BootstrapBusiness", () => {
@@ -103,7 +103,7 @@ describe("BootstrapBusiness", () => {
     const calls: string[] = [];
     const base = repository(calls);
     const useCase = new BootstrapBusiness(actorProvider(actorId), transactions, {
-      forTransaction: () => ({ ...base, createActiveLocation: async () => { calls.push("location"); throw new Error("intentional bootstrap failure"); } }),
+      forTransaction: () => ({ ...base, createActiveLocation: () => { calls.push("location"); return Promise.reject(new Error("intentional bootstrap failure")); } }),
     });
 
     await expect(useCase.execute({ businessName: "Acme", locationName: "Main" })).rejects.toThrow("intentional bootstrap failure");

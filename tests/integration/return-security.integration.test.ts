@@ -13,7 +13,7 @@ async function rejected(work: Promise<unknown>, codes: readonly string[] = ["425
   expect(error).not.equal(undefined, "The forbidden SQL transaction must reject");
   expect(codes).toContain((error as { code?: string }).code);
 }
-async function cloneRestock(tx: TransactionContext, movementId: string, actorId: string, overrides: { quantity?: string; returnId?: string } = {}) {
+function cloneRestock(tx: TransactionContext, movementId: string, actorId: string, overrides: { quantity?: string; returnId?: string } = {}) {
   return tx.query(`insert into public.stock_movements(business_id,inventory_position_id,product_id,location_id,
     movement_type,quantity_delta,on_hand_before,on_hand_after,reserved_after,available_after,actor_id,
     operation_namespace,idempotency_key,source_return_id,source_return_item_id,source_order_id,source_order_item_id,historical_bundle_source)
@@ -27,12 +27,12 @@ describe("Sprint 4 direct PostgreSQL and RLS boundaries", () => {
   let tenant: ReturnTenant;
   const repositories = new DrizzleReturnRepositoryFactory();
   const inventory = new TransactionBoundInventoryReturnWriterFactory(new DrizzleInventoryRepositoryFactory());
-  beforeAll(async () => fixture.start());
+  beforeAll(() => fixture.start());
   beforeEach(async () => { tenant = await fixture.tenant(); });
-  afterAll(async () => fixture.close());
+  afterAll(() => fixture.close());
 
   function commands(role: TestRole = "MANAGER") {
-    const deps = [{ getExecutionContext: async () => tenant.context(role) }, tenant.transactions, repositories, inventory] as const;
+    const deps = [{ getExecutionContext: () => Promise.resolve(tenant.context(role)) }, tenant.transactions, repositories, inventory] as const;
     return { create: new CreateReturn(...deps), receive: new ReceiveReturn(...deps), inspect: new InspectReturn(...deps),
       request: new RequestRefund(...deps), approve: new ApproveRefund(...deps) };
   }
@@ -45,7 +45,7 @@ describe("Sprint 4 direct PostgreSQL and RLS boundaries", () => {
     return data;
   }
   async function asActor(role: TestRole, salesMarker: string, work: (tx: TransactionContext) => Promise<unknown>) {
-    return tenant.transactions.withinActorTransaction(tenant.actors[role], async (tx) => {
+    return await tenant.transactions.withinActorTransaction(tenant.actors[role], async (tx) => {
       await tx.query("select set_config('request.sales_internal_operation',$1,true)", [salesMarker]);
       await tx.query("select set_config('request.inventory_internal_operation','inventory.restock-returned',true)");
       return work(tx);
@@ -54,14 +54,17 @@ describe("Sprint 4 direct PostgreSQL and RLS boundaries", () => {
 
   it("denies browser Inventory/Return/refund writes even with both internal markers", async () => {
     const sale = await tenant.sold();
-    for (const table of ["returns", "return_items", "refund_requests", "refunds", "stock_movements", "inventory_positions"]) {
+    const denyBrowserWrite = async (statement: string) => {
       await rejected(fixture.admin.sql.begin(async (tx) => {
         await tx`set local role authenticated`;
         await tx`select set_config('request.jwt.claim.sub',${tenant.actors.OWNER},true)`;
         await tx`select set_config('request.sales_internal_operation','sales.approve-refund',true)`;
         await tx`select set_config('request.inventory_internal_operation','inventory.restock-returned',true)`;
-        await tx.unsafe(`insert into public.${table} default values`);
+        await tx.unsafe(statement);
       }), ["42501"]);
+    };
+    for (const table of ["returns", "return_items", "refund_requests", "refunds", "stock_movements", "inventory_positions"]) {
+      await denyBrowserWrite(`insert into public.${table} default values`);
     }
     expect((await tenant.counts()).refunds).toBe(0);
     expect(sale.orderId).toBeTruthy();
@@ -365,17 +368,20 @@ describe("Sprint 4 direct PostgreSQL and RLS boundaries", () => {
     const result = await returned();
     const request = await commands().request.execute({ orderId: result.orderId, amount: php(500), reason: "Refund", idempotencyKey: randomUUID() });
     await commands().approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() });
+    const denyForgedMarkerWrite = async (statement: string) => {
+      await rejected(fixture.admin.sql.begin(async (tx) => {
+        await tx`select set_config('request.jwt.claim.sub',${tenant.actors.OWNER},true)`;
+        await tx`select set_config('request.sales_internal_operation','sales.approve-refund',true)`;
+        await tx.unsafe(statement, [result.orderId]);
+      }), ["23514", "42501"]);
+    };
     for (const statement of [
       "update public.return_items set quantity=quantity+1 where order_id=$1::uuid",
       "update public.refunds set amount_minor=amount_minor+1 where order_id=$1::uuid",
       "delete from public.refunds where order_id=$1::uuid",
       "update public.payments set amount_minor=amount_minor-1 where order_id=$1::uuid",
     ]) {
-      await rejected(fixture.admin.sql.begin(async (tx) => {
-        await tx`select set_config('request.jwt.claim.sub',${tenant.actors.OWNER},true)`;
-        await tx`select set_config('request.sales_internal_operation','sales.approve-refund',true)`;
-        await tx.unsafe(statement, [result.orderId]);
-      }), ["23514", "42501"]);
+      await denyForgedMarkerWrite(statement);
     }
     expect((await fixture.admin.sql`select amount_minor::text as amount from public.payments where order_id=${result.orderId}::uuid`)[0]!.amount).toBe("1000");
   });

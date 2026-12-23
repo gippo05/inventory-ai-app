@@ -15,9 +15,9 @@ import { asProductId } from "../../src/modules/catalog";
 import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
 import type { TransactionContext, TransactionManager } from "../../src/shared/primitives/transaction";
-import type { CatalogRepository, CatalogRepositoryFactory, ProductView } from "../../src/modules/catalog";
+import type { CatalogRepository, ProductView } from "../../src/modules/catalog";
 
-const quantity = (value: number | string): bigint => BigInt(value);
+const quantity: (value: number | string) => bigint = BigInt;
 const actorId = asActorId("00000000-0000-4000-8000-000000000001");
 const businessId = asBusinessId("00000000-0000-4000-8000-000000000002");
 const locationId = asLocationId("00000000-0000-4000-8000-000000000003");
@@ -67,48 +67,51 @@ class FakeInventoryRepository implements InventoryRepository {
   completeCalls = 0;
   failOutbox = false;
 
-  async claimIdempotency(input: {
+  claimIdempotency(input: {
     requestFingerprint: string;
   }): Promise<IdempotencyClaim> {
     if (this.committed) {
       if (this.committed.fingerprint !== input.requestFingerprint) {
-        throw new InventoryRepositoryError("IDEMPOTENCY_CONFLICT");
+        return Promise.reject(new InventoryRepositoryError("IDEMPOTENCY_CONFLICT"));
       }
-      return {
+      return Promise.resolve({
         kind: "COMMITTED",
         record: {
           id: "idempotency-record",
           requestFingerprint: this.committed.fingerprint,
           outcome: this.committed.outcome,
         },
-      };
+      });
     }
-    return { kind: "CLAIMED", recordId: "idempotency-record" };
+    return Promise.resolve({ kind: "CLAIMED", recordId: "idempotency-record" });
   }
 
-  async completeIdempotency(_recordId: string, outcome: ReceiveStockOutcome): Promise<void> {
+  completeIdempotency(_recordId: string, outcome: ReceiveStockOutcome): Promise<void> {
     this.completeCalls += 1;
     this.committed = { fingerprint: canonicalFingerprint(outcome), outcome };
+    return Promise.resolve();
   }
 
-  async lockOrCreatePosition(): Promise<InventoryPositionRecord> {
-    return this.position;
+  lockOrCreatePosition(): Promise<InventoryPositionRecord> {
+    return Promise.resolve(this.position);
   }
 
-  async savePosition(position: InventoryPositionRecord): Promise<void> {
+  savePosition(position: InventoryPositionRecord): Promise<void> {
     this.saved = position;
     this.position = position;
+    return Promise.resolve();
   }
 
-  async appendStockMovement(): Promise<typeof movementId> {
+  appendStockMovement(): Promise<typeof movementId> {
     this.movementCalls += 1;
-    return movementId;
+    return Promise.resolve(movementId);
   }
 
-  async appendOutboxEvent(input: AppendOutboxEventInput): Promise<void> {
-    if (this.failOutbox) throw new InventoryRepositoryError("PERSISTENCE_FAILED");
+  appendOutboxEvent(input: AppendOutboxEventInput): Promise<void> {
+    if (this.failOutbox) return Promise.reject(new InventoryRepositoryError("PERSISTENCE_FAILED"));
     this.outboxCalls += 1;
     this.outboxPayloads.push(input.payload);
+    return Promise.resolve();
   }
 }
 
@@ -116,26 +119,23 @@ class FakeTransactions implements TransactionManager {
   calls = 0;
   readonly scopedActors: (typeof actorId)[] = [];
   private createTransaction(): TransactionContext {
-    const tx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, work) => work(tx) };
+    const tx: TransactionContext = { kind: "transaction", driver: {}, query: () => Promise.resolve([]), withOperationScope: (_operation, work) => work(tx) };
     return tx;
   }
   async withinTransaction<T>(work: (context: TransactionContext) => Promise<T>): Promise<T> {
-    return work(this.createTransaction());
+    return await work(this.createTransaction());
   }
   async withinActorTransaction<T>(scopedActor: typeof actorId, work: (context: TransactionContext) => Promise<T>): Promise<T> {
     this.calls += 1;
     this.scopedActors.push(scopedActor);
-    return work(this.createTransaction());
+    return await work(this.createTransaction());
   }
 }
 
-function repositories(inventory: FakeInventoryRepository): {
-  inventory: { forTransaction: () => InventoryRepository };
-  catalog: CatalogRepositoryFactory;
-} {
+function repositories(inventory: FakeInventoryRepository) {
   const catalog: CatalogRepository = {
-    getProduct: async () => product,
-  } as unknown as CatalogRepository;
+    getProduct: () => Promise.resolve(product),
+  } as never;
   return {
     inventory: { forTransaction: () => inventory },
     catalog: { forTransaction: () => catalog },
@@ -171,7 +171,7 @@ function service(
   const deps = repositories(inventory);
   return {
     service: new ReceiveStock(
-      { getExecutionContext: async () => executionContext },
+      { getExecutionContext: () => Promise.resolve(executionContext) },
       transactions,
       deps.inventory,
       deps.catalog,

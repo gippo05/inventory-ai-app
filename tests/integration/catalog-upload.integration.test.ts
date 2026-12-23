@@ -43,7 +43,7 @@ describe("Catalog upload orchestration with PostgreSQL", () => {
   }
 
   const normalizer: ProductImageNormalizer = {
-    normalize: async () => ({
+    normalize: () => Promise.resolve({
       ok: true,
       value: {
         bytes: Uint8Array.from([1, 2, 3]),
@@ -118,7 +118,7 @@ describe("Catalog upload orchestration with PostgreSQL", () => {
 
   function uploader(storage: InMemoryObjectStorage, ids: ProductImageId[]): UploadProductImage {
     return new UploadProductImage(
-      { getExecutionContext: async () => ({
+      { getExecutionContext: () => Promise.resolve({
         actorId,
         businessId,
         locationId: asLocationId("77777777-7777-7777-7777-777777777777"),

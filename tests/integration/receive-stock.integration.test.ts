@@ -65,7 +65,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
   }
 
   async function asFixtureActor<T>(actorId: string, work: (client: QueryClient) => Promise<T>): Promise<T> {
-    return database().sql.begin(async (client) => {
+    return await database().sql.begin(async (client) => {
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
     }) as Promise<T>;
@@ -89,12 +89,12 @@ describe("ReceiveStock PostgreSQL transaction", () => {
       await runtimeDatabase().sql.begin(async (client) => {
         await client.unsafe("set local role inventory_app");
         await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
-        const value = await withTransactionContext(client, runtimeDatabase().sql.options, async (transactionContext) => {
+        const value = await withTransactionContext(client, runtimeDatabase().sql.options, (transactionContext) => {
           const transactions: TransactionManager = {
-            withinTransaction: async (transactionWork) => transactionWork(transactionContext),
-            withinActorTransaction: async (_scopedActor, transactionWork) => transactionWork(transactionContext),
+            withinTransaction: (transactionWork) => transactionWork(transactionContext),
+            withinActorTransaction: (_scopedActor, transactionWork) => transactionWork(transactionContext),
           };
-          const execCtx = { getExecutionContext: async () => context };
+          const execCtx = { getExecutionContext: () => Promise.resolve(context) };
           const invFactory = new DrizzleInventoryRepositoryFactory();
           const catFactory = new DrizzleCatalogRepositoryFactory();
           return work(
@@ -184,13 +184,13 @@ describe("ReceiveStock PostgreSQL transaction", () => {
   beforeAll(async () => {
     admin = createDatabaseConnection(undefined, { max: 5 });
     try {
-      const shape = await database().sql`
+      const schemaRow = await database().sql`
         select to_regclass('public.inventory_positions') as positions,
                to_regclass('public.stock_movements') as movements,
                to_regclass('public.idempotency_records') as idempotency,
                to_regclass('public.outbox_events') as outbox
       `;
-      if (Object.values(shape[0] ?? {}).some((value) => !value)) {
+      if (Object.values(schemaRow[0] ?? {}).some((value) => !value)) {
         throw new Error("ReceiveStock migration is not applied. Run supabase migration up --local first.");
       }
 
@@ -359,7 +359,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     })).resolves.toBe(true);
 
     const cashierContext = { ...managerContext(), actorId: cashierActor, role: "CASHIER" as const };
-    await expect(observeRolledBackTransaction(cashierActor as never, cashierContext, async (_client, service) =>
+    await expect(observeRolledBackTransaction(cashierActor as never, cashierContext, (_client, service) =>
       service.execute(command("cashier-denied")))).rejects.toEqual(new ReceiveStockError("NOT_AUTHORIZED"));
   });
 
@@ -614,17 +614,17 @@ describe("ReceiveStock PostgreSQL transaction", () => {
       expect(positions).toEqual([
         { product_id: componentProductId, on_hand_quantity: "10", reserved_quantity: "2" },
         { product_id: productId, on_hand_quantity: "10", reserved_quantity: "4" },
-      ].sort((left, right) => left.product_id.localeCompare(right.product_id)));
+      ].toSorted((left, right) => left.product_id.localeCompare(right.product_id)));
       expect(reservations).toEqual([
         { product_id: componentProductId, quantity: "2", status: "ACTIVE" },
         { product_id: productId, quantity: "4", status: "ACTIVE" },
-      ].sort((left, right) => left.product_id.localeCompare(right.product_id)));
+      ].toSorted((left, right) => left.product_id.localeCompare(right.product_id)));
       expect(movements).toEqual([{ count: 0 }]);
       expect(events).toEqual([{ event_type: "inventory.bundle_reserved.v1", bundle_id: bundleId }]);
       return first;
     });
 
-    expect(result.componentReservations.map((component) => component.quantity).sort()).toEqual([BigInt(2), BigInt(4)]);
+    expect(result.componentReservations.map((component) => component.quantity).toSorted()).toEqual([BigInt(2), BigInt(4)]);
   });
 
   it("reads tenant-scoped positions, immutable movements, and reservation history", async () => {
@@ -673,7 +673,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     `;
     try {
       const cashierContext = { ...managerContext(), actorId: cashierActor, role: "CASHIER" as const };
-      const cashierSnapshot = await observeRolledBackTransaction(cashierActor as never, cashierContext, async (
+      const cashierSnapshot = await observeRolledBackTransaction(cashierActor as never, cashierContext, (
         _client,
         _service,
         _adjustStock,
@@ -731,7 +731,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     `;
 
     const firstAttempt = new ReceiveStock(
-      { getExecutionContext: async () => managerContext() },
+      { getExecutionContext: () => Promise.resolve(managerContext()) },
       new DrizzleTransactionManager(runtimeDatabase()),
       new DrizzleInventoryRepositoryFactory(),
       new DrizzleCatalogRepositoryFactory(),
@@ -740,7 +740,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     await database().sql`delete from public.outbox_events where business_id = ${businessId}::uuid and operation_namespace = 'inventory.receive-stock' and idempotency_key = ${idempotencyKey}`;
 
     const secondAttempt = new ReceiveStock(
-      { getExecutionContext: async () => managerContext() },
+      { getExecutionContext: () => Promise.resolve(managerContext()) },
       new DrizzleTransactionManager(runtimeDatabase()),
       new DrizzleInventoryRepositoryFactory(),
       new DrizzleCatalogRepositoryFactory(),

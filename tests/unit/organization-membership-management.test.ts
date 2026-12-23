@@ -59,7 +59,7 @@ const cashier: BusinessMembership = {
 };
 
 function transaction(): TransactionContext {
-  const tx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, work) => work(tx) };
+  const tx: TransactionContext = { kind: "transaction", driver: {}, query: () => Promise.resolve([]), withOperationScope: (_operation, work) => work(tx) };
   return tx;
 }
 
@@ -76,20 +76,20 @@ class RecordingTransactions implements TransactionManager {
 
 function repository(overrides: Partial<MembershipManagementRepository> = {}): MembershipManagementRepository {
   return {
-    findActorMembership: async () => owner,
-    findMembershipById: async (_tenant, membershipId) =>
-      [owner, manager, cashier].find((entry) => entry.id === membershipId) ?? null,
-    listMemberships: async () => [owner, manager, cashier],
-    addMembership: async (tenant, target, role) => ({
+    findActorMembership: () => Promise.resolve(owner),
+    findMembershipById: (_tenant, membershipId) =>
+      Promise.resolve([owner, manager, cashier].find((entry) => entry.id === membershipId) ?? null),
+    listMemberships: () => Promise.resolve([owner, manager, cashier]),
+    addMembership: (tenant, target, role) => Promise.resolve({
       id: asMembershipId("99999999-9999-4999-8999-999999999999"),
       businessId: tenant,
       actorId: target,
       role,
       isActive: true,
     }),
-    updateMembership: async (_tenant, membershipId, changes) => {
+    updateMembership: (_tenant, membershipId, changes) => {
       const current = [manager, cashier].find((entry) => entry.id === membershipId);
-      return current ? { ...current, ...changes } : null;
+      return Promise.resolve(current ? { ...current, ...changes } : null);
     },
     ...overrides,
   };
@@ -103,7 +103,7 @@ function dependencies(
   return {
     transactions,
     value: {
-      executionContexts: { getExecutionContext: async () => context },
+      executionContexts: { getExecutionContext: () => Promise.resolve(context) },
       transactions,
       repositories: { forTransaction: () => repo },
     },
@@ -132,7 +132,7 @@ describe("Organization membership management", () => {
       membershipId: managerMembershipId,
       role: "MANAGER",
     };
-    const managerSetup = dependencies(repository({ findActorMembership: async () => manager }), managerContext);
+    const managerSetup = dependencies(repository({ findActorMembership: () => Promise.resolve(manager) }), managerContext);
     await expect(new ListBusinessMemberships(managerSetup.value).execute()).resolves.toEqual([cashier]);
   });
 
@@ -144,12 +144,12 @@ describe("Organization membership management", () => {
       role: "CASHIER",
     };
     await expect(new ListBusinessMemberships(
-      dependencies(repository({ findActorMembership: async () => cashier }), cashierContext).value,
+      dependencies(repository({ findActorMembership: () => Promise.resolve(cashier) }), cashierContext).value,
     ).execute()).rejects.toEqual(new MembershipManagementError("NOT_AUTHORIZED"));
 
     const forged = { ...ownerContext, actorId: managerId, membershipId: managerMembershipId };
     await expect(new AddBusinessMembership(
-      dependencies(repository({ findActorMembership: async () => manager }), forged).value,
+      dependencies(repository({ findActorMembership: () => Promise.resolve(manager) }), forged).value,
     ).execute({ targetActorId: cashierId, role: "MANAGER" }))
       .rejects.toEqual(new MembershipManagementError("NOT_AUTHORIZED"));
   });
@@ -160,7 +160,7 @@ describe("Organization membership management", () => {
       .resolves.toMatchObject({ actorId: managerId, role: "MANAGER", isActive: true });
 
     const managerContext: ExecutionContext = { ...ownerContext, actorId: managerId, membershipId: managerMembershipId, role: "MANAGER" };
-    const managerSetup = dependencies(repository({ findActorMembership: async () => manager }), managerContext);
+    const managerSetup = dependencies(repository({ findActorMembership: () => Promise.resolve(manager) }), managerContext);
     await expect(new AddBusinessMembership(managerSetup.value).execute({ targetActorId: cashierId, role: "CASHIER" }))
       .resolves.toMatchObject({ actorId: cashierId, role: "CASHIER" });
     await expect(new AddBusinessMembership(managerSetup.value).execute({ targetActorId: cashierId, role: "MANAGER" }))
@@ -201,7 +201,7 @@ describe("Organization membership management", () => {
       ["UNKNOWN", "PERSISTENCE_FAILED"],
     ] as const) {
       const setup = dependencies(repository({
-        addMembership: async () => { throw new MembershipRepositoryError(repositoryCode); },
+        addMembership: () => Promise.reject(new MembershipRepositoryError(repositoryCode)),
       }));
       await expect(new AddBusinessMembership(setup.value).execute({ targetActorId: managerId, role: "MANAGER" }))
         .rejects.toEqual(new MembershipManagementError(applicationCode));
@@ -212,16 +212,14 @@ describe("Organization membership management", () => {
     await expect(new ListBusinessMemberships(dependencies(repository(), null).value).execute())
       .rejects.toEqual(new MembershipManagementError("UNAUTHENTICATED"));
     await expect(new AddBusinessMembership(dependencies(repository({
-      findActorMembership: async () => ({ ...owner, isActive: false }),
+      findActorMembership: () => Promise.resolve({ ...owner, isActive: false }),
     })).value).execute({ targetActorId: cashierId, role: "CASHIER" }))
       .rejects.toEqual(new MembershipManagementError("NOT_AUTHORIZED"));
   });
 
   it("maps a request-context provider failure without leaking it", async () => {
     const setup = dependencies(repository());
-    setup.value.executionContexts.getExecutionContext = async () => {
-      throw new Error("sensitive provider detail");
-    };
+    setup.value.executionContexts.getExecutionContext = () => Promise.reject(new Error("sensitive provider detail"));
     await expect(new ListBusinessMemberships(setup.value).execute())
       .rejects.toEqual(new MembershipManagementError("PERSISTENCE_FAILED"));
   });

@@ -52,7 +52,7 @@ describe("Sprint 2 inventory concurrency and reliability", () => {
   function services(productId: string) {
     if (!runtime) throw new Error("Runtime database is not initialized");
     const transactions = new DrizzleTransactionManager(runtime);
-    const contexts = { getExecutionContext: async () => managerContext(productId) };
+    const contexts = { getExecutionContext: () => Promise.resolve(managerContext(productId)) };
     return {
       receive: new ReceiveStock(contexts, transactions, new DrizzleInventoryRepositoryFactory(), new DrizzleCatalogRepositoryFactory()),
       adjust: new AdjustStock(contexts, transactions, new DrizzleInventoryRepositoryFactory(), new DrizzleCatalogRepositoryFactory()),
@@ -179,7 +179,7 @@ describe("Sprint 2 inventory concurrency and reliability", () => {
       receive.execute(receiveCommand(receiveProductId, "receive-b", BigInt(7))),
     ]);
 
-    expect(results.map((result) => result.onHandQuantity).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)).toEqual([BigInt(5), BigInt(12)]);
+    expect(results.map((result) => result.onHandQuantity).toSorted((left, right) => left < right ? -1 : left > right ? 1 : 0)).toEqual([BigInt(5), BigInt(12)]);
     const state = await database().sql`
       select on_hand_quantity, reserved_quantity from public.inventory_positions
       where business_id = ${businessId}::uuid and product_id = ${receiveProductId}::uuid and location_id = ${locationId}::uuid

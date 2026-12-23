@@ -3,13 +3,13 @@
     "invariant.exact_php_money": {
       "verifier_files": {
         "tests/integration/complete-physical-sale.integration.test.ts": {
-          "content_hash": "66d15db2ae130c720de4479cf5259ee1d51c8cea3034b2bde8de2aa73c1af180"
+          "content_hash": "bd2cfddac2873c79d629ee09f26a8d12f839fadb2e202bbd52507a7a6fc60c09"
         },
         "tests/unit/domain-invariants.pbt.test.ts": {
           "content_hash": "00ce84cbda0f8da3721e81736d13cf349c97ef9f8239aae52fd2657ddfad37c5"
         },
         "tests/unit/money.test.ts": {
-          "content_hash": "a5e7a6af6a86616c6363edc09531fed12e1f24a884bbb094d0bed19f25918450"
+          "content_hash": "7cd4965e7a787c29344b740db9e77645c45c690d23d845a34458e7037e23f0bc"
         },
         "tests/unit/sales-domain.test.ts": {
           "content_hash": "a8390b0d7602741f55fd710c13a4814a47c48d08b51287a1931efa3bab707132"
@@ -19,20 +19,20 @@
     "invariant.idempotent_outbox_atomicity": {
       "verifier_files": {
         "tests/integration/complete-physical-sale.integration.test.ts": {
-          "content_hash": "66d15db2ae130c720de4479cf5259ee1d51c8cea3034b2bde8de2aa73c1af180"
+          "content_hash": "bd2cfddac2873c79d629ee09f26a8d12f839fadb2e202bbd52507a7a6fc60c09"
         },
         "tests/integration/receive-stock.integration.test.ts": {
-          "content_hash": "0dd48705e0f092d0e28e30dc0cf055be33f689d55992ef5c6478379fd21543b7"
+          "content_hash": "d455c6890942d3f401ab4ba6a76e67ce2b9eaecd48c959378b210964f55fcf98"
         },
         "tests/integration/returns-refunds.integration.test.ts": {
-          "content_hash": "a8cd58e7df72c59297ae7cfd762cdaf4441444db72c34c9e66b5b2fa6b0640ca"
+          "content_hash": "88135b124892e1471df5a65f787a45ab8be9ee24a4c6fd90b88bc63499800b35"
         }
       }
     },
     "invariant.no_marketplace_writeback": {
       "verifier_files": {
         "tests/architecture/architecture.test.ts": {
-          "content_hash": "f7ba934248b2c87bcf0e72f619ec28fed7e3630b1bd3419e358be256cc009955"
+          "content_hash": "baa3535126bac9d0f1202ffe63fdff74f9f6d0176096f09eac8c0ade1f3f907e"
         }
       }
     },
@@ -42,10 +42,10 @@
           "content_hash": "54d260c6dde8bd5e4a679b0c2c7472282c05d88cd65865fb076f3d0bee2e3dbc"
         },
         "tests/integration/return-security.integration.test.ts": {
-          "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
+          "content_hash": "767b9d7c0b52ff09323221e446d8b4919b109d135148ed98d3c9d3e741cc7524"
         },
         "tests/integration/returns-refunds.integration.test.ts": {
-          "content_hash": "a8cd58e7df72c59297ae7cfd762cdaf4441444db72c34c9e66b5b2fa6b0640ca"
+          "content_hash": "88135b124892e1471df5a65f787a45ab8be9ee24a4c6fd90b88bc63499800b35"
         },
         "tests/unit/returns-domain.test.ts": {
           "content_hash": "66a16a935bf3f0ddcb74e048058e064a623bf12f2c716bd73b4ce79226429cf4"
@@ -55,10 +55,10 @@
     "invariant.return_historical_bundle_immutability": {
       "verifier_files": {
         "tests/integration/returns-refunds.integration.test.ts": {
-          "content_hash": "a8cd58e7df72c59297ae7cfd762cdaf4441444db72c34c9e66b5b2fa6b0640ca"
+          "content_hash": "88135b124892e1471df5a65f787a45ab8be9ee24a4c6fd90b88bc63499800b35"
         },
         "tests/unit/restock-returned.test.ts": {
-          "content_hash": "2d3ee3a9c35e90cacc286614d8d5c1d89569478b9f6ec555b9d86e8621f58a92"
+          "content_hash": "1722da86fcbb9b21754e38b91674dda52f032d0ab1360aad0dad43390729f0c6"
         },
         "tests/unit/returns-domain.test.ts": {
           "content_hash": "66a16a935bf3f0ddcb74e048058e064a623bf12f2c716bd73b4ce79226429cf4"
@@ -68,46 +68,46 @@
     "invariant.stock_conservation": {
       "verifier_files": {
         "tests/integration/inventory-concurrency.integration.test.ts": {
-          "content_hash": "ace04bf5bc63efd73b496608fc74092d1cb05d8287ee829cd9eee3b338a6ac4b"
+          "content_hash": "fe554f66ff00444295cb8c5c29990f818d1639812d13b148eb962dad882a4a9e"
         },
         "tests/integration/return-security.integration.test.ts": {
-          "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
+          "content_hash": "767b9d7c0b52ff09323221e446d8b4919b109d135148ed98d3c9d3e741cc7524"
         },
         "tests/unit/domain-invariants.pbt.test.ts": {
           "content_hash": "00ce84cbda0f8da3721e81736d13cf349c97ef9f8239aae52fd2657ddfad37c5"
         },
         "tests/unit/inventory-position.test.ts": {
-          "content_hash": "86bb9b7595f395d8de59f42162faa7ccfe68e1b18da50b23b38a64afca22c00b"
+          "content_hash": "26267c893b89b05a2c4dd485983ed32cdae0d6fb95f3cc977e777e100e1730ae"
         }
       }
     },
     "invariant.tenant_and_capability_isolation": {
       "verifier_files": {
         "tests/integration/organization-rls.integration.test.ts": {
-          "content_hash": "186c950281fb9c835e3dc078f46f4c9b37ca6053278f0af31b898ee4fde5dcc3"
+          "content_hash": "d4a8a8d796c4f8f501a83ff3a6564fb18359ba991f7f5f1563455301c2834cec"
         },
         "tests/integration/return-security.integration.test.ts": {
-          "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
+          "content_hash": "767b9d7c0b52ff09323221e446d8b4919b109d135148ed98d3c9d3e741cc7524"
         },
         "tests/unit/organization-authorization.test.ts": {
-          "content_hash": "828e0303f1e3555e8b9aa45a0b51926fbad81a62caeb8e2babc29a905f8766f4"
+          "content_hash": "6d362ca06787e0ec0ec6f7ad08c3acdd5d2db48d04dbad7f4ae615f5e500c115"
         }
       }
     },
     "invariant.wholesale_fulfillment_lifecycle": {
       "verifier_files": {
         "tests/integration/wholesale-workflow.integration.test.ts": {
-          "content_hash": "8e686a503c7700b78ef7669769ae9add030c474373476b877209555fdef42301"
+          "content_hash": "70edfaaee0b44e8e870c8a489f2c59e7380a8368c38322b69f5326ea3871ad50"
         },
         "tests/unit/wholesale-workflow.test.ts": {
-          "content_hash": "7eb19e6f13be4762da991d908e140e1b71f36d6f2b4077e35e6230a4abf30568"
+          "content_hash": "b1fb745cba7dd2c7ffa598fb2389e92c89249f8f4df55d954b691905037d3982"
         }
       }
     },
     "component.app": {
       "verifier_files": {
         "tests/e2e/health.spec.ts": {
-          "content_hash": "1eec7f91dd119161543db7dbcc96abfb3e508abaebd39d9a143fdb9244c74f94"
+          "content_hash": "b81b3d85e252276544026e09a0ea1fc06b6ba8bb53f11a922fbca29aec849f54"
         },
         "tests/unit/catalog-presentation.test.ts": {
           "content_hash": "d5b5358fb5a4bf40a60d8fbc4679b9318cbb2b6b660655cec00cdaeb068e22e5"
@@ -116,17 +116,17 @@
           "content_hash": "00c3f8d6e980b74a53a92282f4de467a5ca4c452c87cd0b41e6f305618a81bee"
         },
         "tests/unit/pos-actions.test.ts": {
-          "content_hash": "9db6fcac9bb1db1ab1a6f2f6d464e67e7a009be9fefe6a97a45e62166d4287d2"
+          "content_hash": "0afa6a976b3e4fcb0acf2c3f62700323697c9484188e02db24f5036941640c47"
         }
       }
     },
     "component.catalog_application": {
       "verifier_files": {
         "tests/unit/catalog-operations.test.ts": {
-          "content_hash": "d81863b4a9e9a9d978ebd5ccc096b3fd98426e8ebdfbe678c3e7c8748d15236e"
+          "content_hash": "9fa8b2fc6df9d5693d3a478ff060c2ea61d6235cce459cc467f5f3acca8172a4"
         },
         "tests/unit/upload-product-image.test.ts": {
-          "content_hash": "8ab9c0c167610916a77209981fbe6ba1c9bc17cf34913e61bc01a67f09f93d9f"
+          "content_hash": "63b3d50476d66dc90a4ba70679390e92096e5a66e778e3f108b4fb44ca0ed7b3"
         }
       }
     },
@@ -146,23 +146,23 @@
     "component.catalog_infrastructure": {
       "verifier_files": {
         "tests/integration/catalog-persistence.integration.test.ts": {
-          "content_hash": "d9205f1f76660fce6c20634493125224d8c42ef77cd84002ea7ad4990ab9a74c"
+          "content_hash": "68a08d3185392e23669a230f4a526be2e9c91d682b49bd747e7dc304da70bdfd"
         },
         "tests/integration/catalog-upload.integration.test.ts": {
-          "content_hash": "bd429b3ee5084967440050cb06e3814bd532ffc62a550fd315fd66d7781b4117"
+          "content_hash": "93e1813f5c2fa2d1bd75129e9d03840712873fd66ae9e4f4349645666a5c226f"
         }
       }
     },
     "component.inventory_commands": {
       "verifier_files": {
         "tests/integration/inventory-concurrency.integration.test.ts": {
-          "content_hash": "ace04bf5bc63efd73b496608fc74092d1cb05d8287ee829cd9eee3b338a6ac4b"
+          "content_hash": "fe554f66ff00444295cb8c5c29990f818d1639812d13b148eb962dad882a4a9e"
         },
         "tests/unit/receive-stock.test.ts": {
-          "content_hash": "a907f6527ef0c23a8cdf39e5f61ab4c1da2087cb9066cdff09c66253607d99b5"
+          "content_hash": "66a4aa689653ccada884d31de848eb8064ed139085f8274a8ebd4107fc4c3bd3"
         },
         "tests/unit/restock-returned.test.ts": {
-          "content_hash": "2d3ee3a9c35e90cacc286614d8d5c1d89569478b9f6ec555b9d86e8621f58a92"
+          "content_hash": "1722da86fcbb9b21754e38b91674dda52f032d0ab1360aad0dad43390729f0c6"
         }
       }
     },
@@ -175,27 +175,27 @@
       },
       "verifier_files": {
         "tests/unit/inventory-position.test.ts": {
-          "content_hash": "86bb9b7595f395d8de59f42162faa7ccfe68e1b18da50b23b38a64afca22c00b"
+          "content_hash": "26267c893b89b05a2c4dd485983ed32cdae0d6fb95f3cc977e777e100e1730ae"
         }
       }
     },
     "component.inventory_infrastructure": {
       "verifier_files": {
         "tests/integration/receive-stock.integration.test.ts": {
-          "content_hash": "0dd48705e0f092d0e28e30dc0cf055be33f689d55992ef5c6478379fd21543b7"
+          "content_hash": "d455c6890942d3f401ab4ba6a76e67ce2b9eaecd48c959378b210964f55fcf98"
         },
         "tests/integration/sprint-3-fulfill-available.integration.test.ts": {
-          "content_hash": "4647600da2044019c34571db0e836b055be4f14672c6c2584312e78499662c0f"
+          "content_hash": "db57c0f1ba0ac63d063446474eb39d941fc32f4f2306f5ecd0e98a8e793eaacc"
         }
       }
     },
     "component.organization_application": {
       "verifier_files": {
         "tests/unit/organization-bootstrap.test.ts": {
-          "content_hash": "3e5fa62aecc57870687bd1c03f3059f0804ab0491fb5ee1d1c95c78dc977ec2f"
+          "content_hash": "dbc770faacc59198fa94a98170139a169cb3cec820366f1a58198d119d4888fc"
         },
         "tests/unit/organization-membership-management.test.ts": {
-          "content_hash": "51d59198d690a769ce74810c74ebbd80e5590646620c375fac91b72d4660573d"
+          "content_hash": "1a5727c2ce42febfc3ea4cfac538e4372d8221a386a749ae3b884c63ca34de08"
         }
       }
     },
@@ -216,30 +216,30 @@
       },
       "verifier_files": {
         "tests/unit/organization-authorization.test.ts": {
-          "content_hash": "828e0303f1e3555e8b9aa45a0b51926fbad81a62caeb8e2babc29a905f8766f4"
+          "content_hash": "6d362ca06787e0ec0ec6f7ad08c3acdd5d2db48d04dbad7f4ae615f5e500c115"
         }
       }
     },
     "component.organization_infrastructure": {
       "verifier_files": {
         "tests/integration/organization-bootstrap.integration.test.ts": {
-          "content_hash": "1de0779a5e5831db1b85e1f976f03fd1e2d6b6d2509a336a7dcfd89509b2cd79"
+          "content_hash": "e217518ffee62b98797e2a98636a44e5dfc1280d1e0e1a30c50b9b1d4c28eee6"
         },
         "tests/integration/organization-rls.integration.test.ts": {
-          "content_hash": "186c950281fb9c835e3dc078f46f4c9b37ca6053278f0af31b898ee4fde5dcc3"
+          "content_hash": "d4a8a8d796c4f8f501a83ff3a6564fb18359ba991f7f5f1563455301c2834cec"
         }
       }
     },
     "component.sales_commands": {
       "verifier_files": {
         "tests/integration/returns-refunds.integration.test.ts": {
-          "content_hash": "a8cd58e7df72c59297ae7cfd762cdaf4441444db72c34c9e66b5b2fa6b0640ca"
+          "content_hash": "88135b124892e1471df5a65f787a45ab8be9ee24a4c6fd90b88bc63499800b35"
         },
         "tests/unit/complete-physical-sale.test.ts": {
-          "content_hash": "cea507e6cecd2cb4ba8b6ccd5f8f1fb8ea93d250caeb7c8a4efff3ca062b5ed1"
+          "content_hash": "b41f065229332305337e0b55f43035b00c1fa1a97dddcd52b94cfa861515a43c"
         },
         "tests/unit/wholesale-workflow.test.ts": {
-          "content_hash": "7eb19e6f13be4762da991d908e140e1b71f36d6f2b4077e35e6230a4abf30568"
+          "content_hash": "b1fb745cba7dd2c7ffa598fb2389e92c89249f8f4df55d954b691905037d3982"
         }
       }
     },
@@ -270,13 +270,13 @@
     "component.sales_infrastructure": {
       "verifier_files": {
         "tests/integration/complete-physical-sale.integration.test.ts": {
-          "content_hash": "66d15db2ae130c720de4479cf5259ee1d51c8cea3034b2bde8de2aa73c1af180"
+          "content_hash": "bd2cfddac2873c79d629ee09f26a8d12f839fadb2e202bbd52507a7a6fc60c09"
         },
         "tests/integration/return-security.integration.test.ts": {
-          "content_hash": "ed19c025b29086f65a5c89a4a0ab22fcdb96017bffdd8e560e76e2b2ed11a8d3"
+          "content_hash": "767b9d7c0b52ff09323221e446d8b4919b109d135148ed98d3c9d3e741cc7524"
         },
         "tests/integration/wholesale-workflow.integration.test.ts": {
-          "content_hash": "8e686a503c7700b78ef7669769ae9add030c474373476b877209555fdef42301"
+          "content_hash": "70edfaaee0b44e8e870c8a489f2c59e7380a8368c38322b69f5326ea3871ad50"
         }
       }
     },
@@ -321,7 +321,7 @@
       },
       "verifier_files": {
         "tests/unit/money.test.ts": {
-          "content_hash": "a5e7a6af6a86616c6363edc09531fed12e1f24a884bbb094d0bed19f25918450"
+          "content_hash": "7cd4965e7a787c29344b740db9e77645c45c690d23d845a34458e7037e23f0bc"
         },
         "tests/unit/result.test.ts": {
           "content_hash": "9cddfb1be19123b0aaad03230c4c5e38062777bc7eb0f3ecbfd40935f6e00ef4"

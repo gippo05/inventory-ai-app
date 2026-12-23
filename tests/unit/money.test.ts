@@ -55,6 +55,6 @@ describe("Money", () => {
 
   it("centralizes the V1 PHP operating-currency boundary without weakening Money currency awareness", () => {
     expect(() => requireV1OperatingCurrency(Money.fromMinorUnits(BigInt(1), "PHP"))).not.toThrow();
-    expect(() => requireV1OperatingCurrency(Money.fromMinorUnits(BigInt(1), "USD"))).toThrow(/V1 operating currency/);
+    expect(() => requireV1OperatingCurrency(Money.fromMinorUnits(BigInt(1), "USD"))).toThrow(/V1 operating currency/u);
   });
 });

@@ -78,7 +78,7 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
     selectedContext: ExecutionContext = context(role),
   ) {
     const transactions = new DrizzleTransactionManager(runtimeDatabase());
-    const contexts = { getExecutionContext: async () => selectedContext };
+    const contexts = { getExecutionContext: () => Promise.resolve(selectedContext) };
     const salesRepositories = new DrizzleSalesRepositoryFactory();
     const catalogReaders = new TransactionBoundCatalogCommerceReaderFactory(new DrizzleCatalogRepositoryFactory());
     const wholesaleInventoryWriters = new TransactionBoundWholesaleInventoryCommerceWriterFactory(
@@ -120,7 +120,7 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
   function completePhysicalSale(role: "OWNER" | "MANAGER" | "CASHIER" = "CASHIER"): CompletePhysicalSale {
     const transactions = new DrizzleTransactionManager(runtimeDatabase());
     return new CompletePhysicalSale(
-      { getExecutionContext: async () => context(role) },
+      { getExecutionContext: () => Promise.resolve(context(role)) },
       transactions,
       new DrizzleSalesRepositoryFactory(),
       new TransactionBoundCatalogCommerceReaderFactory(new DrizzleCatalogRepositoryFactory()),
@@ -168,7 +168,7 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
 
   async function receive(productId: string, quantity: number): Promise<void> {
     const service = new ReceiveStock(
-      { getExecutionContext: async () => context("MANAGER") },
+      { getExecutionContext: () => Promise.resolve(context("MANAGER")) },
       new DrizzleTransactionManager(runtimeDatabase()),
       new DrizzleInventoryRepositoryFactory(),
       new DrizzleCatalogRepositoryFactory(),
@@ -492,10 +492,10 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
       ["PRODUCT", productB, null],
       ["BUNDLE", bundleId, null],
     ]);
-    expect(result.items[1]?.bundleComponentsSnapshot?.map((component) => `${component.productId}:${component.requiredQuantity.toString()}`).sort()).toEqual([
+    expect(result.items[1]?.bundleComponentsSnapshot?.map((component) => `${component.productId}:${component.requiredQuantity.toString()}`).toSorted()).toEqual([
       `${productA}:1`,
       `${productB}:2`,
-    ].sort());
+    ].toSorted());
     const reservations = await database().sql`
       select product_id, quantity, source_namespace, source_reference, source_line_reference, status
         from public.stock_reservations
@@ -503,11 +503,11 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
        order by product_id, source_line_reference
     `;
     expect(reservations).toHaveLength(3);
-    expect(reservations.map((row) => ({ product_id: row.product_id, quantity: row.quantity, status: row.status })).sort((left, right) => String(left.product_id).localeCompare(String(right.product_id)) || String(left.quantity).localeCompare(String(right.quantity)))).toEqual([
+    expect(reservations.map((row) => ({ product_id: row.product_id, quantity: row.quantity, status: row.status })).toSorted((left, right) => String(left.product_id).localeCompare(String(right.product_id)) || String(left.quantity).localeCompare(String(right.quantity)))).toEqual([
       { product_id: productA, quantity: "1", status: "ACTIVE" },
       { product_id: productB, quantity: "1", status: "ACTIVE" },
       { product_id: productB, quantity: "2", status: "ACTIVE" },
-    ].sort((left, right) => left.product_id.localeCompare(right.product_id) || left.quantity.localeCompare(right.quantity)));
+    ].toSorted((left, right) => left.product_id.localeCompare(right.product_id) || left.quantity.localeCompare(right.quantity)));
     expect(reservations.every((row) => row.source_namespace === "sales.wholesale-order" && row.source_reference === result.orderId)).toBe(true);
     expect((await stock(productA)).onHand).toBe("4");
     expect((await stock(productA)).reserved).toBe("1");
@@ -690,10 +690,10 @@ describe("Sprint 3F Wholesale authoritative workflow PostgreSQL integration", ()
        where business_id = ${businessId}::uuid and movement_type::text = 'SALE_SHIPMENT'
        order by product_id
     `;
-    expect([...movementRows].sort((left, right) => String(left.product_id).localeCompare(String(right.product_id)))).toEqual([
+    expect([...movementRows].toSorted((left, right) => String(left.product_id).localeCompare(String(right.product_id)))).toEqual([
       { product_id: productA, quantity_delta: "-1", movement_type: "SALE_SHIPMENT" },
       { product_id: productB, quantity_delta: "-2", movement_type: "SALE_SHIPMENT" },
-    ].sort((left, right) => left.product_id.localeCompare(right.product_id)));
+    ].toSorted((left, right) => left.product_id.localeCompare(right.product_id)));
   });
 
   it("collapses concurrent FulfillWholesaleOrder calls to one transition and one shipment", async () => {

@@ -101,7 +101,7 @@ function configureRuntime(options: { readonly error?: unknown } = {}) {
     completePhysicalSale: {
       execute: vi.fn<(command: CompletePhysicalSaleCommand) => Promise<ReturnType<typeof successfulSale>>>(),
     },
-    close: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    close: vi.fn<() => Promise<void>>(() => Promise.resolve()),
   };
   if (options.error) runtime.completePhysicalSale.execute.mockRejectedValue(options.error);
   else runtime.completePhysicalSale.execute.mockResolvedValue(successfulSale());
@@ -109,7 +109,7 @@ function configureRuntime(options: { readonly error?: unknown } = {}) {
   return runtime;
 }
 
-async function runAction() {
+function runAction() {
   return completePhysicalSaleAction(selection, { status: "IDLE" }, checkoutFormData());
 }
 
@@ -133,7 +133,7 @@ describe("POS action confirmed-outcome boundary", () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/pos");
     expect(runtime.completePhysicalSale.execute).toHaveBeenCalledOnce();
     expect(runtime.close).toHaveBeenCalledOnce();
-    expect(JSON.stringify(outcome)).not.toMatch(/cogs|cost|margin|profit/i);
+    expect(JSON.stringify(outcome)).not.toMatch(/cogs|cost|margin|profit/iu);
   });
 
   it("keeps SUCCESS when runtime cleanup fails after the sale commits", async () => {
@@ -174,7 +174,7 @@ describe("POS action confirmed-outcome boundary", () => {
       cartPreserved: true,
       message: "The sale could not be confirmed. Your cart is unchanged; you can safely review it and try again.",
     });
-    expect(JSON.stringify(outcome)).not.toMatch(/COGS|acquisition cost|margin|profit/i);
+    expect(JSON.stringify(outcome)).not.toMatch(/COGS|acquisition cost|margin|profit/iu);
     expect(runtime.close).toHaveBeenCalledOnce();
   });
 });

@@ -13,7 +13,7 @@ const identity: InventoryPositionIdentity = {
   locationId: asLocationId("00000000-0000-4000-8000-000000000003"),
 };
 
-const quantity = (value: number | string): bigint => BigInt(value);
+const quantity: (value: number | string) => bigint = BigInt;
 
 function position(onHandQuantity: bigint, reservedQuantity: bigint) {
   const result = InventoryPosition.rehydrate({ ...identity, onHandQuantity, reservedQuantity });

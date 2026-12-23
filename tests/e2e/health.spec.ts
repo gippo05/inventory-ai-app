@@ -13,7 +13,7 @@ test("local application and health endpoint are reachable", async ({ page, reque
 test("login fields cannot accept input before client hydration", async ({ page }) => {
   let releaseScripts!: () => void;
   const scriptsReady = new Promise<void>((resolve) => { releaseScripts = resolve; });
-  await page.route(/\/_next\/static\/.*\.js(?:\?|$)/, async (route) => {
+  await page.route(/\/_next\/static\/.*\.js(?:\?|$)/u, async (route) => {
     await scriptsReady;
     await route.continue();
   });

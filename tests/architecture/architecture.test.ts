@@ -75,7 +75,7 @@ describe("frozen architecture", () => {
 
   it("keeps Catalog ProductId module-owned and provider SDKs out of Catalog application", () => {
     const identifiers = readFileSync(join(process.cwd(), "src", "shared", "primitives", "identifiers.ts"), "utf8");
-    expect(identifiers).not.toMatch(/\bProductId\b/);
+    expect(identifiers).not.toMatch(/\bProductId\b/u);
 
     const root = mkdtempSync(join(tmpdir(), "inventory-architecture-"));
     temporaryRoots.push(root);

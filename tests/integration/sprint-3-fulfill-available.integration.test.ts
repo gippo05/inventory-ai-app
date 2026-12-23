@@ -57,7 +57,7 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
   function receiveService(): ReceiveStock {
     const transactions = new DrizzleTransactionManager(runtimeDatabase());
     return new ReceiveStock(
-      { getExecutionContext: async () => context("MANAGER") },
+      { getExecutionContext: () => Promise.resolve(context("MANAGER")) },
       transactions,
       new DrizzleInventoryRepositoryFactory(),
       new DrizzleCatalogRepositoryFactory(),
@@ -67,7 +67,7 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
   function reserveService(): ReserveStock {
     const transactions = new DrizzleTransactionManager(runtimeDatabase());
     return new ReserveStock(
-      { getExecutionContext: async () => context("MANAGER") },
+      { getExecutionContext: () => Promise.resolve(context("MANAGER")) },
       transactions,
       new DrizzleInventoryRepositoryFactory(),
       new DrizzleCatalogRepositoryFactory(),
@@ -77,7 +77,7 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
   function adjustService(): AdjustStock {
     const transactions = new DrizzleTransactionManager(runtimeDatabase());
     return new AdjustStock(
-      { getExecutionContext: async () => context("MANAGER") },
+      { getExecutionContext: () => Promise.resolve(context("MANAGER")) },
       transactions,
       new DrizzleInventoryRepositoryFactory(),
       new DrizzleCatalogRepositoryFactory(),
@@ -90,7 +90,7 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
     idempotencyKey: string,
   ) {
     const transactions = new DrizzleTransactionManager(runtimeDatabase());
-    return transactions.withinActorTransaction(executionContext.actorId, async (transaction) => {
+    return await transactions.withinActorTransaction(executionContext.actorId, (transaction) => {
       const writer = new TransactionBoundInventoryCommerceWriterFactory(
         new DrizzleInventoryRepositoryFactory(),
       ).forTransaction(transaction);
@@ -317,7 +317,7 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
     expect(state).toEqual([
       { product_id: productA, on_hand_quantity: "1", reserved_quantity: "0" },
       { product_id: productB, on_hand_quantity: "1", reserved_quantity: "0" },
-    ].sort((left, right) => left.product_id.localeCompare(right.product_id)));
+    ].toSorted((left, right) => left.product_id.localeCompare(right.product_id)));
   });
 
   it("rolls back position changes if movement persistence fails and keeps exact linkage", async () => {

@@ -27,7 +27,7 @@ describe("organization tenant isolation and RLS", () => {
 
   async function asAuthenticated<T>(actorId: string, work: (client: QueryClient) => Promise<T>): Promise<T> {
     if (!connection) throw new Error("Database connection is not initialized");
-    return connection.sql.begin(async (client) => {
+    return await connection.sql.begin(async (client) => {
       await client.unsafe("set local role authenticated");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
@@ -36,7 +36,7 @@ describe("organization tenant isolation and RLS", () => {
 
   async function asFixtureActor<T>(actorId: string, work: (client: QueryClient) => Promise<T>): Promise<T> {
     if (!connection) throw new Error("Database connection is not initialized");
-    return connection.sql.begin(async (client) => {
+    return await connection.sql.begin(async (client) => {
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
     }) as Promise<T>;
@@ -130,7 +130,7 @@ describe("organization tenant isolation and RLS", () => {
   });
 
   it("allows Business A to read only A and cannot mutate Business B", async () => {
-    const visible = await asAuthenticated(actorA, async (client) =>
+    const visible = await asAuthenticated(actorA, (client) =>
       client.unsafe("select id from public.businesses order by id"),
     );
     expect(visible.map((row) => row.id)).toEqual([businessA]);
@@ -189,7 +189,7 @@ describe("organization tenant isolation and RLS", () => {
         "update public.business_memberships set role = 'OWNER' where business_id = $1::uuid and user_id = $2::uuid",
         [businessB, inactiveActor],
       );
-    })).rejects.toThrow(/permission denied/i);
+    })).rejects.toThrow(/permission denied/iu);
     const unchanged = await database().sql`
       select role, is_active from public.business_memberships
       where business_id = ${businessB}::uuid and user_id = ${inactiveActor}::uuid
@@ -215,13 +215,13 @@ describe("organization tenant isolation and RLS", () => {
     ).rejects.toThrow(/row-level security policy for table "locations"/iu);
 
     await asAuthenticated(cashierActor, (client) =>
-      client.unsafe("update public.businesses set name = 'Cashier attempt' where id = $1::uuid", [businessA]).then(() => undefined));
+      client.unsafe("update public.businesses set name = 'Cashier attempt' where id = $1::uuid", [businessA]));
     await expect(asAuthenticated(cashierActor, async (client) => {
       await client.unsafe(
         "update public.business_memberships set role = 'OWNER' where id = $1::uuid",
         [cashierMembership],
       );
-    })).rejects.toThrow(/permission denied/i);
+    })).rejects.toThrow(/permission denied/iu);
     const unchanged = await database().sql`select name from public.businesses where id = ${businessA}::uuid`;
     expect(unchanged).toEqual([{ name: "Business A" }]);
     const unchangedMembership = await database().sql`
@@ -244,13 +244,13 @@ describe("organization tenant isolation and RLS", () => {
         "update public.business_memberships set role = 'CASHIER' where business_id = $1::uuid and user_id = $2::uuid",
         [businessA, actorA],
       );
-    })).rejects.toThrow(/permission denied/i);
+    })).rejects.toThrow(/permission denied/iu);
     await expect(asAuthenticated(managerActor, async (client) => {
       await client.unsafe(
         "update public.business_memberships set is_active = false where business_id = $1::uuid and user_id = $2::uuid",
         [businessA, managerActor],
       );
-    })).rejects.toThrow(/permission denied/i);
+    })).rejects.toThrow(/permission denied/iu);
 
     const unchanged = await database().sql`
       select user_id, role, is_active
@@ -277,7 +277,7 @@ describe("organization tenant isolation and RLS", () => {
         "delete from public.business_memberships where business_id = $1::uuid and user_id = $2::uuid",
         [businessA, actorA],
       );
-    })).rejects.toThrow(/permission denied/i);
+    })).rejects.toThrow(/permission denied/iu);
     const ownerStillPresent = await database().sql`
       select role from public.business_memberships
       where business_id = ${businessA}::uuid and user_id = ${actorA}::uuid
@@ -359,19 +359,19 @@ describe("organization tenant isolation and RLS", () => {
     );
     const createdBusinessId = String(created[0]?.id ?? "");
     bootstrapBusinessId = createdBusinessId;
-    expect(createdBusinessId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(createdBusinessId).toMatch(/^[0-9a-f-]{36}$/u);
 
     await expect(asAuthenticated(actorB, (client) =>
       client.unsafe(
         "insert into public.business_memberships (business_id, user_id, role) values ($1::uuid, $2::uuid, 'OWNER')",
         [createdBusinessId, actorB],
       ),
-    )).rejects.toThrow(/permission denied/i);
+    )).rejects.toThrow(/permission denied/iu);
     await asFixtureActor(actorB, (client) =>
       client.unsafe(
         "insert into public.business_memberships (business_id, user_id, role) values ($1::uuid, $2::uuid, 'OWNER')",
         [createdBusinessId, actorB],
-      ).then(() => undefined));
+      ));
     const visibleAfterMembership = await asAuthenticated(actorB, (client) =>
       client.unsafe("select id from public.businesses where id = $1::uuid", [createdBusinessId]),
     );
@@ -404,13 +404,13 @@ describe("organization tenant isolation and RLS", () => {
         "delete from public.business_memberships where business_id = $1::uuid and user_id = $2::uuid",
         [businessA, actorA],
       ),
-    )).rejects.toThrow(/permission denied/i);
+    )).rejects.toThrow(/permission denied/iu);
     await expect(asAuthenticated(actorB, (client) =>
       client.unsafe(
         "delete from public.business_memberships where business_id = $1::uuid and user_id = $2::uuid",
         [createdBusinessId, actorB],
       ),
-    )).rejects.toThrow(/permission denied/i);
+    )).rejects.toThrow(/permission denied/iu);
 
     const visibleAfterDeleteAttempt = await asAuthenticated(actorB, (client) =>
       client.unsafe("select id from public.businesses where id = $1::uuid", [createdBusinessId]),

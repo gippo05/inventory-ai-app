@@ -126,7 +126,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
       rolbypassrls: false,
     }]);
 
-    const unsafeShape = await database().sql`
+    const unsafeSchemaRow = await database().sql`
       select
         exists (
           select 1 from pg_auth_members membership
@@ -149,7 +149,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
             )
         ) as owns_application_database_object
     `;
-    expect(unsafeShape).toEqual([{ has_outbound_membership: false, owns_application_database_object: false }]);
+    expect(unsafeSchemaRow).toEqual([{ has_outbound_membership: false, owns_application_database_object: false }]);
 
     const grants = await database().sql`
       select has_table_privilege('inventory_app', 'public.businesses', 'SELECT') as can_select,
@@ -383,7 +383,7 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
   it("atomically creates Business, OWNER membership, active Location, marker, and trusted context", async () => {
     const manager = new DrizzleTransactionManager(runtimeDatabase());
     const useCase = new BootstrapBusiness(
-      { getActorId: async () => actorA },
+      { getActorId: () => Promise.resolve(actorA) },
       manager,
       new DrizzleOrganizationRepositoryFactory(),
     );
@@ -415,19 +415,19 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
         return {
           createBusiness: repository.createBusiness.bind(repository),
           createOwnerMembership: repository.createOwnerMembership.bind(repository),
-          createActiveLocation: async (businessId: typeof foreignBusiness, _name: string) => {
+          createActiveLocation: (businessId: typeof foreignBusiness, _name: string) => {
             failedBusinessId = businessId;
-            throw new Error("intentional mid-bootstrap failure");
+            return Promise.reject(new Error("intentional mid-bootstrap failure"));
           },
           findMembership: repository.findMembership.bind(repository),
           findLocation: repository.findLocation.bind(repository),
         };
       },
     };
-    const useCase = new BootstrapBusiness({ getActorId: async () => actorA }, manager, factory);
+    const useCase = new BootstrapBusiness({ getActorId: () => Promise.resolve(actorA) }, manager, factory);
 
     await expect(useCase.execute({ businessName: "Rollback A", locationName: "Main" })).rejects.toThrow("intentional mid-bootstrap failure");
-    expect(failedBusinessId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(failedBusinessId).toMatch(/^[0-9a-f-]{36}$/u);
     createdBusinesses.push(failedBusinessId);
     const rows = await database().sql`select id from public.businesses where id = ${failedBusinessId}::uuid`;
     expect(rows).toHaveLength(0);
@@ -452,9 +452,9 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
           [foreignBusiness],
         ),
       ),
-    ).rejects.toThrow(/row-level security/i);
+    ).rejects.toThrow(/row-level security/iu);
 
-    const useCase = new BootstrapBusiness({ getActorId: async () => actorA }, manager, repositoryFactory);
+    const useCase = new BootstrapBusiness({ getActorId: () => Promise.resolve(actorA) }, manager, repositoryFactory);
     const result = await useCase.execute({
       businessName: "Forged command actor",
       locationName: "Main",
@@ -468,8 +468,8 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
 
   it("keeps actor claims transaction-local across pooled operations", async () => {
     const manager = new DrizzleTransactionManager(runtimeDatabase());
-    const first = await manager.withinActorTransaction(actorA, async (transaction) => transaction.query("select current_user, current_setting('request.jwt.claim.sub', true) as actor"));
-    const second = await manager.withinActorTransaction(actorB, async (transaction) => transaction.query("select current_user, current_setting('request.jwt.claim.sub', true) as actor"));
+    const first = await manager.withinActorTransaction(actorA, (transaction) => transaction.query("select current_user, current_setting('request.jwt.claim.sub', true) as actor"));
+    const second = await manager.withinActorTransaction(actorB, (transaction) => transaction.query("select current_user, current_setting('request.jwt.claim.sub', true) as actor"));
     expect(first).toEqual([{ current_user: "inventory_app", actor: actorA }]);
     expect(second).toEqual([{ current_user: "inventory_app", actor: actorB }]);
 

@@ -41,7 +41,7 @@ function objectKey(value: string): ObjectKey {
 }
 
 function transaction(): TransactionContext {
-  const tx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, work) => work(tx) };
+  const tx: TransactionContext = { kind: "transaction", driver: {}, query: () => Promise.resolve([]), withOperationScope: (_operation, work) => work(tx) };
   return tx;
 }
 
@@ -58,20 +58,20 @@ class RecordingTransactions implements TransactionManager {
 function storage(events: string[], deleteSucceeds = true): ObjectStorage {
   const objects = new Map<ObjectKey, StoredObjectMetadata>();
   return {
-    async putIfAbsent(input) {
+    putIfAbsent(input) {
       events.push("storage:put");
       const value = { key: input.key, contentType: input.contentType, byteLength: input.bytes.byteLength, sha256: input.sha256 };
       objects.set(input.key, value);
-      return { ok: true, value };
+      return Promise.resolve({ ok: true, value });
     },
-    async head(key) { return { ok: true, value: objects.get(key) ?? null }; },
-    async delete(key) {
+    head(key) { return Promise.resolve({ ok: true, value: objects.get(key) ?? null }); },
+    delete(key) {
       events.push("storage:delete");
-      if (!deleteSucceeds) return { ok: false, error: { code: "STORAGE_UNAVAILABLE", retryable: true } };
+      if (!deleteSucceeds) return Promise.resolve({ ok: false, error: { code: "STORAGE_UNAVAILABLE", retryable: true } });
       objects.delete(key);
-      return { ok: true, value: undefined };
+      return Promise.resolve({ ok: true, value: undefined });
     },
-    async createReadUrl() { return { ok: true, value: "https://example.test/read" }; },
+    createReadUrl() { return Promise.resolve({ ok: true, value: "https://example.test/read" }); },
   };
 }
 
@@ -89,13 +89,13 @@ function repository(
     isPrimary: index === 0,
   }));
   return {
-    async lockProduct() { events.push("db:lock"); return lockSucceeds; },
-    async listImages() { events.push("db:list"); return images; },
-    async clearPrimary() { events.push("db:clear-primary"); },
-    async insertImage(input) {
+    lockProduct() { events.push("db:lock"); return Promise.resolve(lockSucceeds); },
+    listImages() { events.push("db:list"); return Promise.resolve(images); },
+    clearPrimary() { events.push("db:clear-primary"); return Promise.resolve(); },
+    insertImage(input) {
       events.push("db:insert");
-      if (failInsert) throw new Error("persistence failed");
-      return input;
+      if (failInsert) return Promise.reject(new Error("persistence failed"));
+      return Promise.resolve(input);
     },
   };
 }
@@ -107,10 +107,10 @@ function useCase(
   context: ExecutionContext | null = executionContext,
 ): UploadProductImage {
   return new UploadProductImage(
-    { getExecutionContext: async () => context },
-    { normalize: async () => {
+    { getExecutionContext: () => Promise.resolve(context) },
+    { normalize: () => {
       events.push("normalize");
-      return { ok: true, value: { bytes: new Uint8Array([1, 2]), contentType: "image/webp", width: 2, height: 1, byteLength: 2, sha256: shaValue } };
+      return Promise.resolve({ ok: true, value: { bytes: new Uint8Array([1, 2]), contentType: "image/webp", width: 2, height: 1, byteLength: 2, sha256: shaValue } });
     } },
     storage(events, deleteSucceeds),
     new RecordingTransactions(events),
@@ -156,8 +156,8 @@ describe("UploadProductImage", () => {
   it("fails before normalization, storage, and transactions when unauthenticated", async () => {
     const events: string[] = [];
     const denied = new UploadProductImage(
-      { getExecutionContext: async () => null },
-      { normalize: async () => { throw new Error("must not run"); } },
+      { getExecutionContext: () => Promise.resolve(null) },
+      { normalize: () => Promise.reject(new Error("must not run")) },
       storage(events),
       new RecordingTransactions(events),
       { forTransaction: () => repository(events) },
@@ -171,8 +171,8 @@ describe("UploadProductImage", () => {
   it("preserves the provider-neutral normalization error code", async () => {
     const events: string[] = [];
     const rejected = new UploadProductImage(
-      { getExecutionContext: async () => executionContext },
-      { normalize: async () => ({ ok: false, error: { code: "ANIMATED_IMAGE" } }) },
+      { getExecutionContext: () => Promise.resolve(executionContext) },
+      { normalize: () => Promise.resolve({ ok: false, error: { code: "ANIMATED_IMAGE" } }) },
       storage(events),
       new RecordingTransactions(events),
       { forTransaction: () => repository(events) },

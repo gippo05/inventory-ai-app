@@ -63,7 +63,7 @@ class TestTransactions implements TransactionManager {
   calls = 0;
   actor: string | undefined;
   withinTransaction<T>(work: (context: TransactionContext) => Promise<T>): Promise<T> {
-    const tx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, inner) => inner(tx) };
+    const tx: TransactionContext = { kind: "transaction", driver: {}, query: () => Promise.resolve([]), withOperationScope: (_operation, inner) => inner(tx) };
     return work(tx);
   }
   withinActorTransaction<T>(actor: typeof actorId, work: (context: TransactionContext) => Promise<T>): Promise<T> {
@@ -75,22 +75,22 @@ class TestTransactions implements TransactionManager {
 
 function repository(overrides: Partial<CatalogRepository> = {}): CatalogRepository {
   return {
-    async createProduct() { return product; },
-    async lockProduct() { return product; },
-    async lockProductForCommerce() { return product; },
-    async updateProduct() { return product; },
-    async archiveProduct() { return { ...product, status: "INACTIVE", archivedAt: new Date() }; },
-    async createBundle() { return bundle; },
-    async lockBundle() { return bundle; },
-    async lockBundleForCommerce() { return bundle; },
-    async updateBundle() { return bundle; },
-    async archiveBundle() { return { ...bundle, status: "INACTIVE", archivedAt: new Date() }; },
+    createProduct() { return Promise.resolve(product); },
+    lockProduct() { return Promise.resolve(product); },
+    lockProductForCommerce() { return Promise.resolve(product); },
+    updateProduct() { return Promise.resolve(product); },
+    archiveProduct() { return Promise.resolve({ ...product, status: "INACTIVE", archivedAt: new Date() }); },
+    createBundle() { return Promise.resolve(bundle); },
+    lockBundle() { return Promise.resolve(bundle); },
+    lockBundleForCommerce() { return Promise.resolve(bundle); },
+    updateBundle() { return Promise.resolve(bundle); },
+    archiveBundle() { return Promise.resolve({ ...bundle, status: "INACTIVE", archivedAt: new Date() }); },
     async replaceBundleComponents() {},
-    async listProducts() { return [product]; },
-    async getProduct() { return product; },
-    async listBundles() { return [bundle]; },
-    async getBundle() { return bundle; },
-    async listPriceHistory() { return []; },
+    listProducts() { return Promise.resolve([product]); },
+    getProduct() { return Promise.resolve(product); },
+    listBundles() { return Promise.resolve([bundle]); },
+    getBundle() { return Promise.resolve(bundle); },
+    listPriceHistory() { return Promise.resolve([]); },
     ...overrides,
   };
 }
@@ -100,7 +100,7 @@ function commands(role: ExecutionContext["role"] | null, repo = repository()) {
   return {
     transactions,
     service: new CatalogCommandService(
-      { getExecutionContext: async () => role === null ? null : context(role) },
+      { getExecutionContext: () => Promise.resolve(role === null ? null : context(role)) },
       transactions,
       { forTransaction: () => repo },
     ),
@@ -148,7 +148,7 @@ describe("Catalog command and query services", () => {
   it("locks and composes partial Product pricing before update", async () => {
     let updated = false;
     const owner = commands("OWNER", repository({
-      async updateProduct() { updated = true; return product; },
+      updateProduct() { updated = true; return Promise.resolve(product); },
     }));
     await expect(owner.service.updateProduct({
       businessId,
@@ -161,13 +161,13 @@ describe("Catalog command and query services", () => {
 
   it("maps repository errors without exposing database messages", async () => {
     const owner = commands("OWNER", repository({
-      async createProduct() { throw new CatalogRepositoryError("CONFLICT"); },
+      createProduct() { return Promise.reject(new CatalogRepositoryError("CONFLICT")); },
     }));
     await expect(owner.service.createProduct({ businessId, sku: "SKU", name: "Name", category: "General" }))
       .rejects.toEqual(new CatalogApplicationError("CONFLICT"));
 
     const unknown = commands("OWNER", repository({
-      async createProduct() { throw new Error("raw database detail"); },
+      createProduct() { return Promise.reject(new Error("raw database detail")); },
     }));
     await expect(unknown.service.createProduct({ businessId, sku: "SKU", name: "Name", category: "General" }))
       .rejects.toEqual(new CatalogApplicationError("PERSISTENCE_FAILED"));
@@ -176,7 +176,7 @@ describe("Catalog command and query services", () => {
   it("allows READ_CATALOG queries for CASHIER but rejects a forged Business", async () => {
     const transactions = new TestTransactions();
     const queries = new CatalogQueryService(
-      { getExecutionContext: async () => context("CASHIER") },
+      { getExecutionContext: () => Promise.resolve(context("CASHIER")) },
       transactions,
       { forTransaction: () => repository() },
     );
@@ -187,7 +187,7 @@ describe("Catalog command and query services", () => {
 
   it("exposes a transaction-bound Commerce reader without starting a transaction or leaking infrastructure", async () => {
     const factory = new TransactionBoundCatalogCommerceReaderFactory({ forTransaction: () => repository() });
-    const readerTx: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_operation, inner) => inner(readerTx) };
+    const readerTx: TransactionContext = { kind: "transaction", driver: {}, query: () => Promise.resolve([]), withOperationScope: (_operation, inner) => inner(readerTx) };
     const reader = factory.forTransaction(readerTx);
     await expect(reader.resolveProduct(businessId, productId)).resolves.toMatchObject({
       targetType: "PRODUCT",
