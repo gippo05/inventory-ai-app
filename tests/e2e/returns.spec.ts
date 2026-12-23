@@ -16,8 +16,8 @@ test.describe("Sprint 4 Returns and independent refunds", () => {
     await page.getByLabel("Email").fill(emails[role]);
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(destination.split("?")[0].replaceAll("/", "\\/") + "\\?businessId="));
-    await expect(page.getByRole("heading", { name: /^(Returns|Return detail)$/ })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(destination.split("?")[0].replaceAll("/", "\\/") + "\\?businessId=", "u"));
+    await expect(page.getByRole("heading", { name: /^(Returns|Return detail)$/u })).toBeVisible();
   }
   test.beforeAll(async () => {
     if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) throw new Error("Local Returns E2E auth configuration unavailable");
@@ -42,7 +42,7 @@ test.describe("Sprint 4 Returns and independent refunds", () => {
     await page.getByLabel("Return quantity for RETURN-A").fill("3");
     await page.getByLabel("Return reason", { exact: true }).fill("Three units returned; one damaged.");
     await page.getByRole("button", { name: "Record Return", exact: true }).click();
-    await expect(page).toHaveURL(/\/returns\/[0-9a-f-]+\?businessId=/);
+    await expect(page).toHaveURL(/\/returns\/[0-9a-f-]+\?businessId=/u);
     returnPath = `${new URL(page.url()).pathname}?${scope}`;
     await page.getByRole("button", { name: "Receive all 3 units" }).click();
     await expect(page.getByText("Awaiting Owner or Manager inspection.", { exact: false })).toBeVisible();
@@ -70,7 +70,7 @@ test.describe("Sprint 4 Returns and independent refunds", () => {
     expect((await tenant.stock()).on_hand).toBe("99");
     const approve = page.getByRole("button", { name: "Approve completed refund" });
     await expect(approve).toBeDisabled();
-    await page.getByRole("checkbox", { name: /I confirm PHP 15.00 has actually been returned/ }).check();
+    await page.getByRole("checkbox", { name: /I confirm PHP 15.00 has actually been returned/u }).check();
     await approve.click();
     await expect(page.locator(".returns-refund-request")).toContainText("Approved");
     await expect(page.locator(".returns-money-grid div").filter({ has: page.getByText("Refunded", { exact: true }) })).toContainText("PHP 15.00");

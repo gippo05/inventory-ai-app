@@ -15,6 +15,10 @@ import {
   getInternalTransactionHandle,
 } from "../../src/shared/infrastructure/database/transaction-manager";
 
+interface CyclicCauseError {
+  cause?: CyclicCauseError;
+}
+
 interface SimulatedPgOptions {
   readonly delayCurrentSettingMs?: boolean;
   readonly deferredCommitError?: Error;
@@ -154,8 +158,8 @@ describe("transaction operation scope primitives and postgres-error", () => {
 
     expect(isPostgresError(Object.assign(new Error("synthetic"), { code: "50000" }))).toBe(false);
 
-    const cyclicA: { cause?: unknown } = {};
-    const cyclicB: { cause?: unknown } = { cause: cyclicA };
+    const cyclicA: CyclicCauseError = {};
+    const cyclicB: CyclicCauseError = { cause: cyclicA };
     cyclicA.cause = cyclicB;
     expect(postgresErrorCode(cyclicA)).toBeUndefined();
   });
@@ -174,7 +178,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
         observed.push(snap());
         await salesTx.withOperationScope("inventory.restock-returned", async (invTx) => {
           observed.push(snap());
-          await invTx.withOperationScope("inventory.adjust-stock", async () => { observed.push(snap()); });
+          await invTx.withOperationScope("inventory.adjust-stock", () => { observed.push(snap()); return Promise.resolve(); });
           observed.push(snap());
         });
         observed.push(snap());
@@ -196,10 +200,10 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
     const h = createHarness({ delayCurrentSettingMs: true });
     await h.manager.withinTransaction(async (tx) => {
       const invalidOp: TransactionOperation = "inventory.forged" as never;
-      await expect(tx.withOperationScope(invalidOp, async () => "bad")).rejects.toMatchObject({ code: "INVALID_OPERATION" });
+      await expect(tx.withOperationScope(invalidOp, () => Promise.resolve("bad"))).rejects.toMatchObject({ code: "INVALID_OPERATION" });
 
-      const first = tx.withOperationScope("inventory.receive-stock", async () => "first-ok");
-      const second = tx.withOperationScope("inventory.adjust-stock", async () => "overlap");
+      const first = tx.withOperationScope("inventory.receive-stock", () => Promise.resolve("first-ok"));
+      const second = tx.withOperationScope("inventory.adjust-stock", () => Promise.resolve("overlap"));
       await expect(second).rejects.toMatchObject({ name: "TransactionScopeError", code: "OVERLAPPING_SCOPE" });
       h.releaseGate();
       await expect(first).resolves.toBe("first-ok");
@@ -230,7 +234,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
 
       for (const staleCall of [
         () => leakedChild.query("select 1"),
-        () => leakedChild.withOperationScope("inventory.adjust-stock", async () => 1),
+        () => leakedChild.withOperationScope("inventory.adjust-stock", () => Promise.resolve(1)),
       ]) {
         await expect(staleCall()).rejects.toMatchObject({ code: "STALE_HANDLE" });
       }
@@ -238,7 +242,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
     });
 
     await expect(leakedRoot.query("select 1")).rejects.toMatchObject({ code: "STALE_HANDLE" });
-    const unbound: TransactionContext = { kind: "transaction", driver: {}, query: async () => [], withOperationScope: (_o, w) => w(unbound) };
+    const unbound: TransactionContext = { kind: "transaction", driver: {}, query: () => Promise.resolve([]), withOperationScope: (_o, w) => w(unbound) };
     expect(() => getInternalTransactionHandle(unbound)).toThrow(TransactionScopeError);
   });
 
@@ -247,7 +251,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
     h1.settings.set("request.inventory_internal_operation", "prior-inv");
     const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
     await h1.manager.withinTransaction(async (tx) => {
-      await expect(tx.withOperationScope("inventory.receive-stock", async () => { throw epipe; })).rejects.toBe(epipe);
+      await expect(tx.withOperationScope("inventory.receive-stock", () => { throw epipe; })).rejects.toBe(epipe);
       expect(h1.settings.get("request.inventory_internal_operation")).toBe("prior-inv");
     });
     expect(h1.isCommitted()).toBe(true);
@@ -266,11 +270,11 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
 
   it("blocks silent commit on cleanup failure and preserves primary error when work threw", async () => {
     const cases: ReadonlyArray<readonly [string, (tx: TransactionContext) => Promise<string>, string | undefined]> = [
-      ["restore-drop", (tx) => tx.withOperationScope("inventory.reserve", async () => "ok"), undefined],
+      ["restore-drop", (tx) => tx.withOperationScope("inventory.reserve", () => Promise.resolve("ok")), undefined],
       [
         "restore-secondary",
         async (tx) => {
-          const primary = await captureError(() => tx.withOperationScope("inventory.receive-stock", async () => { throw new Error("PRIMARY_ERR"); }));
+          const primary = await captureError(() => tx.withOperationScope("inventory.receive-stock", () => { throw new Error("PRIMARY_ERR"); }));
           expect((primary as Error).message).toBe("PRIMARY_ERR");
           return "attempt-commit";
         },
@@ -296,7 +300,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
     ];
     for (const [cause, reason, code] of matrix) {
       const h = createHarness({ deferredCommitError: cause });
-      const err = await captureError(() => runInScope(h.manager, "sales.complete-physical-sale", async () => "ok"));
+      const err = await captureError(() => runInScope(h.manager, "sales.complete-physical-sale", () => Promise.resolve("ok")));
       expect(err).toBeInstanceOf(TransactionCommitError);
       const commitErr = err as TransactionCommitError;
       expect({ phase: commitErr.phase, reason: commitErr.reason, code: commitErr.code }).toEqual({
@@ -325,12 +329,12 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
     const innerHold = new Promise<void>((resolve) => { releaseInner = resolve; });
     let leakedWork: Promise<string> | undefined;
     const txRun = captureError(() =>
-      runInScope(hLeak.manager, "sales.inspect-return", async (salesTx) => {
+      runInScope(hLeak.manager, "sales.inspect-return", (salesTx) => {
         leakedWork = salesTx.withOperationScope("inventory.restock-returned", async () => {
           await innerHold;
           return "late";
         });
-        return "early-exit";
+        return Promise.resolve("early-exit");
       }),
     );
     hLeak.releaseGate();

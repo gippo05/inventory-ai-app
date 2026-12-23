@@ -22,7 +22,7 @@ async function signIn(page: Page, email: string, password: string, workspace: st
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/businessId=/);
+  await expect(page).toHaveURL(/businessId=/u);
   await expect(page.getByRole("heading", { name: "Products & bundles" })).toBeVisible();
 }
 
@@ -77,7 +77,7 @@ test.describe("Sprint 2 independent inventory E2E", () => {
     try {
       const transactions = new DrizzleTransactionManager(runtime);
       const contexts = {
-        getExecutionContext: async () => ({
+        getExecutionContext: () => Promise.resolve({
           actorId,
           businessId,
           locationId,
@@ -124,7 +124,7 @@ test.describe("Sprint 2 independent inventory E2E", () => {
     await signIn(page, email, password, workspace);
     await page.goto(`/inventory?businessId=${businessId}&locationId=${locationId}`);
     await expect(page.getByRole("heading", { name: "Stock truth & commitments" })).toBeVisible();
-    const row = page.getByRole("row", { name: /QA E2E Stock/ });
+    const row = page.getByRole("row", { name: /QA E2E Stock/u });
     await expect(row).toContainText("10");
     await expect(row).toContainText("0");
     await expect(page.getByText("Received", { exact: true })).toBeVisible();
@@ -134,8 +134,8 @@ test.describe("Sprint 2 independent inventory E2E", () => {
     const workspace = `/?businessId=${businessId}&locationId=${locationId}`;
     await signIn(page, email, password, workspace);
     await page.getByRole("link", { name: "Inventory", exact: true }).click();
-    await expect(page).toHaveURL(/\/inventory\?businessId=[^&]+&locationId=[^&]+$/);
+    await expect(page).toHaveURL(/\/inventory\?businessId=[^&]+&locationId=[^&]+$/u);
     await expect(page.locator("section[role='alert']")).toHaveCount(0);
-    await expect(page.getByRole("row", { name: /QA E2E Stock/ })).toBeVisible();
+    await expect(page.getByRole("row", { name: /QA E2E Stock/u })).toBeVisible();
   });
 });

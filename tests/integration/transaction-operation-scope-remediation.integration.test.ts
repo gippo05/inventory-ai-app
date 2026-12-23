@@ -101,23 +101,25 @@ async function drainAsyncIterable(iterable: AsyncIterable<unknown>): Promise<num
   return count;
 }
 
+interface CapturedScopeHandles {
+  lazy?: ReturnType<Sql["unsafe"]>;
+  tagged?: ReturnType<Sql["unsafe"]>;
+  exec?: ReturnType<Sql["unsafe"]>;
+  forEach?: ReturnType<Sql["unsafe"]>;
+  cursorIter?: AsyncIterable<unknown>;
+  cursorCb?: Promise<unknown>;
+  readable?: ReturnType<Sql["unsafe"]>;
+  drizzle?: ReturnType<ReturnType<typeof drizzle>["execute"]>;
+}
+
 async function runLazyPostgresProbe(manager: DrizzleTransactionManager) {
   const codes: Record<string, string | undefined> = {};
   let validDrizzleMarker: unknown;
   await manager.withinTransaction(async (tx) => {
     await tx.query(PRIOR_SQL);
-    const captured: {
-      lazy?: ReturnType<Sql["unsafe"]>;
-      tagged?: ReturnType<Sql["unsafe"]>;
-      exec?: ReturnType<Sql["unsafe"]>;
-      forEach?: ReturnType<Sql["unsafe"]>;
-      cursorIter?: AsyncIterable<unknown>;
-      cursorCb?: Promise<unknown>;
-      readable?: ReturnType<Sql["unsafe"]>;
-      drizzle?: ReturnType<ReturnType<typeof drizzle>["execute"]>;
-    } = {};
+    const captured: CapturedScopeHandles = {};
 
-    await tx.withOperationScope("inventory.release", async (child) => {
+    await tx.withOperationScope("inventory.release", (child) => {
       const drv = child.driver as Sql;
       captured.lazy = drv.unsafe(MARKER_SQL);
       captured.tagged = drv`select current_setting('request.inventory_internal_operation', true) as marker`;
@@ -127,27 +129,28 @@ async function runLazyPostgresProbe(manager: DrizzleTransactionManager) {
       captured.cursorCb = drv.unsafe(MARKER_SQL).cursor(1, () => {});
       captured.readable = drv.unsafe("copy (select 1) to stdout");
       captured.drizzle = drizzle(drv).execute(drizzleSql.raw(MARKER_SQL));
+      return Promise.resolve();
     });
 
-    codes.childLazy = scopeCodeOf(await captureRejection(async () => captured.lazy));
-    codes.childTagged = scopeCodeOf(await captureRejection(async () => captured.tagged));
-    codes.childExec = scopeCodeOf(await captureRejection(async () => captured.exec!.execute()));
-    codes.childForEach = scopeCodeOf(await captureRejection(async () => captured.forEach!.forEach(() => {})));
+    codes.childLazy = scopeCodeOf(await captureRejection(() => Promise.resolve(captured.lazy)));
+    codes.childTagged = scopeCodeOf(await captureRejection(() => Promise.resolve(captured.tagged)));
+    codes.childExec = scopeCodeOf(await captureRejection(() => Promise.resolve(captured.exec!.execute())));
+    codes.childForEach = scopeCodeOf(await captureRejection(() => Promise.resolve(captured.forEach!.forEach(() => {}))));
     codes.childCursorIter = scopeCodeOf(await captureRejection(() => drainAsyncIterable(captured.cursorIter!)));
-    codes.childCursorCb = scopeCodeOf(await captureRejection(async () => captured.cursorCb));
+    codes.childCursorCb = scopeCodeOf(await captureRejection(() => Promise.resolve(captured.cursorCb)));
     codes.childReadable = scopeCodeOf(
       await captureRejection(async () => {
         const stream = await captured.readable!.readable();
         await drainAsyncIterable(stream);
       }),
     );
-    codes.childDrizzle = scopeCodeOf(await captureRejection(async () => captured.drizzle));
+    codes.childDrizzle = scopeCodeOf(await captureRejection(() => Promise.resolve(captured.drizzle)));
 
     const parentLazy = (tx.driver as Sql).unsafe(MARKER_SQL);
     const parentDrizzle = drizzle(tx.driver as Sql).execute(drizzleSql.raw(MARKER_SQL));
     await tx.withOperationScope("inventory.reserve", async () => {
-      codes.parentLazy = scopeCodeOf(await captureRejection(async () => parentLazy));
-      codes.parentDrizzle = scopeCodeOf(await captureRejection(async () => parentDrizzle));
+      codes.parentLazy = scopeCodeOf(await captureRejection(() => Promise.resolve(parentLazy)));
+      codes.parentDrizzle = scopeCodeOf(await captureRejection(() => Promise.resolve(parentDrizzle)));
     });
 
     validDrizzleMarker = (await drizzle(tx.driver as Sql).execute(drizzleSql.raw(MARKER_SQL)))[0]?.marker;
@@ -162,15 +165,17 @@ async function runLifecycleProbe(realSql: Sql) {
   let endedRoot!: TransactionContext;
   const rbManager = new DrizzleTransactionManager({ sql: wrapBeginWithRollbackBarrier(realSql, rbStarted, rbRelease) });
   const failedTx = captureRejection(() =>
-    rbManager.withinTransaction(async (tx) => {
+    rbManager.withinTransaction((tx) => {
       endedRoot = tx;
-      throw primary;
+      return Promise.resolve().then(() => {
+        throw primary;
+      });
     }),
   );
 
   await rbStarted.promise;
   const staleQueryCode = scopeCodeOf(await captureRejection(() => endedRoot.query("select 123 as ended_callback")));
-  const staleAccessorCode = scopeCodeOf(await captureRejection(async () => getInternalTransactionHandle(endedRoot)));
+  const staleAccessorCode = scopeCodeOf(await captureRejection(() => Promise.resolve().then(() => getInternalTransactionHandle(endedRoot))));
   rbRelease.resolve();
   const finalRollbackErr = await failedTx;
 
@@ -190,9 +195,9 @@ async function runLifecycleProbe(realSql: Sql) {
   const outerErr = await captureRejection(() =>
     new DrizzleTransactionManager({ sql: setupSql }).withinTransaction(async (tx) => {
       detached = captureRejection(() =>
-        tx.withOperationScope("inventory.release", async () => {
+        tx.withOperationScope("inventory.release", () => {
           detachedWorkRan = true;
-          return "detached-ran";
+          return Promise.resolve("detached-ran");
         }),
       );
       await setupStarted.promise;
@@ -248,9 +253,9 @@ async function runHandoffRacePostgresProbe(realSql: Sql, rootMode: "resolve" | "
     new DrizzleTransactionManager({ sql: raceSql }).withinTransaction((tx) => {
       capturedRoot = tx;
       detached = captureRejection(() =>
-        tx.withOperationScope("inventory.release", async () => {
+        tx.withOperationScope("inventory.release", () => {
           detachedWorkRan = true;
-          return "detached-ran";
+          return Promise.resolve("detached-ran");
         }),
       );
       return rootDone.promise;
@@ -306,7 +311,7 @@ async function runSqlStateAndLookAlikeProbe(manager: DrizzleTransactionManager) 
   await manager.withinTransaction(async (tx) => {
     await tx.query(PRIOR_SQL);
     const lookAlike = Object.assign(new Error("QA plain app error"), { name: "PostgresError", severity: "ERROR", code: "23505" });
-    const got = await captureRejection(() => tx.withOperationScope("inventory.release", async () => { throw lookAlike; }));
+    const got = await captureRejection(() => tx.withOperationScope("inventory.release", () => { throw lookAlike; }));
     lookAlikePreserved = got === lookAlike;
     restoredMarker = (await tx.query(MARKER_SQL))[0]?.marker;
   });
@@ -369,7 +374,7 @@ describe("Phase 2A.1 QA remediation regressions (PG17)", () => {
     await connection.sql`truncate p2a1_undef_restore`;
     const faultSql = wrapBeginUnsafe(connection.sql, (raw, stmt, args) =>
       stmt.includes("set_config($1, $2, true)") && args[1] === "qa-ambient"
-        ? Promise.reject(undefined)
+        ? Promise.reject()
         : raw.unsafe(stmt, args as never[]),
     );
     const faultManager = new DrizzleTransactionManager({ sql: faultSql });
@@ -401,8 +406,8 @@ describe("Phase 2A.1 QA remediation regressions (PG17)", () => {
 
   it("closes external fixture context with its callback and rejects closed managed contexts in getInternalTransactionHandle", async () => {
     let closedManaged!: TransactionContext;
-    await manager.withinTransaction(async (tx) => { closedManaged = tx; });
-    const closedAccessorCode = scopeCodeOf(await captureRejection(async () => getInternalTransactionHandle(closedManaged)));
+    await manager.withinTransaction((tx) => { closedManaged = tx; return Promise.resolve(); });
+    const closedAccessorCode = scopeCodeOf(await captureRejection(() => Promise.resolve().then(() => getInternalTransactionHandle(closedManaged))));
 
     let capturedFixture!: TransactionContext;
     let staleInsideBegin: string | undefined;
@@ -413,7 +418,7 @@ describe("Phase 2A.1 QA remediation regressions (PG17)", () => {
         await ctx.query("select 1 as ok");
       });
       staleInsideBegin = scopeCodeOf(await captureRejection(() => capturedFixture.query("select 123 as stale_inside")));
-      staleAccessorAfterScope = scopeCodeOf(await captureRejection(async () => getInternalTransactionHandle(capturedFixture)));
+      staleAccessorAfterScope = scopeCodeOf(await captureRejection(() => Promise.resolve().then(() => getInternalTransactionHandle(capturedFixture))));
     });
     const staleAfterBegin = scopeCodeOf(await captureRejection(() => capturedFixture.query("select 123 as stale_after")));
 

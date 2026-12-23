@@ -81,7 +81,7 @@ describe("Sprint 2 independent adversarial PostgreSQL QA", () => {
   function services() {
     if (!runtime) throw new Error("QA runtime database is not initialized");
     const transactions = new DrizzleTransactionManager(runtime);
-    const contexts = { getExecutionContext: async () => context() };
+    const contexts = { getExecutionContext: () => Promise.resolve(context()) };
     const inventories = new DrizzleInventoryRepositoryFactory();
     const catalogs = new DrizzleCatalogRepositoryFactory();
     return {
@@ -97,7 +97,7 @@ describe("Sprint 2 independent adversarial PostgreSQL QA", () => {
   }
 
   async function asAuthenticatedCashier<T>(work: (client: TransactionSql) => Promise<T>): Promise<T> {
-    return database().sql.begin(async (client) => {
+    return await database().sql.begin(async (client) => {
       await client.unsafe("set local role authenticated");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [cashierActorId]);
       return work(client);
@@ -288,7 +288,7 @@ describe("Sprint 2 independent adversarial PostgreSQL QA", () => {
     activeMembershipId = cashierMembershipId;
     await expect(api.receive.execute(receive(productA, "qa-role-cashier", BigInt(1)))).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
     const unauthenticated = new ReceiveStock(
-      { getExecutionContext: async () => null },
+      { getExecutionContext: () => Promise.resolve(null) },
       new DrizzleTransactionManager(runtime!),
       new DrizzleInventoryRepositoryFactory(),
       new DrizzleCatalogRepositoryFactory(),
@@ -405,7 +405,7 @@ describe("Sprint 2 independent adversarial PostgreSQL QA", () => {
       const projectedProduct = appProjection.positions.find((row) => row.productId === productA);
       expect(projectedProduct).toMatchObject({ productId: productA, sku: "QA-A", onHand: "5", reserved: "2", available: "3" });
       expect(projectedProduct && "currentCost" in projectedProduct).toBe(false);
-      expect(JSON.stringify(appProjection)).not.toMatch(/cost|margin/i);
+      expect(JSON.stringify(appProjection)).not.toMatch(/cost|margin/iu);
       await expect(api.receive.execute(receive(productA, "qa-exposure-cashier-receive", BigInt(1))))
         .rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
       await expect(api.adjust.execute(adjust(productA, "qa-exposure-cashier-adjust", BigInt(1))))

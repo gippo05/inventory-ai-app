@@ -80,7 +80,7 @@ export class ReturnsFixture {
     const inventory = new DrizzleInventoryRepositoryFactory();
     const sales = new DrizzleSalesRepositoryFactory();
     const wholesaleInventory = new TransactionBoundWholesaleInventoryCommerceWriterFactory(inventory);
-    const contexts = { getExecutionContext: async () => context() };
+    const contexts = { getExecutionContext: () => Promise.resolve(context()) };
     const receive = new ReceiveStock(contexts, transactions, inventory, new DrizzleCatalogRepositoryFactory());
     for (const productId of [productA, productB]) {
       await receive.execute({ businessId, locationId, productId: productId as never, quantity: BigInt(100), idempotencyKey: randomUUID() });

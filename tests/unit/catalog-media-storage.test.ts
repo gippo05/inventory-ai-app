@@ -110,13 +110,15 @@ class StubR2Client implements R2CommandSender {
   readonly commands: SentCommand[] = [];
   responses: Array<unknown | Error> = [];
 
-  async send(command: SentCommand): Promise<unknown> {
+  send(command: SentCommand): Promise<unknown> {
     this.commands.push(command);
     const response = this.responses.shift();
     if (response instanceof Error || (typeof response === "object" && response !== null && "throwMe" in response)) {
-      throw response;
+      return Promise.resolve().then(() => {
+        throw response;
+      });
     }
-    return response ?? {};
+    return Promise.resolve(response ?? {});
   }
 }
 
@@ -143,7 +145,7 @@ describe("CloudflareR2ObjectStorage", () => {
     const storage = new CloudflareR2ObjectStorage({
       bucket: "catalog-media",
       client,
-      signReadUrl: async () => "https://signed.invalid/read",
+      signReadUrl: () => Promise.resolve("https://signed.invalid/read"),
     });
 
     expect(await storage.putIfAbsent(input)).toMatchObject({ ok: true });
@@ -167,7 +169,7 @@ describe("CloudflareR2ObjectStorage", () => {
     const storage = new CloudflareR2ObjectStorage({
       bucket: "catalog-media",
       client,
-      signReadUrl: async () => "https://signed.invalid/read",
+      signReadUrl: () => Promise.resolve("https://signed.invalid/read"),
     });
 
     client.responses.push(providerError("PreconditionFailed", 412));
@@ -199,7 +201,7 @@ describe("CloudflareR2ObjectStorage", () => {
     const storage = new CloudflareR2ObjectStorage({
       bucket: "catalog-media",
       client,
-      signReadUrl: async () => "https://signed.invalid/read",
+      signReadUrl: () => Promise.resolve("https://signed.invalid/read"),
     });
     client.responses.push({
       ContentLength: 3,
@@ -224,10 +226,10 @@ describe("CloudflareR2ObjectStorage", () => {
     const storage = new CloudflareR2ObjectStorage({
       bucket: "catalog-media",
       client,
-      signReadUrl: async (_client, command, expiry) => {
+      signReadUrl: (_client, command, expiry) => {
         capturedCommand = command;
         capturedExpiry = expiry;
-        return "https://signed.invalid/read?signature=not-logged";
+        return Promise.resolve("https://signed.invalid/read?signature=not-logged");
       },
     });
 
@@ -252,9 +254,9 @@ describe("CloudflareR2ObjectStorage", () => {
     const storage = new CloudflareR2ObjectStorage({
       bucket: "catalog-media",
       client,
-      signReadUrl: async () => {
+      signReadUrl: () => Promise.resolve().then(() => {
         throw providerError("ServiceUnavailable", 503, "signed-secret-must-not-escape");
-      },
+      }),
     });
 
     const result = await storage.createReadUrl(objectKey, 60);
@@ -266,7 +268,7 @@ describe("CloudflareR2ObjectStorage", () => {
   });
 });
 
-async function makeImage(
+function makeImage(
   format: "jpeg" | "png" | "webp",
   width = 12,
   height = 8,
@@ -277,7 +279,7 @@ async function makeImage(
   return pipeline[format]().toBuffer();
 }
 
-async function makeAnimatedWebp(): Promise<Buffer> {
+function makeAnimatedWebp(): Promise<Buffer> {
   const red = Buffer.alloc(2 * 2 * 4);
   const blue = Buffer.alloc(2 * 2 * 4);
   for (let index = 0; index < 4; index += 1) {
@@ -311,7 +313,7 @@ describe("SharpProductImageNormalizer", () => {
     expect(result.value.width).toBe(12);
     expect(result.value.height).toBe(8);
     expect(result.value.byteLength).toBe(result.value.bytes.byteLength);
-    expect(result.value.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(result.value.sha256).toMatch(/^[a-f0-9]{64}$/u);
     expect((await sharp(result.value.bytes).metadata()).format).toBe("webp");
   });
 

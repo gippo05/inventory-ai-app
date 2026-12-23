@@ -68,7 +68,7 @@ async function readMarkers(tx: TransactionContext) {
   return rows[0];
 }
 
-async function runDuplicateKeyInScope(
+function runDuplicateKeyInScope(
   manager: DrizzleTransactionManager,
   op: TransactionOperation,
   mode: "opaque" | "wrapped" | "swallowed",
@@ -214,7 +214,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
 
     await manager.withinTransaction(async (tx) => {
       await tx.query("select set_config('request.inventory_internal_operation', 'prior-epipe', true)");
-      const caught = await captureRejection(() => tx.withOperationScope("inventory.release", async () => { throw epipe; }));
+      const caught = await captureRejection(() => tx.withOperationScope("inventory.release", () => { throw epipe; }));
       expect(caught).toBe(epipe);
       expect((await readMarkers(tx))?.inventory).toBe("prior-epipe");
     });
@@ -224,10 +224,11 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
     const observed: Array<{ readonly phase: string; readonly reason: string; readonly code: string | undefined; readonly pgCause: boolean }> = [];
 
     for (const deferredCase of DEFERRED_COMMIT_CASES) {
+      const deferredTriggerSql = deferredCase.triggerSql;
       const commitErr = await captureRejection(() =>
         manager.withinTransaction(async (tx) => {
           await tx.query("create temp table phase2a1_def (id int primary key) on commit drop");
-          await tx.query(deferredCase.triggerSql);
+          await tx.query(deferredTriggerSql);
           await tx.withOperationScope("sales.complete-physical-sale", async (scoped) => {
             await scoped.query("insert into phase2a1_def values (1)");
           });
@@ -267,7 +268,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
       dropManager.withinTransaction(async (tx) => {
         await tx.query("select set_config('request.inventory_internal_operation', 'prior-cleanup', true)");
         observedPrimary = await captureRejection(() =>
-          tx.withOperationScope("inventory.release-wholesale-reservation", async () => {
+          tx.withOperationScope("inventory.release-wholesale-reservation", () => {
             throw new Error("PG17_PRIMARY_ERR");
           }),
         );
@@ -296,7 +297,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
       await tx.query("create temp table phase2a1_tmp_items (id text primary key, val text not null) on commit drop");
 
       const bogusOp: TransactionOperation = "inventory.arbitrary" as never;
-      expect(await scopeErrorCode(() => tx.withOperationScope(bogusOp, async () => "nope"))).toBe("INVALID_OPERATION");
+      expect(await scopeErrorCode(() => tx.withOperationScope(bogusOp, () => Promise.resolve("nope")))).toBe("INVALID_OPERATION");
 
       const raceWinner = tx.withOperationScope("inventory.fulfill-available", async (activeScope) => {
         exitedChild = activeScope;
@@ -309,7 +310,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
       recordedCodes.winnerMarker = String(await raceWinner);
 
       recordedCodes.staleChildQuery = await scopeErrorCode(() => exitedChild.query("select 1"));
-      recordedCodes.staleChildScope = await scopeErrorCode(() => exitedChild.withOperationScope("sales.create-return", async () => 1));
+      recordedCodes.staleChildScope = await scopeErrorCode(() => exitedChild.withOperationScope("sales.create-return", () => Promise.resolve(1)));
       const staleDrizzle = await captureRejection(() => drizzle(exitedChild.driver as Sql).select().from(tempItems));
       const drizzleCause = (staleDrizzle as { cause?: unknown }).cause;
       recordedCodes.staleChildDrizzle = drizzleCause instanceof TransactionScopeError ? drizzleCause.code : undefined;

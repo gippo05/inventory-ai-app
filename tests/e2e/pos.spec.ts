@@ -30,7 +30,7 @@ async function signIn(page: Page, email: string, password: string, workspace: st
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/pos\?businessId=[^&]+&locationId=[^&]+/);
+  await expect(page).toHaveURL(/\/pos\?businessId=[^&]+&locationId=[^&]+/u);
   await expect(page.getByRole("heading", { name: "Point of sale" })).toBeVisible();
 }
 
@@ -92,7 +92,7 @@ test.describe("Sprint 3E Physical Store POS acceptance", () => {
         role: "OWNER",
       };
       const receiveStock = new ReceiveStock(
-        { getExecutionContext: async () => context },
+        { getExecutionContext: () => Promise.resolve(context) },
         new DrizzleTransactionManager(runtime),
         new DrizzleInventoryRepositoryFactory(),
         new DrizzleCatalogRepositoryFactory(),
@@ -225,9 +225,9 @@ test.describe("Sprint 3E Physical Store POS acceptance", () => {
     await expect(page.locator(".pos-tier-field select")).toHaveValue("RETAIL");
     await expect(page.getByRole("radio")).toHaveCount(5);
     await expect(page.getByRole("radio", { name: "Cash", exact: true })).toBeChecked();
-    await expect(page.locator(".pos-payment-panel")).not.toContainText(/COD|CREDIT_AR|Payment terms/i);
-    await expect(page.getByLabel(/discount per unit/i)).toHaveCount(0);
-    await expect(page.locator("body")).not.toContainText(/acquisition cost|COGS|margin|profit/i);
+    await expect(page.locator(".pos-payment-panel")).not.toContainText(/COD|CREDIT_AR|Payment terms/iu);
+    await expect(page.getByLabel(/discount per unit/iu)).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText(/acquisition cost|COGS|margin|profit/iu);
     await input.fill("POS-RETAIL");
     await page.getByLabel("Cash tendered").fill("200");
     await expect(page.locator(".pos-change-preview")).toContainText("PHP 75.00");
@@ -249,7 +249,7 @@ test.describe("Sprint 3E Physical Store POS acceptance", () => {
     await tier.selectOption("TECHNICIAN");
     await expect(tier).toHaveValue("TECHNICIAN");
     await expect(page.locator(".pos-cart-line-total")).toContainText("PHP 80.00 each");
-    await expect(page.locator("body")).not.toContainText(/Manager approval|discount per unit/i);
+    await expect(page.locator("body")).not.toContainText(/Manager approval|discount per unit/iu);
     await page.getByLabel("Cash tendered").fill("80");
     await page.getByRole("button", { name: "Complete sale", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Sale completed" })).toBeVisible();
@@ -273,7 +273,7 @@ test.describe("Sprint 3E Physical Store POS acceptance", () => {
     await page.getByLabel("POS Retail Product discount per unit").fill("0.10");
     await expect(page.locator(".pos-cart-line-total")).toContainText("PHP 124.90 each");
     await expect(page.locator(".pos-cart-line-total")).toContainText("PHP 249.80");
-    await expect(page.locator(".pos-cart-panel")).not.toContainText(/percentage|%/i);
+    await expect(page.locator(".pos-cart-panel")).not.toContainText(/percentage|%/iu);
     await page.getByLabel("Cash tendered").fill("249.80");
     await page.getByRole("button", { name: "Complete sale", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Sale completed" })).toBeVisible();

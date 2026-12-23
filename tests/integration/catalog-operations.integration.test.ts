@@ -25,7 +25,7 @@ import { DrizzleTransactionManager } from "../../src/shared/infrastructure/datab
 import type { TransactionSql } from "postgres";
 
 function contextProvider(context: ExecutionContext): CatalogExecutionContextProvider {
-  return { getExecutionContext: async () => context };
+  return { getExecutionContext: () => Promise.resolve(context) };
 }
 
 describe("Catalog command/query repository integration", () => {
@@ -77,7 +77,7 @@ describe("Catalog command/query repository integration", () => {
     actorId: typeof ownerActor,
     work: (client: TransactionSql) => Promise<T>,
   ): Promise<T> {
-    return runtimeDatabase().sql.begin(async (client) => {
+    return await runtimeDatabase().sql.begin(async (client) => {
       await client.unsafe("set local role inventory_app");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
@@ -88,7 +88,7 @@ describe("Catalog command/query repository integration", () => {
     actorId: typeof ownerActor,
     work: (client: TransactionSql) => Promise<T>,
   ): Promise<T> {
-    return database().sql.begin(async (client) => {
+    return await database().sql.begin(async (client) => {
       await client.unsafe("set local role authenticated");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
@@ -98,12 +98,12 @@ describe("Catalog command/query repository integration", () => {
   beforeAll(async () => {
     admin = createDatabaseConnection(undefined, { max: 2 });
     try {
-      const shape = await admin.sql`
+      const schemaRow = await admin.sql`
         select to_regclass('public.products') as products,
                to_regclass('public.bundles') as bundles,
                to_regclass('public.catalog_price_history') as history
       `;
-      if (Object.values(shape[0] ?? {}).some((value) => !value)) {
+      if (Object.values(schemaRow[0] ?? {}).some((value) => !value)) {
         throw new Error("Sprint 1 Catalog migration is not applied");
       }
       for (const [actor, label] of [
@@ -266,7 +266,7 @@ describe("Catalog command/query repository integration", () => {
       ["PRODUCT_RETAIL_PRICE", BigInt(250)],
       ["PRODUCT_TECHNICIAN_PRICE", BigInt(225)],
     ]);
-    expect(history.map((entry) => entry.revision)).toEqual(history.map((entry) => entry.revision).sort((a, b) => a < b ? -1 : 1));
+    expect(history.map((entry) => entry.revision)).toEqual(history.map((entry) => entry.revision).toSorted((a, b) => a < b ? -1 : 1));
 
     const archived = await owner.commands.archiveProduct(businessId, created.id);
     expect(archived).toMatchObject({ status: "INACTIVE" });
@@ -276,11 +276,11 @@ describe("Catalog command/query repository integration", () => {
     await expect(asAuthenticatedActor(ownerActor, (client) => client.unsafe(
       "update public.products set status = 'ACTIVE', archived_at = null where id = $1::uuid",
       [created.id],
-    ))).rejects.toThrow(/permission denied/i);
+    ))).rejects.toThrow(/permission denied/iu);
     await expect(asRuntimeActor(ownerActor, (client) => client.unsafe(
       "update public.products set status = 'ACTIVE', archived_at = null where id = $1::uuid",
       [created.id],
-    ))).rejects.toThrow(/Archived Catalog item is immutable/i);
+    ))).rejects.toThrow(/Archived Catalog item is immutable/iu);
     const unchangedArchive = await database().sql`
       select status, archived_at, name from public.products where id = ${created.id}::uuid
     `;
@@ -332,7 +332,7 @@ describe("Catalog command/query repository integration", () => {
     const bundleHistory = await manager.queries.priceHistory(businessId, { kind: "BUNDLE", id: created.id });
     expect(bundleHistory.map((entry) => entry.money?.minorUnits ?? null)).toEqual([BigInt(500), null, BigInt(450)]);
     expect(bundleHistory.map((entry) => entry.revision)).toEqual(
-      bundleHistory.map((entry) => entry.revision).sort((a, b) => a < b ? -1 : 1),
+      bundleHistory.map((entry) => entry.revision).toSorted((a, b) => a < b ? -1 : 1),
     );
 
     const archived = await manager.commands.archiveBundle(businessId, created.id);
@@ -343,7 +343,7 @@ describe("Catalog command/query repository integration", () => {
     await expect(asRuntimeActor(managerActor, (client) => client.unsafe(
       "update public.bundles set name = 'Direct mutation' where id = $1::uuid",
       [created.id],
-    ))).rejects.toThrow(/Archived Catalog item is immutable/i);
+    ))).rejects.toThrow(/Archived Catalog item is immutable/iu);
     const unchangedBundle = await database().sql`
       select status, archived_at, name from public.bundles where id = ${created.id}::uuid
     `;

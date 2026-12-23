@@ -77,7 +77,7 @@ describe("Organization membership management application and RLS", () => {
     actorId: string,
     work: (client: QueryClient) => Promise<T>,
   ): Promise<T> {
-    return database().sql.begin(async (client) => {
+    return await database().sql.begin(async (client) => {
       await client.unsafe("set local role authenticated");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
@@ -88,7 +88,7 @@ describe("Organization membership management application and RLS", () => {
     actorId: string,
     work: (client: QueryClient) => Promise<T>,
   ): Promise<T> {
-    return database().sql.begin(async (client) => {
+    return await database().sql.begin(async (client) => {
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
     }) as Promise<T>;
@@ -98,7 +98,7 @@ describe("Organization membership management application and RLS", () => {
     actorId: string,
     work: (client: QueryClient) => Promise<T>,
   ): Promise<T> {
-    return runtimeDatabase().sql.begin(async (client) => {
+    return await runtimeDatabase().sql.begin(async (client) => {
       await client.unsafe("set local role inventory_app");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
@@ -119,7 +119,7 @@ describe("Organization membership management application and RLS", () => {
     repositories: MembershipManagementRepositoryFactory = new DrizzleOrganizationRepositoryFactory(),
   ) {
     return {
-      executionContexts: { getExecutionContext: async () => executionContext },
+      executionContexts: { getExecutionContext: () => Promise.resolve(executionContext) },
       transactions: new DrizzleTransactionManager(runtimeDatabase()),
       repositories,
     };
@@ -236,7 +236,7 @@ describe("Organization membership management application and RLS", () => {
     const ownerList = await new ListBusinessMemberships(
       dependencies(context(ownerActor, ownerMembershipId, "OWNER")),
     ).execute();
-    expect(ownerList.map((membership) => membership.role).sort()).toEqual(["CASHIER", "MANAGER", "MANAGER", "OWNER"]);
+    expect(ownerList.map((membership) => membership.role).toSorted()).toEqual(["CASHIER", "MANAGER", "MANAGER", "OWNER"]);
 
     const managerList = await new ListBusinessMemberships(
       dependencies(context(managerActor, managerMembershipId, "MANAGER")),
@@ -326,24 +326,24 @@ describe("Organization membership management application and RLS", () => {
       `insert into public.business_memberships (business_id, user_id, role)
        values ($1::uuid, $2::uuid, 'CASHIER')`,
       [businessId, unusedActor],
-    ))).rejects.toThrow(/permission denied/i);
+    ))).rejects.toThrow(/permission denied/iu);
     await expect(asInventoryActor(ownerActor, (client) => client.unsafe(
       `insert into public.business_memberships (business_id, user_id, role)
        values ($1::uuid, $2::uuid, 'OWNER')`,
       [businessId, unusedActor],
-    ))).rejects.toThrow(/OWNER membership is immutable/i);
+    ))).rejects.toThrow(/OWNER membership is immutable/iu);
 
     await expect(asAuthenticated(ownerActor, (client) => client.unsafe(
       "delete from public.business_memberships where id = $1::uuid",
       [cashierMembershipId],
-    ))).rejects.toThrow(/permission denied/i);
+    ))).rejects.toThrow(/permission denied/iu);
 
     await expect(database().sql`
       update public.business_memberships set is_active = false where id = ${ownerMembershipId}::uuid
-    `).rejects.toThrow(/OWNER membership is immutable/i);
+    `).rejects.toThrow(/OWNER membership is immutable/iu);
     await expect(database().sql`
       update public.business_memberships set user_id = ${unusedActor}::uuid where id = ${cashierMembershipId}::uuid
-    `).rejects.toThrow(/Membership identity is immutable/i);
+    `).rejects.toThrow(/Membership identity is immutable/iu);
 
     await asInventoryActor(managerActor, async (client) => {
       const managerRows = await client.unsafe(
@@ -366,7 +366,7 @@ describe("Organization membership management application and RLS", () => {
     await expect(asInventoryActor(managerActor, (client) => client.unsafe(
       "update public.business_memberships set role = 'MANAGER' where id = $1::uuid",
       [cashierMembershipId],
-    ))).rejects.toThrow(/row-level security/i);
+    ))).rejects.toThrow(/row-level security/iu);
 
     await asInventoryActor(foreignOwnerActor, async (client) => {
       const rows = await client.unsafe(

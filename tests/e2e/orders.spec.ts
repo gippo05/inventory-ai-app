@@ -27,7 +27,7 @@ async function signIn(page: Page, email: string, password: string, workspace: st
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(new RegExp(`${workspace.split("?")[0].replaceAll("/", "\\/")}\\?businessId=[^&]+&locationId=[^&]+`));
+  await expect(page).toHaveURL(new RegExp(`${workspace.split("?")[0].replaceAll("/", "\\/")}\\?businessId=[^&]+&locationId=[^&]+`, "u"));
   await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
 }
 
@@ -46,7 +46,7 @@ async function addProduct(page: Page, name: string) {
 
 function orderIdFromUrl(page: Page): string {
   const pathname = new URL(page.url()).pathname;
-  const orderId = pathname.split("/").filter(Boolean).at(-1);
+  const orderId = pathname.split("/").findLast(Boolean);
   if (!orderId) throw new Error(`Order ID was not present in ${page.url()}`);
   return orderId;
 }
@@ -89,7 +89,7 @@ test.describe("Sprint 3G Orders, Wholesale UI, and later Payment acceptance", ()
         role: "OWNER",
       };
       const receiveStock = new ReceiveStock(
-        { getExecutionContext: async () => context },
+        { getExecutionContext: () => Promise.resolve(context) },
         new DrizzleTransactionManager(runtime),
         new DrizzleInventoryRepositoryFactory(),
         new DrizzleCatalogRepositoryFactory(),
@@ -212,7 +212,7 @@ test.describe("Sprint 3G Orders, Wholesale UI, and later Payment acceptance", ()
     await expect(page.locator(".wholesale-total-review")).toContainText("PHP 9.50");
     await expect(page.getByText("no deferred Payment is created", { exact: false })).toBeVisible();
     await page.getByRole("button", { name: "Reserve Wholesale Order" }).click();
-    await expect(page).toHaveURL(/\/orders\/[0-9a-f-]+\?businessId=/);
+    await expect(page).toHaveURL(/\/orders\/[0-9a-f-]+\?businessId=/u);
     codOrderId = orderIdFromUrl(page);
     await expect(page.getByRole("heading", { name: codOrderId })).toBeVisible();
     await expect(page.getByText("Reserved", { exact: true })).toBeVisible();
@@ -296,7 +296,7 @@ test.describe("Sprint 3G Orders, Wholesale UI, and later Payment acceptance", ()
     await expect(page.getByRole("heading", { name: "Record actual Payment" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Fulfill Order" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Cancel Order" })).toHaveCount(0);
-    await expect(page.locator("body")).not.toContainText(/Cost ref\.|acquisition cost|COGS|margin|profit/i);
+    await expect(page.locator("body")).not.toContainText(/Cost ref\.|acquisition cost|COGS|margin|profit/iu);
   });
 
   test("rejects a forged Business selection for the active tenant", async ({ page }) => {

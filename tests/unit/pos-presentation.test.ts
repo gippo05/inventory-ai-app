@@ -99,7 +99,7 @@ describe("POS presentation behavior", () => {
   it("retains an idempotency key for the same retry and replaces it for a new attempt", () => {
     const original = "attempt-1";
     expect(getPosCheckoutAttemptKey(original)).toBe(original);
-    expect(getPosCheckoutAttemptKey(null)).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(getPosCheckoutAttemptKey(null)).toMatch(/^[0-9a-f-]{36}$/iu);
     expect(getPosCheckoutAttemptKey(original, true)).not.toBe(original);
   });
 

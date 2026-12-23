@@ -33,7 +33,7 @@ async function signIn(page: Page, email: string, password: string, workspace: st
     const body = await authResponse.json().catch(() => ({})) as { readonly error_code?: string; readonly code?: string };
     throw new Error(`Local Supabase sign-in rejected: HTTP ${authResponse.status()} ${body.error_code ?? body.code ?? "unknown"}`);
   }
-  await expect(page).toHaveURL(new RegExp(`businessId=`));
+  await expect(page).toHaveURL(new RegExp(`businessId=`, "u"));
   await expect(page.getByRole("heading", { name: "Products & bundles" })).toBeVisible();
 }
 
@@ -155,7 +155,7 @@ test.describe("authoritative Catalog workspace", () => {
     await page.getByRole("button", { name: "Create bundle" }).click();
     const bundleDialog = page.getByRole("dialog", { name: "Create bundle" });
     await expect(bundleDialog.getByLabel("Bundle SKU")).toHaveValue("");
-    await expect(bundleDialog.getByLabel(/^Product /)).toHaveCount(1);
+    await expect(bundleDialog.getByLabel(/^Product /u)).toHaveCount(1);
     await bundleDialog.getByLabel("Bundle SKU").fill("E2E-SET-1");
     await bundleDialog.getByLabel("Bundle name").fill("E2E Desk Set");
     await bundleDialog.getByLabel("Retail price").fill("199.00");
@@ -193,7 +193,7 @@ test.describe("authoritative Catalog workspace", () => {
   test("enforces role visibility and keeps authenticated mobile Catalog lookup read-only", async ({ page }) => {
     const workspace = `/?businessId=${businessId}&locationId=${locationId}`;
     await signIn(page, managerEmail, managerPassword, workspace);
-    await expect(page.getByRole("button", { name: /catalog-manager-e2e.*Manager/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /catalog-manager-e2e.*Manager/iu })).toBeVisible();
     await expect(page.getByRole("button", { name: "Add product" })).toBeVisible();
     await expect(page.getByText("Team", { exact: true })).toBeVisible();
     await expect(page.getByText("Settings", { exact: true })).toHaveCount(0);
@@ -232,7 +232,7 @@ test.describe("authoritative Catalog workspace", () => {
     const expandedContentWidth = await contentArea.evaluate((element) => element.getBoundingClientRect().width);
 
     await collapseButton.press("Enter");
-    await expect(shell).toHaveClass(/is-collapsed/);
+    await expect(shell).toHaveClass(/is-collapsed/u);
     await expect(collapseButton).toHaveAccessibleName("Expand navigation");
     await expect(collapseButton).toHaveAttribute("aria-pressed", "true");
     await expect(collapseButton).toBeFocused();
@@ -245,7 +245,7 @@ test.describe("authoritative Catalog workspace", () => {
     expect(collapsedContentWidth).toBeGreaterThan(expandedContentWidth);
 
     await collapseButton.press("Enter");
-    await expect(shell).not.toHaveClass(/is-collapsed/);
+    await expect(shell).not.toHaveClass(/is-collapsed/u);
     await expect(collapseButton).toHaveAccessibleName("Collapse navigation");
     await expect(collapseButton).toHaveAttribute("aria-pressed", "false");
 

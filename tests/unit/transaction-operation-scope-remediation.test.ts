@@ -61,6 +61,15 @@ interface FakeLazyQuery extends Promise<readonly Record<string, unknown>[]> {
   cursor(): AsyncIterable<readonly Record<string, unknown>[]>;
 }
 
+interface StaleScopeHandles {
+  awaitQuery?: FakeLazyQuery;
+  exec?: FakeLazyQuery;
+  forEach?: FakeLazyQuery;
+  cursor?: AsyncIterable<readonly Record<string, unknown>[]>;
+  readable?: FakeLazyQuery;
+  writable?: FakeLazyQuery;
+}
+
 const THEN_KEY = "then" as const;
 
 function createLazyQuery(statement: string, log: string[]): FakeLazyQuery {
@@ -80,11 +89,10 @@ function createLazyQuery(statement: string, log: string[]): FakeLazyQuery {
       void run();
       return query;
     },
-    forEach: (fn: (row: unknown) => void) =>
-      run().then((rows) => {
-        for (const row of rows) fn(row);
-        return;
-      }),
+    forEach: async (fn: (row: unknown) => void) => {
+      const rows = await run();
+      for (const row of rows) fn(row);
+    },
     readable: () => run(),
     writable: () => run(),
     values: () => query,
@@ -122,16 +130,9 @@ async function runLazyDriverProbe() {
   const { manager, executed } = createLazyDriverManager();
   const codes: Record<string, string | undefined> = {};
   await manager.withinTransaction(async (tx) => {
-    const stale: {
-      awaitQuery?: FakeLazyQuery;
-      exec?: FakeLazyQuery;
-      forEach?: FakeLazyQuery;
-      cursor?: AsyncIterable<readonly Record<string, unknown>[]>;
-      readable?: FakeLazyQuery;
-      writable?: FakeLazyQuery;
-    } = {};
+    const stale: StaleScopeHandles = {};
 
-    await tx.withOperationScope("inventory.release", async (child) => {
+    await tx.withOperationScope("inventory.release", (child) => {
       const drv = child.driver as { unsafe: (s: string) => FakeLazyQuery };
       stale.awaitQuery = drv.unsafe("stale-then").values();
       stale.exec = drv.unsafe("stale-exec");
@@ -139,6 +140,7 @@ async function runLazyDriverProbe() {
       stale.cursor = drv.unsafe("stale-cursor").cursor();
       stale.readable = drv.unsafe("stale-readable");
       stale.writable = drv.unsafe("stale-writable");
+      return Promise.resolve();
     });
 
     const parentLazy = (tx.driver as { unsafe: (s: string) => FakeLazyQuery }).unsafe("overlap-then");
@@ -265,9 +267,9 @@ async function runHandoffRace(rootMode: "resolve" | "reject") {
     manager.withinTransaction((tx) => {
       capturedRoot = tx;
       detached = captureRejection(() =>
-        tx.withOperationScope("inventory.release", async () => {
+        tx.withOperationScope("inventory.release", () => {
           detachedWorkRan = true;
-          return "should-not-run";
+          return Promise.resolve("should-not-run");
         }),
       );
       return rootDone.promise;
@@ -325,15 +327,17 @@ describe("Phase 2A.1 QA remediation regressions (unit)", () => {
     const primary = new Error("root-callback-rejected");
     let capturedRoot!: TransactionContext;
     const pending = captureRejection(() =>
-      manager.withinTransaction(async (tx) => {
+      manager.withinTransaction((tx) => {
         capturedRoot = tx;
-        throw primary;
+        return Promise.resolve().then(() => {
+          throw primary;
+        });
       }),
     );
 
     await started.promise;
     const queryCode = scopeCodeOf(await captureRejection(() => capturedRoot.query("select 1")));
-    const accessorCode = scopeCodeOf(await captureRejection(async () => getInternalTransactionHandle(capturedRoot)));
+    const accessorCode = scopeCodeOf(await captureRejection(() => Promise.resolve().then(() => getInternalTransactionHandle(capturedRoot))));
     release.resolve();
     expect({ queryCode, accessorCode, sameError: (await pending) === primary }).toEqual({
       queryCode: "STALE_HANDLE",
@@ -352,9 +356,9 @@ describe("Phase 2A.1 QA remediation regressions (unit)", () => {
     const outerErr = await captureRejection(() =>
       manager.withinTransaction(async (tx) => {
         detachedPromise = captureRejection(() =>
-          tx.withOperationScope("inventory.release", async () => {
+          tx.withOperationScope("inventory.release", () => {
             detachedWorkRan = true;
-            return "should-not-run";
+            return Promise.resolve("should-not-run");
           }),
         );
         await started.promise;
@@ -376,7 +380,7 @@ describe("Phase 2A.1 QA remediation regressions (unit)", () => {
     settings.set("request.inventory_internal_operation", "prior-marker");
     const err = await captureRejection(() =>
       manager.withinTransaction(async (tx) => {
-        await tx.withOperationScope("inventory.release", async () => "ok");
+        await tx.withOperationScope("inventory.release", () => Promise.resolve("ok"));
         return "attempt-commit";
       }),
     );
@@ -400,8 +404,8 @@ describe("Phase 2A.1 QA remediation regressions (unit)", () => {
     let lookAlikeCaught: unknown;
     let unboundPgCaught: unknown;
     await hApp.manager.withinTransaction(async (tx) => {
-      lookAlikeCaught = await captureRejection(() => tx.withOperationScope("inventory.release", async () => { throw lookAlike; }));
-      unboundPgCaught = await captureRejection(() => tx.withOperationScope("inventory.reserve", async () => { throw unboundPgErr; }));
+      lookAlikeCaught = await captureRejection(() => tx.withOperationScope("inventory.release", () => { throw lookAlike; }));
+      unboundPgCaught = await captureRejection(() => tx.withOperationScope("inventory.reserve", () => { throw unboundPgErr; }));
     });
     expect({
       direct3f: postgresErrorCode(pg3f),
@@ -435,18 +439,18 @@ describe("Phase 2A.1 QA remediation regressions (unit)", () => {
     await manager.withinTransaction(async (tx) => {
       capturedRoot = tx;
       let capturedChild!: TransactionContext;
-      await tx.withOperationScope("inventory.release", async (child) => { capturedChild = child; });
-      closedChildCode = scopeCodeOf(await captureRejection(async () => getInternalTransactionHandle(capturedChild)));
+      await tx.withOperationScope("inventory.release", (child) => { capturedChild = child; return Promise.resolve(); });
+      closedChildCode = scopeCodeOf(await captureRejection(() => Promise.resolve().then(() => getInternalTransactionHandle(capturedChild))));
     });
-    const closedRootCode = scopeCodeOf(await captureRejection(async () => getInternalTransactionHandle(capturedRoot)));
+    const closedRootCode = scopeCodeOf(await captureRejection(() => Promise.resolve().then(() => getInternalTransactionHandle(capturedRoot))));
     let capturedFixture!: TransactionContext;
     const rawTx: TransactionSql = Object.assign(() => Promise.resolve([]), { unsafe: () => Promise.resolve([{ ok: 1 }]), file: () => Promise.resolve([]) }) as never;
-    const fixtureValue = await withTransactionContext(rawTx, { parsers: new Map(), serializers: new Map() } as never, async (ctx) => {
+    const fixtureValue = await withTransactionContext(rawTx, { parsers: new Map(), serializers: new Map() } as never, (ctx) => {
       capturedFixture = ctx;
       return ctx.query("select 1");
     });
     const staleFixtureQuery = scopeCodeOf(await captureRejection(() => capturedFixture.query("select 2")));
-    const staleFixtureAccessor = scopeCodeOf(await captureRejection(async () => getInternalTransactionHandle(capturedFixture)));
+    const staleFixtureAccessor = scopeCodeOf(await captureRejection(() => Promise.resolve().then(() => getInternalTransactionHandle(capturedFixture))));
     expect({ closedChildCode, closedRootCode, fixtureValue, staleFixtureQuery, staleFixtureAccessor }).toEqual({
       closedChildCode: "STALE_HANDLE",
       closedRootCode: "STALE_HANDLE",

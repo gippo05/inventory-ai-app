@@ -86,23 +86,23 @@ function createSimulator(scenario: ScenarioInput) {
     return [{ set_config: value }];
   };
 
-  const execStmt = async (statement: string, params: readonly unknown[]): Promise<readonly Record<string, unknown>[]> => {
+  const execStmt = (statement: string, params: readonly unknown[]): Promise<readonly Record<string, unknown>[]> => {
     if (aborted) {
       if (statement.startsWith("select set_config")) unsafeRestores += 1;
       const err = makePgError("25P02");
       uncaught ??= err;
-      throw err;
+      return Promise.reject(err);
     }
-    if (statement.startsWith("select current_setting")) return [{ value: settings.get(String(params[0] ?? "")) ?? null }];
-    if (statement.startsWith("select set_config")) return handleSetConfig(params);
+    if (statement.startsWith("select current_setting")) return Promise.resolve([{ value: settings.get(String(params[0] ?? "")) ?? null }]);
+    if (statement.startsWith("select set_config")) return Promise.resolve(handleSetConfig(params));
     if (failNextSqlCode !== undefined) {
       const err = makePgError(failNextSqlCode);
       failNextSqlCode = undefined;
       aborted = true;
       uncaught ??= err;
-      throw err;
+      return Promise.reject(err);
     }
-    return [{ ok: 1 }];
+    return Promise.resolve([{ ok: 1 }]);
   };
 
   const makeQuery = (statement: string, params: readonly unknown[] = []) => {
@@ -156,8 +156,8 @@ async function runEnterStep(tx: TransactionContext, step: Extract<ScopeStep, { k
 
 async function runOverlapStep(tx: TransactionContext, step: Extract<ScopeStep, { kind: "overlap" }>): Promise<void> {
   const [r1, r2] = await Promise.allSettled([
-    tx.withOperationScope(step.opA, async (s) => s.query("select 1")),
-    tx.withOperationScope(step.opB, async (s) => s.query("select 1")),
+    tx.withOperationScope(step.opA, (s) => s.query("select 1")),
+    tx.withOperationScope(step.opB, (s) => s.query("select 1")),
   ]);
   if (r1.status !== "fulfilled" || r2.status !== "rejected") throw new Error("Overlap was not rejected");
   assertScopeErrorCode(r2.reason, "OVERLAPPING_SCOPE", "Wrong overlap error");
@@ -179,8 +179,9 @@ async function runCleanupFailStep(tx: TransactionContext, sim: Simulator, step: 
   sim.armFailRestore();
   st.poisoned = true;
   const err = await captureFailure(() =>
-    tx.withOperationScope(step.op, async () => {
-      if (step.throwPrimary) throw new Error("PRIMARY_ERR");
+    tx.withOperationScope(step.op, () => {
+      if (step.throwPrimary) return Promise.reject(new Error("PRIMARY_ERR"));
+      return Promise.resolve();
     }),
   );
   if (step.throwPrimary) {
@@ -197,18 +198,18 @@ async function runStep(tx: TransactionContext, sim: Simulator, step: ScopeStep, 
   if (step.kind === "cleanupFail") return runCleanupFailStep(tx, sim, step, st);
   if (step.kind === "businessError") {
     const err = step.epipe ? Object.assign(new Error("EPIPE"), { code: "EPIPE" }) : new Error("DOMAIN_REJECT");
-    const caught = await captureFailure(() => tx.withOperationScope(step.op, async () => { throw err; }));
+    const caught = await captureFailure(() => tx.withOperationScope(step.op, () => { throw err; }));
     if (caught !== err) throw new Error("Primary business/EPIPE error was masked");
     return;
   }
   if (step.kind === "invalidOp") {
     const bad: TransactionOperation = step.raw as never;
-    const caught = await captureFailure(() => tx.withOperationScope(bad, async () => 1));
+    const caught = await captureFailure(() => tx.withOperationScope(bad, () => Promise.resolve(1)));
     assertScopeErrorCode(caught, "INVALID_OPERATION", "Invalid op not rejected");
     return;
   }
   let leaked!: TransactionContext;
-  await tx.withOperationScope(step.op, async (s) => { leaked = s; });
+  await tx.withOperationScope(step.op, (s) => { leaked = s; return Promise.resolve(); });
   const caught = await captureFailure(() => leaked.query("select 1"));
   assertScopeErrorCode(caught, "STALE_HANDLE", "Stale handle not rejected");
 }
