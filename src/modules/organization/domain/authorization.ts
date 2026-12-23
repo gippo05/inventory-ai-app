@@ -65,11 +65,11 @@ const cashierCapabilities: ReadonlySet<Capability> = new Set([
   Capability.REQUEST_REFUNDS,
 ]);
 
-const capabilitiesByRole: Readonly<Record<OrganizationRole, ReadonlySet<Capability>>> = {
+const capabilitiesByRole = {
   OWNER: ownerCapabilities,
   MANAGER: managerCapabilities,
   CASHIER: cashierCapabilities,
-};
+} satisfies Readonly<Record<OrganizationRole, ReadonlySet<Capability>>>;
 
 export class CapabilityDeniedError extends Error {
   readonly code = "CAPABILITY_DENIED" as const;

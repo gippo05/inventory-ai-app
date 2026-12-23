@@ -91,7 +91,7 @@ export class DrizzleSalesQueryRepository implements SalesOrderQueryRepository {
         limit $${limitPosition}::int offset $${offsetPosition}::int`,
       [...where.parameters, input.pageSize, (input.page - 1) * input.pageSize],
     );
-    return { rows: rows.map(mapListRow), totalRows };
+    return { rows: rows.map((row) => mapListRow(row)), totalRows };
   }
 
   async getOrderDetail(input: {
@@ -182,7 +182,7 @@ function buildWhere(
   businessId: BusinessId,
   locationId: LocationId,
   filters: OrderQueryFilters,
-): { readonly sql: string; readonly parameters: unknown[] } {
+) {
   const parameters: unknown[] = [businessId, locationId];
   const conditions: string[] = [];
   const add = (value: unknown): string => {

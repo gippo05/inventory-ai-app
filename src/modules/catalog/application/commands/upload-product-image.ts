@@ -158,7 +158,7 @@ export class UploadProductImage {
           throw new UploadProductImageError("NOT_AUTHORIZED");
         }
 
-        const current = [...await repository.listImages(command.productId)].sort((left, right) => left.sortOrder - right.sortOrder);
+        const current = [...await repository.listImages(command.productId)].toSorted((left, right) => left.sortOrder - right.sortOrder);
         if (current.length >= 8) throw new UploadProductImageError("IMAGE_LIMIT_REACHED");
         validateCollection(current);
 

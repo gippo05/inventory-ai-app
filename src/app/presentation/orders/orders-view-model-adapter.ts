@@ -238,12 +238,10 @@ export function createWholesaleWorkspaceViewModel(input: {
   const productsById = new Map(input.products.map((product) => [product.id, product]));
   const items = [
     ...input.products
-      .filter((product) => product.status === "ACTIVE" && product.archivedAt === null)
-      .map((product) => wholesaleProduct(product, positions, actor.canViewCost)),
+      .flatMap((product) => product.status === "ACTIVE" && product.archivedAt === null ? [wholesaleProduct(product, positions, actor.canViewCost)] : []),
     ...input.bundles
-      .filter((bundle) => bundle.status === "ACTIVE" && bundle.archivedAt === null)
-      .map((bundle) => wholesaleBundle(bundle, productsById, positions, actor.canViewCost)),
-  ].sort((left, right) => left.name.localeCompare(right.name) || left.targetType.localeCompare(right.targetType));
+      .flatMap((bundle) => bundle.status === "ACTIVE" && bundle.archivedAt === null ? [wholesaleBundle(bundle, productsById, positions, actor.canViewCost)] : []),
+  ].toSorted((left, right) => left.name.localeCompare(right.name) || left.targetType.localeCompare(right.targetType));
   return {
     state: items.length > 0 ? "READY" : "EMPTY",
     businessName: businessName(input.context),

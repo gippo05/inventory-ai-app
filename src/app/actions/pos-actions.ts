@@ -19,7 +19,7 @@ import { parseCatalogSelection } from "../server/catalog-selection";
 import { createRequestSupabaseClient } from "../server/supabase";
 
 type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const PAYMENT_METHODS = new Set(["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"]);
 const PRICE_TIERS = new Set(["RETAIL", "TECHNICIAN"]);
 
@@ -40,10 +40,9 @@ function stringValue(value: unknown): string {
 }
 
 function validatedSelection(selection: CatalogRequestSelection): CatalogRequestSelection {
-  const candidate = selection as unknown as Record<string, unknown>;
   const result = parseCatalogSelection({
-    businessId: stringValue(candidate.businessId),
-    locationId: stringValue(candidate.locationId),
+    businessId: stringValue(selection?.businessId),
+    locationId: stringValue(selection?.locationId),
   });
   if (!result.ok) throw new PosInputError("INVALID_STATE");
   return result.selection;
@@ -69,7 +68,7 @@ function moneySnapshot(value: unknown): Money {
 
 function quantity(value: unknown): bigint {
   const raw = stringValue(value);
-  if (!/^[1-9]\d*$/.test(raw)) throw new PosInputError("INVALID_QUANTITY");
+  if (!/^[1-9]\d*$/u.test(raw)) throw new PosInputError("INVALID_QUANTITY");
   try {
     const parsed = BigInt(raw);
     if (parsed <= BigInt(0)) throw new PosInputError("INVALID_QUANTITY");
@@ -142,7 +141,7 @@ function parseSalePayment(value: JsonValue): CompletePhysicalSaleCommand["paymen
 }
 
 function safeErrorCode(error: CompletePhysicalSaleError): PosCheckoutErrorCode {
-  return error.code as unknown as PosCheckoutErrorCode;
+  return error.code;
 }
 
 function failure(error: unknown): PosCheckoutState {

@@ -53,7 +53,7 @@ function enumValue<T extends string>(value: string, allowed: readonly T[]): T | 
 
 function dateValue(value: string, endOfDay = false): Date | undefined | null {
   if (!value) return undefined;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return null;
   const result = new Date(`${value}T${["00:00:00.000", "23:59:59.999"][Number(endOfDay)]}Z`);
   if (Number.isNaN(result.valueOf())) return null;
   return result.toISOString().slice(0, 10) === value ? result : null;
@@ -61,7 +61,7 @@ function dateValue(value: string, endOfDay = false): Date | undefined | null {
 
 function pageValue(value: string): number | null {
   if (!value) return 1;
-  if (!/^\d+$/.test(value)) return null;
+  if (!/^\d+$/u.test(value)) return null;
   const page = Number(value);
   return Number.isSafeInteger(page) && page > 0 ? page : null;
 }

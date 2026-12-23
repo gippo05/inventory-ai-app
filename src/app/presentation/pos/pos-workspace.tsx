@@ -47,7 +47,7 @@ import type {
 type PosItemFilter = "ALL" | "PRODUCT" | "BUNDLE";
 
 const initialCheckoutState: PosCheckoutState = { status: "IDLE" };
-const noCheckoutAction: PosCheckoutAction = async () => ({
+const noCheckoutAction: PosCheckoutAction = () => Promise.resolve({
   status: "ERROR",
   code: "NOT_AUTHORIZED",
   message: "This checkout is not available in the current workspace.",

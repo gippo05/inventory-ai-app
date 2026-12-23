@@ -114,7 +114,7 @@ export class TransactionalExecutionContextResolver {
     if (!actorId) throw new ExecutionContextResolutionError("UNAUTHENTICATED");
     return this.transactions.withinActorTransaction(actorId, async (transaction) => {
       const repository = this.repositories.forTransaction(transaction);
-      return new ExecutionContextResolver(repository, { getActorId: async () => actorId }).resolve(request);
+      return await new ExecutionContextResolver(repository, { getActorId: () => Promise.resolve(actorId) }).resolve(request);
     });
   }
 }

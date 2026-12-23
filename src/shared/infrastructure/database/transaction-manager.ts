@@ -411,7 +411,7 @@ function createContextForFrame(
   const driverProxy = createDriverProxy(baseDriver, state, frame);
   const query: TransactionContext["query"] = async (statement, parameters) => {
     assertHandleUsable(state, frame);
-    return runInternalQuery(rawTransaction, state, statement, parameters ?? []);
+    return await runInternalQuery(rawTransaction, state, statement, parameters ?? []);
   };
   const context: TransactionContext = {
     kind: "transaction",
@@ -459,7 +459,7 @@ async function runManagedCallback<T>(
   }
 }
 
-function toTransactionRejection(error: unknown, state: TransactionState | undefined): unknown {
+function toTransactionRejection(error: unknown, state: TransactionState | undefined) {
   if (state?.status === "SETTLING" && !state.dbAborted) {
     const sqlState = postgresErrorCode(error);
     return new TransactionCommitError(classifyCommitError(sqlState), "Transaction commit failed", { cause: error, code: sqlState });

@@ -161,5 +161,5 @@ function components(value: unknown): readonly HistoricalReturnComponent[] | null
   if (!Array.isArray(value) || value.length === 0) throw new SalesRepositoryError("INVALID_STATE");
   const seen = new Set<string>();
   const parsed = value.map((component) => parseComponent(component, seen));
-  return parsed.sort((left, right) => left.productId.localeCompare(right.productId));
+  return parsed.toSorted((left, right) => left.productId.localeCompare(right.productId));
 }

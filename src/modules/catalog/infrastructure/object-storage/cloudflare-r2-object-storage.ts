@@ -83,7 +83,7 @@ function storageFailure(value: unknown): ObjectStorageError {
   return { code: "STORAGE_REJECTED_REQUEST", retryable: false };
 }
 
-const defaultReadUrlSigner: R2ReadUrlSigner = async (
+const defaultReadUrlSigner: R2ReadUrlSigner = (
   client,
   command,
   expiresInSeconds,
@@ -150,7 +150,7 @@ export class CloudflareR2ObjectStorage implements ObjectStorage {
         output.ContentLength === undefined ||
         output.ContentType === undefined ||
         sha256 === undefined ||
-        !/^[a-f0-9]{64}$/.test(sha256)
+        !/^[a-f0-9]{64}$/u.test(sha256)
       ) {
         return {
           ok: false,

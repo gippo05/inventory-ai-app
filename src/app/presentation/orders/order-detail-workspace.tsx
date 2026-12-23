@@ -116,7 +116,7 @@ function PaymentCollection({ order, action }: { readonly order: OrderDetailViewM
   const [amount, setAmount] = useState("");
   const [reference, setReference] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState("");
-  const [state, formAction, isPending] = useActionState(action ?? (async (_previous: OrderMutationState) => initialMutationState), initialMutationState);
+  const [state, formAction, isPending] = useActionState(action ?? ((_previous: OrderMutationState) => Promise.resolve(initialMutationState)), initialMutationState);
   const eligible = paymentCollectionEligible(order);
   const parsedAmount = parseOrderMoneyInput(amount);
   const amountIsValid = parsedAmount.ok && minorUnits(parsedAmount.snapshot) > BigInt(0) && minorUnits(parsedAmount.snapshot) <= minorUnits(order.outstandingAmount);

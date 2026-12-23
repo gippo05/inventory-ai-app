@@ -35,7 +35,7 @@ export const FULFILL_WHOLESALE_ORDER_OPERATION_NAMESPACE = "sales.fulfill-wholes
 export const CANCEL_WHOLESALE_ORDER_OPERATION_NAMESPACE = "sales.cancel-wholesale-order" as const;
 export const WHOLESALE_ORDER_FULFILLED_EVENT_TYPE = "sales.wholesale_order_fulfilled.v1" as const;
 export const WHOLESALE_ORDER_CANCELLED_EVENT_TYPE = "sales.wholesale_order_cancelled.v1" as const;
-const WHOLESALE_ORDER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WHOLESALE_ORDER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 export interface WholesaleOrderLifecycleCommand {
   readonly orderId: OrderId;

@@ -28,8 +28,8 @@ export type DecimalParsingPolicy = "REJECT_EXCESS_PRECISION";
 const MIN_MINOR_UNITS = BigInt("-9223372036854775808");
 const MAX_MINOR_UNITS = BigInt("9223372036854775807");
 const ZERO = BigInt(0);
-const CURRENCY_PATTERN = /^[A-Z]{3}$/;
-const DECIMAL_PATTERN = /^([+-]?)(\d+)(?:\.(\d+))?$/;
+const CURRENCY_PATTERN = /^[A-Z]{3}$/u;
+const DECIMAL_PATTERN = /^([+-]?)(\d+)(?:\.(\d+))?$/u;
 
 export class InvalidCurrencyCodeError extends Error {
   constructor(readonly value: string) {
@@ -116,7 +116,7 @@ export class Money {
   }
 
   static fromSnapshot(snapshot: MoneySnapshot): Money {
-    if (!/^-?\d+$/.test(snapshot.minorUnits)) throw new InvalidMoneySnapshotError();
+    if (!/^-?\d+$/u.test(snapshot.minorUnits)) throw new InvalidMoneySnapshotError();
     try {
       return Money.fromMinorUnits(BigInt(snapshot.minorUnits), snapshot.currency);
     } catch (error) {

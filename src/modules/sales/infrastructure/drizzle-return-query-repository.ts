@@ -18,10 +18,10 @@ import type {
 type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 type Row = Record<string, unknown>;
 const value = (row: Row, key: string) => String(row[key]);
-const nullable = (row: Row, key: string) => row[key] == null ? null : String(row[key]);
-const time = (row: Row, key: string) => row[key] == null ? null : new Date(String(row[key])).toISOString();
+const nullable = (row: Row, key: string) => row[key] === null || row[key] === undefined ? null : String(row[key]);
+const time = (row: Row, key: string) => row[key] === null || row[key] === undefined ? null : new Date(String(row[key])).toISOString();
 
-const actorLabel = (row: Row, key: string) => row[key] == null ? null : "Operator";
+const actorLabel = (row: Row, key: string) => row[key] === null || row[key] === undefined ? null : "Operator";
 
 function parseComponents(valueToParse: unknown): readonly HistoricalComponentView[] | null {
   if (valueToParse === null || valueToParse === undefined) return null;
@@ -39,7 +39,7 @@ function parseComponentEntry(component: JsonValue): HistoricalComponentView {
   const entry = component as Row;
   const productId = String(entry.productId ?? "");
   const requiredQuantity = String(entry.requiredQuantity ?? "");
-  if (!productId || !/^\d+$/.test(requiredQuantity) || BigInt(requiredQuantity) <= BigInt(0)) {
+  if (!productId || !/^\d+$/u.test(requiredQuantity) || BigInt(requiredQuantity) <= BigInt(0)) {
     throw new Error("Invalid historical component snapshot");
   }
   return { productId, requiredQuantity };
@@ -97,7 +97,7 @@ export class DrizzleReturnQueryRepository implements ReturnQueryRepository {
     const rows = await this.transaction.query(`${itemSelect} and ($3::text is null or ri.state::text=$3::text)
       and ($4::text='' or ri.order_id::text ilike '%' || $4::text || '%' or oi.name_snapshot ilike '%' || $4::text || '%' or oi.sku_snapshot ilike '%' || $4::text || '%')
       order by ri.created_at desc, ri.id desc limit 26 offset $5::int`, [scope.businessId, scope.locationId, state ?? null, search, (page - 1) * 25]);
-    return { rows: rows.slice(0, 25).map(mapRow), page, hasNextPage: rows.length > 25 };
+    return { rows: rows.slice(0, 25).map((row) => mapRow(row)), page, hasNextPage: rows.length > 25 };
   }
   async getDetail(scope: ReturnScope, returnId: string): Promise<ReturnDetail | null> {
     const headers = await this.transaction.query(`select * from public.returns where business_id=$1::uuid and location_id=$2::uuid and id=$3::uuid`, [scope.businessId, scope.locationId, returnId]);
@@ -112,7 +112,7 @@ export class DrizzleReturnQueryRepository implements ReturnQueryRepository {
       requestedBy: "Operator",
       recordedByLabel: "Operator",
       recordedAt: time(header, "recorded_at")!,
-      items: rows.map(mapRow),
+      items: rows.map((row) => mapRow(row)),
       order,
     };
   }

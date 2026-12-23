@@ -4,10 +4,10 @@ import { Capability, hasCapability } from "../../modules/organization";
 import { parseCatalogSelection } from "./catalog-selection";
 import { createRequestSupabaseClient } from "./supabase";
 import { actorViewModel } from "../presentation/orders/orders-presentation";
-import type { ReturnActions, ReturnOperation, ReturnsViewModel } from "../presentation/returns/returns-view-model";
+import type { ReturnActions, ReturnsViewModel } from "../presentation/returns/returns-view-model";
 import { returnWorkflowAction } from "../actions/returns-actions";
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 type QueryValue = string | string[] | undefined;
 
 function first(value: QueryValue): string {
@@ -17,7 +17,7 @@ function first(value: QueryValue): string {
 function queryPage(value: QueryValue): number {
   const raw = first(value);
   if (!raw) return 1;
-  if (!/^\d+$/.test(raw)) throw Object.assign(new Error("Invalid Return page"), { code: "INVALID_FILTER" });
+  if (!/^\d+$/u.test(raw)) throw Object.assign(new Error("Invalid Return page"), { code: "INVALID_FILTER" });
   const page = Number(raw);
   if (!Number.isSafeInteger(page) || page < 1) throw Object.assign(new Error("Invalid Return page"), { code: "INVALID_FILTER" });
   return page;
@@ -69,8 +69,14 @@ export async function loadReturns(query: Record<string, string | string[] | unde
       canApproveRefund: hasCapability(context.role, Capability.APPROVE_REFUNDS),
       ...(safeReturnId ? { detail: await runtime.returns.getDetail({ ...scope, returnId: safeReturnId }) } : orderId ? { order: await runtime.returns.getOrderReturnable({ ...scope, orderId }) } : { list: await runtime.returns.list({ ...scope, state, search, page }) }),
     };
-    const operations: ReturnOperation[] = ["create", "receive", "inspect", "requestRefund", "approveRefund", "rejectRefund"];
-    const actions = Object.fromEntries(operations.map((operation) => [operation, returnWorkflowAction.bind(null, selection.selection, operation)])) as unknown as ReturnActions;
+    const actions: ReturnActions = {
+      create: returnWorkflowAction.bind(null, selection.selection, "create"),
+      receive: returnWorkflowAction.bind(null, selection.selection, "receive"),
+      inspect: returnWorkflowAction.bind(null, selection.selection, "inspect"),
+      requestRefund: returnWorkflowAction.bind(null, selection.selection, "requestRefund"),
+      approveRefund: returnWorkflowAction.bind(null, selection.selection, "approveRefund"),
+      rejectRefund: returnWorkflowAction.bind(null, selection.selection, "rejectRefund"),
+    };
     return { model, actions };
   } finally { await runtime.close(); }
 }

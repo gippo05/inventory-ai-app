@@ -109,7 +109,7 @@ function OrdersTable({ viewModel }: { readonly viewModel: OrdersWorkspaceViewMod
               <td><StatusBadge label="Fulfillment" value={orderFulfillmentLabel(row.fulfillmentStatus)} /></td>
               <td><div className="orders-payment-cell"><StatusBadge label="Payment" value={orderPaymentStatusLabel(row.paymentStatus)} /><small>{formatOrderMoney(row.paidAmount)} paid</small></div></td>
               <td className="money-value">{formatOrderMoney(row.totalAmount)}</td>
-              <td className={`money-value${row.outstandingAmount.minorUnits !== "0" ? " is-outstanding" : ""}`}>{formatOrderMoney(row.outstandingAmount)}</td>
+              <td className={`money-value${row.outstandingAmount.minorUnits === "0" ? "" : " is-outstanding"}`}>{formatOrderMoney(row.outstandingAmount)}</td>
               <td><span className="orders-date">{dateTimeLabel(row.createdAt)}</span><small className="orders-subline">{row.createdByLabel}</small></td>
               <td><Link className="orders-open-link" href={detailHref(viewModel, row.id)} aria-label={`Open Order ${row.id} details`}><Icon name="chevron" /></Link></td>
             </tr>
@@ -126,7 +126,7 @@ function Pagination({ viewModel }: { readonly viewModel: OrdersWorkspaceViewMode
   return (
     <div className="orders-pagination" aria-label="Orders pagination">
       <span>Showing {firstRow}–{lastRow} of {viewModel.totalRows}</span>
-      <div><Link className={`secondary-button${viewModel.page <= 1 ? " is-disabled" : ""}`} aria-disabled={viewModel.page <= 1} href={viewModel.page <= 1 ? orderHref(viewModel) : orderHref(viewModel, { page: viewModel.page - 1 })}>Previous</Link><Link className={`secondary-button${!viewModel.hasNextPage ? " is-disabled" : ""}`} aria-disabled={!viewModel.hasNextPage} href={!viewModel.hasNextPage ? orderHref(viewModel) : orderHref(viewModel, { page: viewModel.page + 1 })}>Next</Link></div>
+      <div><Link className={`secondary-button${viewModel.page <= 1 ? " is-disabled" : ""}`} aria-disabled={viewModel.page <= 1} href={viewModel.page <= 1 ? orderHref(viewModel) : orderHref(viewModel, { page: viewModel.page - 1 })}>Previous</Link><Link className={`secondary-button${viewModel.hasNextPage ? "" : " is-disabled"}`} aria-disabled={!viewModel.hasNextPage} href={viewModel.hasNextPage ? orderHref(viewModel, { page: viewModel.page + 1 }) : orderHref(viewModel)}>Next</Link></div>
     </div>
   );
 }

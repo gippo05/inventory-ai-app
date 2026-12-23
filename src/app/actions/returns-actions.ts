@@ -12,7 +12,7 @@ import type { ReturnMutationState, ReturnOperation } from "../presentation/retur
 
 type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 type JsonRecord = { readonly [key: string]: JsonValue };
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 function invalid(): never { throw Object.assign(new Error("Invalid input"), { code: "INVALID_INPUT" }); }
 function text(value: unknown): string { return typeof value === "string" ? value.trim() : ""; }
 function id(value: unknown): string { const result = text(value); if (!uuid.test(result)) invalid(); return result; }

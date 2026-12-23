@@ -21,11 +21,11 @@ function localStatus(): Record<string, string> {
     ? ["/d", "/s", "/c", "npx.cmd --no-install supabase status -o env"]
     : ["--no-install", "supabase", "status", "-o", "env"];
   const output = execFileSync(command, args, { cwd: process.cwd(), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-  return Object.fromEntries(output.split(/\r?\n/).flatMap((line) => {
-    const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
+  return Object.fromEntries(output.split(/\r?\n/u).flatMap((line) => {
+    const match = line.match(/^([A-Z0-9_]+)=(.*)$/u);
     if (!match) return [];
     const raw = match[2]?.trim() ?? "";
-    return [[match[1], raw.replaceAll(/^"|"$/g, "")]];
+    return [[match[1], raw.replaceAll(/^"|"$/gu, "")]];
   }));
 }
 

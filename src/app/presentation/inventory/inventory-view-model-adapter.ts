@@ -17,7 +17,7 @@ function roleLabel(role: ExecutionContext["role"]): InventoryActorViewModel["rol
 }
 
 function initials(displayName: string): string {
-  const parts = displayName.trim().split(/\s+/).filter(Boolean);
+  const parts = displayName.trim().split(/\s+/u).filter(Boolean);
   if (parts.length === 0) return "U";
   return parts.slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
 }
@@ -69,7 +69,7 @@ export function createInventoryWorkspaceViewModel(input: {
         product: productNames.get(component.productId) ?? "Unknown component",
         possible: (availability.get(component.productId) ?? BigInt(0)) / component.requiredQuantity,
       }))
-      .sort((left, right) => left.possible < right.possible ? -1 : left.possible > right.possible ? 1 : 0)[0];
+      .toSorted((left, right) => left.possible < right.possible ? -1 : left.possible > right.possible ? 1 : 0)[0];
     return {
       bundleId: bundle.id,
       name: bundle.name,

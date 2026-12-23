@@ -40,7 +40,7 @@ export function roleLabel(role: ExecutionContext["role"]): OrdersActorViewModel[
 }
 
 export function actorViewModel(context: ExecutionContext, displayName: string, canManageWholesale: boolean): OrdersActorViewModel {
-  const parts = displayName.trim().split(/\s+/).filter(Boolean);
+  const parts = displayName.trim().split(/\s+/u).filter(Boolean);
   const initials = parts.slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || "U";
   return {
     displayName,
@@ -52,7 +52,7 @@ export function actorViewModel(context: ExecutionContext, displayName: string, c
 }
 
 export function formatOrderMoney(value: MoneySnapshot | null | undefined): string {
-  if (!value || value.currency !== V1_OPERATING_CURRENCY || !/^-?\d+$/.test(value.minorUnits)) return "Not set";
+  if (!value || value.currency !== V1_OPERATING_CURRENCY || !/^-?\d+$/u.test(value.minorUnits)) return "Not set";
   try {
     const valueMinorUnits = BigInt(value.minorUnits);
     const negative = valueMinorUnits < ZERO;
@@ -113,7 +113,12 @@ export function orderPriceTierLabel(tier: OrderPriceTier | null): string {
   return "Negotiated";
 }
 
-export function statusBadgeAccessibility(category: string, value: string): { readonly visibleText: string; readonly ariaLabel: string } {
+interface StatusBadgeAccessibility {
+  readonly visibleText: string;
+  readonly ariaLabel: string;
+}
+
+export function statusBadgeAccessibility(category: string, value: string): StatusBadgeAccessibility {
   return { visibleText: value, ariaLabel: `${category}: ${value}` };
 }
 
@@ -153,7 +158,7 @@ export function parseOrderMoneyInput(rawValue: string, allowEmpty = false): Orde
 }
 
 export function minorUnits(value: MoneySnapshot | null | undefined): bigint {
-  if (!value || value.currency !== V1_OPERATING_CURRENCY || !/^-?\d+$/.test(value.minorUnits)) return BigInt(-1);
+  if (!value || value.currency !== V1_OPERATING_CURRENCY || !/^-?\d+$/u.test(value.minorUnits)) return BigInt(-1);
   try {
     return BigInt(value.minorUnits);
   } catch {

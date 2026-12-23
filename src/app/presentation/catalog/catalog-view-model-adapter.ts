@@ -18,7 +18,7 @@ function roleLabel(role: ExecutionContext["role"]): CatalogActorViewModel["roleL
 }
 
 function initials(displayName: string): string {
-  const parts = displayName.trim().split(/\s+/).filter(Boolean);
+  const parts = displayName.trim().split(/\s+/u).filter(Boolean);
   const value = parts.slice(0, 2).map((part) => part[0]?.toUpperCase()).join("");
   return value || "U";
 }
@@ -57,7 +57,7 @@ export function formatCatalogMoneyInput(money: Money | null): string {
 
 function imageTone(id: string): CatalogMediaViewModel["tone"] {
   let sum = 0;
-  for (const value of id) sum = (sum + value.charCodeAt(0)) % imageTones.length;
+  for (const value of id) sum = (sum + (value.codePointAt(0) ?? 0)) % imageTones.length;
   return imageTones[sum] ?? "SLATE";
 }
 
@@ -114,7 +114,7 @@ export function createCatalogWorkspaceViewModel(input: {
   const role = roleLabel(input.context.role);
   const canViewCost = input.context.role !== "CASHIER";
   const items = [...input.products.map((product) => productItem(product, canViewCost)), ...input.bundles.map(bundleItem)]
-    .sort((left, right) => left.name.localeCompare(right.name));
+    .toSorted((left, right) => left.name.localeCompare(right.name));
   return {
     state: items.length === 0 ? "EMPTY" : "READY",
     businessName: `Business · ${input.context.businessId.slice(0, 8)}`,

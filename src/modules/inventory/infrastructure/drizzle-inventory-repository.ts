@@ -305,7 +305,7 @@ export class DrizzleInventoryRepository implements InventoryRepository, Inventor
           for update`,
         [input.businessId, input.sourceNamespace, input.sourceReference],
       );
-      return rows.map(mapReservation);
+      return rows.map((row) => mapReservation(row));
     } catch (error) {
       mapDatabaseError(error);
     }

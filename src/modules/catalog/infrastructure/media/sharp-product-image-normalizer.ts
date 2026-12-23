@@ -24,11 +24,11 @@ export interface SharpProductImageNormalizerOptions {
   readonly webpQuality?: number;
 }
 
-const contentTypeBySharpFormat: Readonly<Record<string, AcceptedProductImageType | undefined>> = {
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-};
+const contentTypeBySharpFormat = new Map<string, AcceptedProductImageType>([
+  ["jpeg", "image/jpeg"],
+  ["png", "image/png"],
+  ["webp", "image/webp"],
+]);
 
 function error(
   value: ProductImageValidationError,
@@ -37,7 +37,7 @@ function error(
 }
 
 function hasExceededPixelLimit(value: unknown): boolean {
-  return value instanceof Error && /pixel limit|image exceeds/i.test(value.message);
+  return value instanceof Error && /pixel limit|image exceeds/iu.test(value.message);
 }
 
 export class SharpProductImageNormalizer implements ProductImageNormalizer {
@@ -97,9 +97,7 @@ export class SharpProductImageNormalizer implements ProductImageNormalizer {
       return error({ code: "CORRUPT_IMAGE" });
     }
 
-    const detectedContentType = metadata.format
-      ? contentTypeBySharpFormat[metadata.format]
-      : undefined;
+    const detectedContentType = contentTypeBySharpFormat.get(metadata.format);
     if (!detectedContentType) {
       return error({ code: "UNSUPPORTED_FORMAT" });
     }

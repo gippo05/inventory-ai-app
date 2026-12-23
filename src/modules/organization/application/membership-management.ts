@@ -5,7 +5,7 @@ import { isOrganizationRole, type OrganizationRole } from "../../../shared/primi
 import { Capability, canManageMembershipRole, hasCapability } from "../domain/authorization";
 import type { BusinessMembership } from "../domain/entities";
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 export interface MembershipExecutionContextProvider {
   /** Must come from request-bound Auth plus authoritative Organization data. */
@@ -183,6 +183,11 @@ export class AddBusinessMembership {
   }
 }
 
+interface MembershipChanges {
+  role?: Exclude<OrganizationRole, "OWNER">;
+  isActive?: boolean;
+}
+
 export class ChangeBusinessMembership {
   constructor(private readonly dependencies: MembershipDependencies) {}
 
@@ -206,10 +211,9 @@ export class ChangeBusinessMembership {
         if (target.role === "OWNER") throw new MembershipManagementError("OWNER_IMMUTABLE");
         requireCanManage(actor.role, target.role);
         if (role !== undefined) requireCanManage(actor.role, role);
-        const changes = {
-          ...(role === undefined ? {} : { role }),
-          ...(command.isActive === undefined ? {} : { isActive: command.isActive }),
-        };
+        const changes: MembershipChanges = {};
+        if (role !== undefined) changes.role = role;
+        if (command.isActive !== undefined) changes.isActive = command.isActive;
         const updated = await repository.updateMembership(context.businessId, command.membershipId, changes);
         if (!updated) throw new MembershipManagementError("MEMBERSHIP_NOT_FOUND");
         return updated;
@@ -224,7 +228,7 @@ export class DeactivateBusinessMembership {
   constructor(private readonly dependencies: MembershipDependencies) {}
 
   async execute(command: DeactivateBusinessMembershipCommand): Promise<BusinessMembership> {
-    return new ChangeBusinessMembership(this.dependencies).execute({
+    return await new ChangeBusinessMembership(this.dependencies).execute({
       membershipId: command.membershipId,
       isActive: false,
     });

@@ -386,7 +386,7 @@ export class ReserveBundleStock {
           throw new StockReservationError("NOT_FOUND");
         }
 
-          const components = [...bundle.components].sort((left, right) => left.productId.localeCompare(right.productId));
+          const components = [...bundle.components].toSorted((left, right) => left.productId.localeCompare(right.productId));
           const results: Array<BundleReservationOutcome["componentReservations"][number]> = [];
         for (const component of components) {
           const componentQuantity = normalized.quantity * component.requiredQuantity;

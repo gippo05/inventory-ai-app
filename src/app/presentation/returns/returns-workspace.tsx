@@ -20,7 +20,7 @@ const initial: ReturnMutationState = { status: "IDLE" };
 const money = (minorUnits: string) => formatOrderMoney({ minorUnits, currency: "PHP" as never });
 
 function title(value: string): string {
-  return value.replaceAll("_", " ").toLowerCase().replace(/^./, (character) => character.toUpperCase());
+  return value.replaceAll("_", " ").toLowerCase().replace(/^./u, (character) => character.toUpperCase());
 }
 
 function selectionQuery(model: ReturnsViewModel): string {
@@ -100,7 +100,7 @@ export function RefundFinancialSummary({ summary, compact = false }: { readonly 
       <div className="returns-financial-status">{compact ? <span>Refund status: {title(summary.refundStatus)}</span> : <><span>Collection: {title(summary.paymentStatus)} · Refund: {title(summary.refundStatus)}</span><StatusChip category="Payment status" value={summary.paymentStatus} /><StatusChip category="Refund status" value={summary.refundStatus} /></>}</div>
     </div>
     <dl className="returns-money-grid">
-      {amounts.filter(([, amount]) => amount !== "").map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{money(amount)}</dd></div>)}
+      {amounts.flatMap(([label, amount]) => amount === "" ? [] : [<div key={label}><dt>{label}</dt><dd>{money(amount)}</dd></div>])}
     </dl>
     <p className="form-help">Paid is the gross actual collection. Refunds reduce Net paid and Refundable, but never reopen the Outstanding balance or change Payment status.</p>
   </section>;

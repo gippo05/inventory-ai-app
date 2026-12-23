@@ -18,7 +18,7 @@ export const INSPECT_RETURN_OPERATION_NAMESPACE = "sales.inspect-return";
 export const REQUEST_REFUND_OPERATION_NAMESPACE = "sales.request-refund";
 export const APPROVE_REFUND_OPERATION_NAMESPACE = "sales.approve-refund";
 export const REJECT_REFUND_OPERATION_NAMESPACE = "sales.reject-refund";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 interface KeyedCommand { readonly idempotencyKey: string }
 export interface CreateReturnCommand extends KeyedCommand {
   readonly orderId:string; readonly items:readonly {readonly orderItemId:string;readonly quantity:bigint}[]; readonly reason:string;
@@ -119,9 +119,9 @@ export class CreateReturn extends ReturnCommandBase {
       if(!item||typeof item!=="object"||Array.isArray(item))throw new ReturnWorkflowError("INVALID_STATE");
       const candidate=item as {readonly orderItemId?:unknown;readonly quantity?:unknown};
       return {orderItemId:id(candidate.orderItemId as string),quantity:quantity(candidate.quantity as bigint)};
-    }).sort((a,b)=>a.orderItemId.localeCompare(b.orderItemId));
+    }).toSorted((a,b)=>a.orderItemId.localeCompare(b.orderItemId));
     if(new Set(items.map(i=>i.orderItemId)).size!==items.length)throw new ReturnWorkflowError("INVALID_QUANTITY");
-    return this.run(CREATE_RETURN_OPERATION_NAMESPACE,Capability.RECORD_RETURNS,command.idempotencyKey,
+    return await this.run(CREATE_RETURN_OPERATION_NAMESPACE,Capability.RECORD_RETURNS,command.idempotencyKey,
       {orderId,reason,items:items.map(i=>({...i,quantity:i.quantity.toString()}))},async(repository,context)=>{
         const order=await repository.lockOrderForWholesale(context.businessId,context.locationId,asOrderId(orderId));
         if(!order)throw new ReturnWorkflowError("ORDER_NOT_FOUND");
@@ -145,7 +145,7 @@ export class CreateReturn extends ReturnCommandBase {
 export class ReceiveReturn extends ReturnCommandBase {
   async execute(command:ReceiveReturnCommand):Promise<ReturnTransitionResult> {
     const returnId=id(command.returnId),returnItemId=id(command.returnItemId);
-    return this.run(RECEIVE_RETURN_OPERATION_NAMESPACE,Capability.RECORD_RETURNS,command.idempotencyKey,{returnId,returnItemId},async(repository,context)=>{
+    return await this.run(RECEIVE_RETURN_OPERATION_NAMESPACE,Capability.RECORD_RETURNS,command.idempotencyKey,{returnId,returnItemId},async(repository,context)=>{
       const item=await lockItem(repository,context,returnId,returnItemId);
       if(item.state!=="RECORDED")throw new ReturnWorkflowError("INVALID_STATE");
       const at=this.clock.now();await repository.receiveReturnItem(item,context.actorId,at);
@@ -158,7 +158,7 @@ export class InspectReturn extends ReturnCommandBase {
     const returnId=id(command.returnId),returnItemId=id(command.returnItemId);
     const sellableQuantity=quantity(command.sellableQuantity,true),unsellableQuantity=quantity(command.unsellableQuantity,true);
     const inspectionNote=text(command.inspectionNote??null,false);
-    return this.run(INSPECT_RETURN_OPERATION_NAMESPACE,Capability.MANAGE_RETURNS,command.idempotencyKey,
+    return await this.run(INSPECT_RETURN_OPERATION_NAMESPACE,Capability.MANAGE_RETURNS,command.idempotencyKey,
       {returnId,returnItemId,sellableQuantity:sellableQuantity.toString(),unsellableQuantity:unsellableQuantity.toString(),inspectionNote},async(repository,context,tx)=>{
         const item=await lockItem(repository,context,returnId,returnItemId);
         assertInspection(item.state,item.quantity,sellableQuantity,unsellableQuantity);
@@ -197,7 +197,7 @@ export class RequestRefund extends ReturnCommandBase {
     if(returnItemId&&!returnId)throw new ReturnWorkflowError("INVALID_STATE");
     if(!(command.amount instanceof Money))throw new ReturnWorkflowError("INVALID_REFUND_AMOUNT");
      assertRefundAmount(command.amount,Money.fromMinorUnits(BigInt("9223372036854775807"),"PHP"));
-    return this.run(REQUEST_REFUND_OPERATION_NAMESPACE,Capability.REQUEST_REFUNDS,command.idempotencyKey,
+    return await this.run(REQUEST_REFUND_OPERATION_NAMESPACE,Capability.REQUEST_REFUNDS,command.idempotencyKey,
       {orderId,reason,returnId,returnItemId,amount:command.amount.toSnapshot()},async(repository,context)=>{
         const order=await repository.lockOrderForWholesale(context.businessId,context.locationId,asOrderId(orderId));
         if(!order)throw new ReturnWorkflowError("ORDER_NOT_FOUND");
@@ -232,7 +232,7 @@ abstract class DecideRefund extends ReturnCommandBase {
            amount:request.amount,approvedBy:context.actorId,refundedAt:at,
          });
         return {orderId:request.orderId,eventType:approve?"sales.refund_recorded.v1":"sales.refund_rejected.v1",
-          result:{orderId:request.orderId,refundRequestId,status,...(refundId?{refundId}:{}),amount:request.amount.toSnapshot(),at:at.toISOString()}};
+          result:refundId?{orderId:request.orderId,refundRequestId,status,refundId,amount:request.amount.toSnapshot(),at:at.toISOString()}:{orderId:request.orderId,refundRequestId,status,amount:request.amount.toSnapshot(),at:at.toISOString()}};
       });
   }
 }

@@ -15,7 +15,7 @@ export function createObjectKey(value: string): Result<ObjectKey, MediaIdentifie
   if (
     value.length === 0
     || value.length > 1_024
-    || !/^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(value)
+    || !/^[A-Za-z0-9][A-Za-z0-9/_.-]*$/u.test(value)
     || value.endsWith("/")
     || segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")
   ) {
@@ -26,7 +26,7 @@ export function createObjectKey(value: string): Result<ObjectKey, MediaIdentifie
 }
 
 export function createSha256Hex(value: string): Result<Sha256Hex, MediaIdentifierError> {
-  if (!/^[a-f0-9]{64}$/.test(value)) {
+  if (!/^[a-f0-9]{64}$/u.test(value)) {
     return { ok: false, error: { code: "INVALID_SHA256_HEX" } };
   }
 

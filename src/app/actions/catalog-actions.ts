@@ -15,7 +15,7 @@ import type { CatalogMutationState } from "../presentation/catalog";
 import { parseCatalogSelection } from "../server/catalog-selection";
 import { createRequestSupabaseClient } from "../server/supabase";
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 class CatalogFormError extends Error {}
 
@@ -55,7 +55,7 @@ function components(formData: FormData): readonly BundleComponentView[] {
   return productIds.map((candidate, index) => {
     const productId = typeof candidate === "string" ? candidate.trim() : "";
     const quantity = typeof quantities[index] === "string" ? quantities[index].trim() : "";
-    if (!UUID_PATTERN.test(productId) || !/^[1-9]\d*$/.test(quantity)) {
+    if (!UUID_PATTERN.test(productId) || !/^[1-9]\d*$/u.test(quantity)) {
       throw new CatalogFormError("Every bundle component needs a Product and a positive whole quantity.");
     }
     return { productId: asProductId(productId), requiredQuantity: BigInt(quantity) };
@@ -115,7 +115,7 @@ export async function createProductAction(
     const currentTechnicianPrice = optionalMoney(value(formData, "technicianPrice"), currency);
     if (!sku || !name || !category) return { status: "ERROR", message: "SKU, name, and category are required." };
 
-    return mutate(selection, async (runtime) => {
+    return await mutate(selection, async (runtime) => {
       const context = await runtime.getExecutionContext();
       await runtime.commands.createProduct({
         businessId: context.businessId,
@@ -145,7 +145,7 @@ export async function createBundleAction(
     const currentTechnicianPrice = optionalMoney(value(formData, "technicianPrice"), currency);
     const bundleComponents = components(formData);
     if (!sku || !name) return { status: "ERROR", message: "SKU and name are required." };
-    return mutate(selection, async (runtime) => {
+    return await mutate(selection, async (runtime) => {
       const context = await runtime.getExecutionContext();
       await runtime.commands.createBundle({
         businessId: context.businessId,
@@ -173,7 +173,7 @@ export async function updateProductPricingAction(
     const currentCost = optionalMoney(value(formData, "cost"), currency);
     const currentRetailPrice = optionalMoney(value(formData, "retailPrice"), currency);
     const currentTechnicianPrice = optionalMoney(value(formData, "technicianPrice"), currency);
-    return mutate(selection, async (runtime) => {
+    return await mutate(selection, async (runtime) => {
       const context = await runtime.getExecutionContext();
       await runtime.commands.updateProduct({
         businessId: context.businessId,
@@ -199,7 +199,7 @@ export async function updateBundlePricingAction(
     const currency = value(formData, "currency").toUpperCase() || V1_OPERATING_CURRENCY;
     const currentRetailPrice = optionalMoney(value(formData, "retailPrice"), currency);
     const currentTechnicianPrice = optionalMoney(value(formData, "technicianPrice"), currency);
-    return mutate(selection, async (runtime) => {
+    return await mutate(selection, async (runtime) => {
       const context = await runtime.getExecutionContext();
       await runtime.commands.updateBundle({
         businessId: context.businessId,
@@ -220,7 +220,7 @@ async function archive(
 ): Promise<CatalogMutationState> {
   const itemId = value(formData, "itemId");
   if (!UUID_PATTERN.test(itemId)) return { status: "ERROR", message: "The Catalog item identifier is invalid." };
-  return mutate(selection, async (runtime) => {
+  return await mutate(selection, async (runtime) => {
     const context = await runtime.getExecutionContext();
     if (kind === "PRODUCT") await runtime.commands.archiveProduct(context.businessId, asProductId(itemId));
     else await runtime.commands.archiveBundle(context.businessId, asBundleId(itemId));
@@ -232,7 +232,7 @@ export async function archiveProductAction(
   _previous: CatalogMutationState,
   formData: FormData,
 ): Promise<CatalogMutationState> {
-  return archive(selection, formData, "PRODUCT");
+  return await archive(selection, formData, "PRODUCT");
 }
 
 export async function archiveBundleAction(
@@ -240,5 +240,5 @@ export async function archiveBundleAction(
   _previous: CatalogMutationState,
   formData: FormData,
 ): Promise<CatalogMutationState> {
-  return archive(selection, formData, "BUNDLE");
+  return await archive(selection, formData, "BUNDLE");
 }

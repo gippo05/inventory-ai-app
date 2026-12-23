@@ -122,7 +122,7 @@ export function assertHistoricalBundleComponents(components: readonly Historical
       || productIds.has(component.productId)) {
       throw new ReturnWorkflowError("INVALID_STATE");
     }
-    if (typeof component.requiredQuantity !== "string" || !/^\d+$/.test(component.requiredQuantity)
+    if (typeof component.requiredQuantity !== "string" || !/^\d+$/u.test(component.requiredQuantity)
       || BigInt(component.requiredQuantity) <= BigInt(0)
       || BigInt(component.requiredQuantity) > MAX_PERSISTED_QUANTITY) {
       throw new ReturnWorkflowError("INVALID_STATE");
@@ -151,7 +151,7 @@ export function expandHistoricalBundleComponents(
       throw new ReturnWorkflowError("INVALID_QUANTITY");
     }
     return { productId: component.productId, quantity: requiredQuantity * sellableQuantity };
-  }).sort((left, right) => left.productId.localeCompare(right.productId));
+  }).toSorted((left, right) => left.productId.localeCompare(right.productId));
 }
 
 export function assertReturnQuantity(quantity: bigint, sold: bigint, alreadyReturned: bigint): void {

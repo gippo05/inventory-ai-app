@@ -39,7 +39,7 @@ function InventoryTable({ viewModel }: { readonly viewModel: InventoryWorkspaceV
                 <td><span className="inventory-identity"><span className="inventory-icon"><Icon name="products" /></span><span><strong>{item.name}</strong><small>Product</small></span></span></td>
                 <td className="mono">{item.sku}</td>
                 <td><Quantity value={item.onHand} /></td>
-                <td><Quantity value={item.reserved} tone={item.reserved !== "0" ? "attention" : "muted"} /></td>
+                <td><Quantity value={item.reserved} tone={item.reserved === "0" ? "muted" : "attention"} /></td>
                 <td><strong className={`inventory-quantity is-available${item.available === "0" ? " is-zero" : ""}`}>{item.available}</strong></td>
                 <td><span className={`status-badge status-${item.status.toLocaleLowerCase()}`}>{item.status[0] + item.status.slice(1).toLocaleLowerCase()}</span></td>
               </tr>

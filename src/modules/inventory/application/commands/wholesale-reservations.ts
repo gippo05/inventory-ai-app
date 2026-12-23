@@ -464,7 +464,7 @@ function aggregateDemands(demands: readonly WholesaleReservationDemand[]): reado
     if (next > MAX_PERSISTED_QUANTITY) throw new WholesaleInventoryCommerceWriterError("VALIDATION_FAILED");
     aggregates.set(demand.productId, next);
   }
-  return [...aggregates.entries()].sort(([left], [right]) => left.localeCompare(right));
+  return [...aggregates.entries()].toSorted(([left], [right]) => left.localeCompare(right));
 }
 
 function groupReservations(
@@ -477,10 +477,10 @@ function groupReservations(
     groups.set(reservation.productId, group);
   }
   return [...groups.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .toSorted(([left], [right]) => left.localeCompare(right))
     .map(([productId, group]) => [
       productId,
-      [...group].sort((left, right) => {
+      [...group].toSorted((left, right) => {
         const leftLine = left.sourceLineReference ?? "";
         const rightLine = right.sourceLineReference ?? "";
         return leftLine.localeCompare(rightLine) || left.id.localeCompare(right.id);

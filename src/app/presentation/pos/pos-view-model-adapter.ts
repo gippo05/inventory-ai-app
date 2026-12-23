@@ -20,7 +20,7 @@ function roleLabel(role: ExecutionContext["role"]): PosActorViewModel["roleLabel
 }
 
 function initials(displayName: string): string {
-  const parts = displayName.trim().split(/\s+/).filter(Boolean);
+  const parts = displayName.trim().split(/\s+/u).filter(Boolean);
   const value = parts.slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
   return value || "U";
 }
@@ -38,8 +38,7 @@ function productRows(
   availability: ReadonlyMap<ProductView["id"], bigint>,
 ): PosSellableViewModel[] {
   return products
-    .filter((product) => product.status === "ACTIVE" && product.archivedAt === null)
-    .map((product) => ({
+    .flatMap((product) => product.status === "ACTIVE" && product.archivedAt === null ? [{
       id: product.id,
       targetType: "PRODUCT",
       name: product.name,
@@ -48,7 +47,7 @@ function productRows(
       technicianPrice: moneySnapshot(product.currentTechnicianPrice),
       availableQuantity: safeAvailability(availability.get(product.id) ?? BigInt(0)).toString(),
       hasImage: product.images.length > 0,
-    }));
+    }] : []);
 }
 
 function bundleRows(
@@ -56,11 +55,11 @@ function bundleRows(
   availability: ReadonlyMap<ProductView["id"], bigint>,
 ): PosSellableViewModel[] {
   return bundles
-    .filter((bundle) => bundle.status === "ACTIVE" && bundle.archivedAt === null)
-    .map((bundle) => {
+    .flatMap((bundle) => {
+      if (!(bundle.status === "ACTIVE" && bundle.archivedAt === null)) return [];
       const result = calculateBundleAvailability(bundle.components, availability);
       const available = result.ok ? result.value : BigInt(0);
-      return {
+      return [{
         id: bundle.id,
         targetType: "BUNDLE" as const,
         name: bundle.name,
@@ -70,7 +69,7 @@ function bundleRows(
         availableQuantity: safeAvailability(available).toString(),
         hasImage: false,
         componentCount: bundle.components.length,
-      };
+      }];
     });
 }
 
@@ -83,7 +82,7 @@ export function createPosWorkspaceViewModel(input: {
 }): PosWorkspaceViewModel {
   const availability = new Map(input.snapshot.positions.map((position) => [position.productId, position.availableQuantity]));
   const items = [...productRows(input.products, availability), ...bundleRows(input.bundles, availability)]
-    .sort((left, right) => left.name.localeCompare(right.name) || left.targetType.localeCompare(right.targetType));
+    .toSorted((left, right) => left.name.localeCompare(right.name) || left.targetType.localeCompare(right.targetType));
   const role = roleLabel(input.context.role);
   return {
     state: items.length > 0 ? "READY" : "EMPTY",

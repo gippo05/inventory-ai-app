@@ -68,12 +68,12 @@ export class SalesReturnQueryService {
   async list(scope: ReturnScope & { readonly state?: ReturnItemState; readonly search?: string; readonly page?: number }): Promise<ReturnList> {
     const page = scope.page ?? 1;
     if (!Number.isSafeInteger(page) || page < 1 || (scope.search?.length ?? 0) > 100 || (scope.state && !["RECORDED", "RECEIVED", "INSPECTED"].includes(scope.state))) throw new ReturnQueryError("INVALID_FILTER");
-    return this.read(scope, (repository) => repository.list(scope, scope.state, scope.search?.trim() ?? "", page));
+    return await this.read(scope, (repository) => repository.list(scope, scope.state, scope.search?.trim() ?? "", page));
   }
   async getDetail(scope: ReturnScope & { readonly returnId: string }): Promise<ReturnDetail> {
-    return this.read(scope, async (repository) => { const result = await repository.getDetail(scope, scope.returnId); if (!result) throw new ReturnQueryError("NOT_FOUND"); return result; });
+    return await this.read(scope, async (repository) => { const result = await repository.getDetail(scope, scope.returnId); if (!result) throw new ReturnQueryError("NOT_FOUND"); return result; });
   }
   async getOrderReturnable(scope: ReturnScope & { readonly orderId: string }): Promise<ReturnableOrder> {
-    return this.read(scope, async (repository) => { const result = await repository.getOrderReturnable(scope, scope.orderId); if (!result) throw new ReturnQueryError("NOT_FOUND"); return result; });
+    return await this.read(scope, async (repository) => { const result = await repository.getOrderReturnable(scope, scope.orderId); if (!result) throw new ReturnQueryError("NOT_FOUND"); return result; });
   }
 }

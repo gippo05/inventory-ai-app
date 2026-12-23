@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type { Sql } from "postgres";
 
@@ -80,7 +80,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
     changes: Omit<UpdateProductCommand, "businessId" | "productId">,
   ): Promise<ProductView | null> {
     try {
-      const values: Record<string, unknown> = { updatedAt: sql`now()` };
+      const values: ProductUpdateValues = { updatedAt: sql`now()` };
       if (changes.sku !== undefined) values.sku = changes.sku;
       if (changes.name !== undefined) values.name = changes.name;
       if (changes.category !== undefined) values.category = changes.category;
@@ -161,7 +161,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
     changes: Omit<UpdateBundleCommand, "businessId" | "bundleId">,
   ): Promise<BundleView | null> {
     try {
-      const values: Record<string, unknown> = { updatedAt: sql`now()` };
+      const values: BundleUpdateValues = { updatedAt: sql`now()` };
       if (changes.sku !== undefined) values.sku = changes.sku;
       if (changes.name !== undefined) values.name = changes.name;
       if (changes.status !== undefined) values.status = changes.status;
@@ -279,7 +279,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
       currentRetailPrice: readMoney(row.currentRetailPriceMinor, row.currentRetailPriceCurrency),
       currentTechnicianPrice: readMoney(row.currentTechnicianPriceMinor, row.currentTechnicianPriceCurrency),
       archivedAt: row.archivedAt,
-      images: imageRows.map(mapImage),
+      images: imageRows.map((imageRow) => mapImage(imageRow)),
     };
   }
 
@@ -313,7 +313,10 @@ export class DrizzleCatalogRepositoryFactory implements CatalogRepositoryFactory
   }
 }
 
-function moneyColumns(kind: "cost" | "retailPrice" | "technicianPrice", money: Money | null): Record<string, unknown> {
+type ProductUpdateValues = Omit<Partial<typeof products.$inferInsert>, "updatedAt"> & { readonly updatedAt?: SQL };
+type BundleUpdateValues = Omit<Partial<typeof bundles.$inferInsert>, "updatedAt"> & { readonly updatedAt?: SQL };
+
+function moneyColumns(kind: "cost" | "retailPrice" | "technicianPrice", money: Money | null) {
   if (kind === "cost") return { currentCostMinor: money?.minorUnits ?? null, currentCostCurrency: money?.currency ?? null };
   if (kind === "retailPrice") return { currentRetailPriceMinor: money?.minorUnits ?? null, currentRetailPriceCurrency: money?.currency ?? null };
   return { currentTechnicianPriceMinor: money?.minorUnits ?? null, currentTechnicianPriceCurrency: money?.currency ?? null };

@@ -31,7 +31,7 @@ import type {
   WholesaleCreateState,
 } from "../presentation/orders/orders-view-model";
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const PAYMENT_METHODS = new Set(["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"]);
 const PAYMENT_TERMS = new Set(["PAY_NOW", "COD", "CREDIT_AR"]);
 const TARGET_TYPES = new Set(["PRODUCT", "BUNDLE"]);
@@ -55,8 +55,7 @@ function text(value: unknown): string {
 }
 
 function selection(value: CatalogRequestSelection): CatalogRequestSelection {
-  const candidate = value as unknown as Record<string, unknown>;
-  const parsed = parseCatalogSelection({ businessId: text(candidate.businessId), locationId: text(candidate.locationId) });
+  const parsed = parseCatalogSelection({ businessId: text(value?.businessId), locationId: text(value?.locationId) });
   if (!parsed.ok) throw new OrdersInputError();
   return parsed.selection;
 }
@@ -75,7 +74,7 @@ function money(value: unknown): Money {
   const candidate = record(value);
   const minorUnits = text(candidate.minorUnits);
   const currency = text(candidate.currency);
-  if (!/^-?\d+$/.test(minorUnits) || currency !== V1_OPERATING_CURRENCY) throw new OrdersInputError("INVALID_CURRENCY");
+  if (!/^-?\d+$/u.test(minorUnits) || currency !== V1_OPERATING_CURRENCY) throw new OrdersInputError("INVALID_CURRENCY");
   try {
     return Money.fromSnapshot({ minorUnits, currency: currency as MoneySnapshot["currency"] });
   } catch {
@@ -85,7 +84,7 @@ function money(value: unknown): Money {
 
 function positiveQuantity(value: unknown): bigint {
   const raw = text(value);
-  if (!/^[1-9]\d*$/.test(raw)) throw new OrdersInputError("INVALID_QUANTITY");
+  if (!/^[1-9]\d*$/u.test(raw)) throw new OrdersInputError("INVALID_QUANTITY");
   try {
     const parsed = BigInt(raw);
     if (parsed <= BigInt(0)) throw new OrdersInputError("INVALID_QUANTITY");
@@ -152,7 +151,12 @@ function parseWholesalePayments(candidate: JsonRecord): readonly CreateWholesale
   });
 }
 
-function parseLifecyclePayload(payload: unknown): { readonly orderId: ReturnType<typeof asOrderId>; readonly idempotencyKey: string } {
+interface ParsedLifecyclePayload {
+  readonly orderId: ReturnType<typeof asOrderId>;
+  readonly idempotencyKey: string;
+}
+
+function parseLifecyclePayload(payload: unknown): ParsedLifecyclePayload {
   const candidate = record(payload);
   const orderId = text(candidate.orderId);
   const idempotencyKey = text(candidate.idempotencyKey);

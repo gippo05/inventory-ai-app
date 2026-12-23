@@ -53,7 +53,7 @@ function money(minorUnits: bigint): MoneySnapshot {
 }
 
 function snapshotMinorUnits(snapshot: MoneySnapshot | null): bigint | null {
-  if (!snapshot || snapshot.currency !== V1_OPERATING_CURRENCY || !/^-?\d+$/.test(snapshot.minorUnits)) return null;
+  if (!snapshot || snapshot.currency !== V1_OPERATING_CURRENCY || !/^-?\d+$/u.test(snapshot.minorUnits)) return null;
   try {
     return BigInt(snapshot.minorUnits);
   } catch {
@@ -149,7 +149,7 @@ export function cartAfterPosCheckout(
 
 export function parsePosQuantity(rawValue: string): PosQuantityParseResult {
   const value = rawValue.trim();
-  if (!/^[1-9]\d*$/.test(value)) return { ok: false, reason: "INVALID_QUANTITY" };
+  if (!/^[1-9]\d*$/u.test(value)) return { ok: false, reason: "INVALID_QUANTITY" };
   try {
     const parsed = BigInt(value);
     return parsed <= MAX_SIGNED_64
@@ -194,7 +194,7 @@ export function calculateLinePreview(line: PosCartLine): PosLinePreview {
 }
 
 export function calculatePosCartPreview(lines: readonly PosCartLine[]): PosCartPreview {
-  const previews = lines.map(calculateLinePreview);
+  const previews = lines.map((line) => calculateLinePreview(line));
   if (previews.some((preview) => !preview.ok)) {
     return { lines: previews, total: money(ZERO), isValid: false };
   }
