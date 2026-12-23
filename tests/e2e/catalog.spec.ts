@@ -35,6 +35,7 @@ async function signIn(page: Page, email: string, password: string, workspace: st
   }
   await expect(page).toHaveURL(new RegExp(`businessId=`, "u"));
   await expect(page.getByRole("heading", { name: "Products & bundles" })).toBeVisible();
+  await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
 }
 
 test.describe("authoritative Catalog workspace", () => {
@@ -228,6 +229,8 @@ test.describe("authoritative Catalog workspace", () => {
     await expect(collapseButton).toHaveAttribute("aria-pressed", "false");
     await expect(page.locator(".navigation-link.is-active")).toBeVisible();
 
+    const initialShell = await shell.elementHandle();
+    expect(initialShell).not.toBeNull();
     const expandedSidebarWidth = await sidebar.evaluate((element) => element.getBoundingClientRect().width);
     const expandedContentWidth = await contentArea.evaluate((element) => element.getBoundingClientRect().width);
 
@@ -243,6 +246,7 @@ test.describe("authoritative Catalog workspace", () => {
     const collapsedContentWidth = await contentArea.evaluate((element) => element.getBoundingClientRect().width);
     expect(collapsedSidebarWidth).toBeLessThan(expandedSidebarWidth);
     expect(collapsedContentWidth).toBeGreaterThan(expandedContentWidth);
+    expect(await shell.evaluate((element, mounted) => element === mounted, initialShell)).toBe(true);
 
     await collapseButton.press("Enter");
     await expect(shell).not.toHaveClass(/is-collapsed/u);

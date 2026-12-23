@@ -17,20 +17,49 @@ import { Money } from "../../../src/shared/primitives/money";
 export const php = (minor: number | bigint | string) => Money.fromMinorUnits(BigInt(minor), "PHP");
 export type TestRole = "OWNER" | "MANAGER" | "CASHIER";
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+export function parseLoopbackDatabaseUrl(databaseUrl: string): URL {
+  const parsed = new URL(databaseUrl);
+  if (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:") {
+    throw new Error("ReturnsFixture requires a PostgreSQL loopback URL");
+  }
+  if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
+    throw new Error("ReturnsFixture refuses non-loopback database hosts");
+  }
+  return parsed;
+}
+
+export function buildLoopbackRuntimeDatabaseUrl(adminDatabaseUrl: URL, role: string, password: string): string {
+  const runtimeUrl = new URL(adminDatabaseUrl.toString());
+  runtimeUrl.username = role;
+  runtimeUrl.password = password;
+  return runtimeUrl.toString();
+}
+
 /** Dedicated loopback PostgreSQL fixture; never reads a remote DATABASE_URL. */
 export class ReturnsFixture {
-  readonly admin = createDatabaseConnection(LOCAL_DATABASE_URL, { max: 10 });
+  private readonly databaseUrl: URL;
+  readonly admin: DatabaseConnection;
   runtime!: DatabaseConnection;
   private runtimeRole = "";
   private readonly businesses: string[] = [];
   private readonly actors: string[] = [];
+
+  constructor(databaseUrl: string = LOCAL_DATABASE_URL) {
+    this.databaseUrl = parseLoopbackDatabaseUrl(databaseUrl);
+    this.admin = createDatabaseConnection(this.databaseUrl.toString(), { max: 10 });
+  }
 
   async start() {
     this.runtimeRole = `returns_runtime_${randomUUID().replaceAll("-", "")}`;
     const password = randomUUID();
     await this.admin.sql.unsafe(`create role ${this.runtimeRole} login nosuperuser nocreatedb nocreaterole noinherit noreplication nobypassrls password '${password}'`);
     await this.admin.sql.unsafe(`grant inventory_app to ${this.runtimeRole} with inherit false, set true`);
-    this.runtime = await createVerifiedRuntimeDatabaseConnection(`postgresql://${this.runtimeRole}:${password}@127.0.0.1:54322/postgres`, { max: 12 });
+    this.runtime = await createVerifiedRuntimeDatabaseConnection(
+      buildLoopbackRuntimeDatabaseUrl(this.databaseUrl, this.runtimeRole, password),
+      { max: 12 },
+    );
   }
 
   async tenant(actorOverrides: Partial<Record<TestRole, string>> = {}) {

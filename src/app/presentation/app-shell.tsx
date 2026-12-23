@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { Button, Dialog, Modal, ModalOverlay } from "react-aria-components";
 import type { CatalogActorViewModel } from "./catalog/catalog-view-model";
@@ -153,6 +153,34 @@ function Brand({ compact = false }: { readonly compact?: boolean }) {
   );
 }
 
+const sidebarCollapsedListeners = new Set<() => void>();
+let sidebarCollapsedState = false;
+
+export function subscribeSidebarCollapsed(listener: () => void): () => void {
+  sidebarCollapsedListeners.add(listener);
+  return () => {
+    sidebarCollapsedListeners.delete(listener);
+  };
+}
+
+export function getSidebarCollapsedSnapshot(): boolean {
+  return sidebarCollapsedState;
+}
+
+export function getSidebarCollapsedServerSnapshot(): boolean {
+  return false;
+}
+
+export function setSidebarCollapsedState(next: boolean): void {
+  if (sidebarCollapsedState === next) return;
+  sidebarCollapsedState = next;
+  for (const listener of sidebarCollapsedListeners) listener();
+}
+
+export function toggleSidebarCollapsedState(): void {
+  setSidebarCollapsedState(!sidebarCollapsedState);
+}
+
 export function AppShell({
   actor,
   businessName,
@@ -166,7 +194,7 @@ export function AppShell({
   readonly activePath?: "catalog" | "inventory" | "orders" | "pos" | "returns";
   readonly children: ReactNode;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const collapsed = useSyncExternalStore(subscribeSidebarCollapsed, getSidebarCollapsedSnapshot, getSidebarCollapsedServerSnapshot);
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
 
   return (
@@ -176,7 +204,7 @@ export function AppShell({
         <Navigation role={actor.roleLabel} compact={collapsed} selection={selection} activePath={activePath} />
         <Button
           className="collapse-button"
-          onPress={() => setCollapsed((current) => !current)}
+          onPress={toggleSidebarCollapsedState}
           aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
           aria-pressed={collapsed}
         >

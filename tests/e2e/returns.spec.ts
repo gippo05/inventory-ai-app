@@ -5,7 +5,7 @@ import { ReturnsFixture, type ReturnTenant } from "../integration/fixtures/retur
 
 test.describe.configure({ mode: "serial" });
 test.describe("Sprint 4 Returns and independent refunds", () => {
-  const fixture = new ReturnsFixture();
+  let fixture: ReturnsFixture | undefined;
   const password = `Returns-${randomUUID()}!`;
   const emails = { OWNER: `return-owner-${randomUUID()}@example.test`, CASHIER: `return-cashier-${randomUUID()}@example.test` };
   let adminAuth: SupabaseClient;
@@ -19,9 +19,15 @@ test.describe("Sprint 4 Returns and independent refunds", () => {
     await expect(page).toHaveURL(new RegExp(destination.split("?")[0].replaceAll("/", "\\/") + "\\?businessId=", "u"));
     await expect(page.getByRole("heading", { name: /^(Returns|Return detail)$/u })).toBeVisible();
   }
+  function activeFixture(): ReturnsFixture {
+    if (!fixture) throw new Error("Returns E2E fixture is not initialized");
+    return fixture;
+  }
   test.beforeAll(async () => {
-    if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) throw new Error("Local Returns E2E auth configuration unavailable");
+    const databaseUrl = process.env.DATABASE_URL;
+    if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY || !databaseUrl) throw new Error("Local Returns E2E auth configuration unavailable");
     adminAuth = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    fixture = new ReturnsFixture(databaseUrl);
     await fixture.start();
     const e2eActors = {} as Record<"OWNER" | "CASHIER", string>;
     for (const role of ["OWNER", "CASHIER"] as const) {
@@ -34,7 +40,7 @@ test.describe("Sprint 4 Returns and independent refunds", () => {
     scope = `businessId=${tenant.businessId}&locationId=${tenant.locationId}`;
   });
   test.afterAll(async () => {
-    await fixture.close();
+    await fixture?.close();
   });
   test("Cashier records and receives fixed quantities and requests a refund without financial or restock authority", async ({ page }) => {
     await login(page, "CASHIER", `/returns?${scope}&orderId=${orderId}`);
@@ -53,7 +59,7 @@ test.describe("Sprint 4 Returns and independent refunds", () => {
     await expect(page.locator(".returns-refund-request")).toContainText("Pending");
     await expect(page.getByRole("button", { name: "Approve completed refund" })).toHaveCount(0);
     expect((await tenant.stock()).on_hand).toBe("97");
-    const rows = await fixture.admin.sql`select count(*)::int n from public.refunds where business_id=${tenant.businessId}::uuid`;
+    const rows = await activeFixture().admin.sql`select count(*)::int n from public.refunds where business_id=${tenant.businessId}::uuid`;
     expect(rows[0]!.n).toBe(0);
   });
   test("Owner inspects mixed quantities with explicit inventory preview then approves confirmed money returned", async ({ page }) => {
@@ -75,7 +81,7 @@ test.describe("Sprint 4 Returns and independent refunds", () => {
     await expect(page.locator(".returns-refund-request")).toContainText("Approved");
     await expect(page.locator(".returns-money-grid div").filter({ has: page.getByText("Refunded", { exact: true }) })).toContainText("PHP 15.00");
     await expect(page.locator(".returns-money-grid div").filter({ has: page.getByText("Outstanding", { exact: true }) })).toContainText("PHP 0.00");
-    const facts = await fixture.admin.sql`select count(*)::int n from public.refunds where business_id=${tenant.businessId}::uuid`;
+    const facts = await activeFixture().admin.sql`select count(*)::int n from public.refunds where business_id=${tenant.businessId}::uuid`;
     expect(facts[0]!.n).toBe(1);
   });
   test("mobile Returns navigation, completed list, and original Order preserve independent balances", async ({ page }) => {
