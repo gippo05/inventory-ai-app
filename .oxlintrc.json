@@ -12,7 +12,8 @@
     ".roo/**",
     ".windsurf/**",
     ".omp/**",
-    ".loki/**"
+    ".loki/**",
+    "next-env.d.ts"
   ],
   "plugins": [
     "typescript",
@@ -145,6 +146,50 @@
       ],
       "rules": {
         "landmines-testing/no-test-doubles": "off"
+      }
+    },
+    {
+      "files": [
+        "src/app/layout.tsx"
+      ],
+      "rules": {
+        "import/no-unassigned-import": [
+          "error",
+          {
+            "allow": [
+              "./globals.css"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/app/server/catalog-selection.ts",
+        "src/app/server/orders-query.ts",
+        "src/app/server/pos-query.ts",
+        "src/app/server/returns-query.ts",
+        "src/app/server/supabase.ts",
+        "src/app/server/wholesale-query.ts"
+      ],
+      "rules": {
+        "import/no-unassigned-import": [
+          "error",
+          {
+            "allow": [
+              "server-only"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/modules/ai-insights/index.ts",
+        "src/modules/intelligence/index.ts"
+      ],
+      "rules": {
+        "unicorn/require-module-specifiers": "off"
       }
     }
   ]

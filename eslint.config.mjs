@@ -13,8 +13,6 @@ const config = [
   },
   {
     rules: {
-      // These React Hooks 7 rules are new lint policy, not Next 16
-      // compatibility requirements. Preserve the accepted Sprint 1 behavior.
       "react-hooks/error-boundaries": "off",
       "react-hooks/set-state-in-effect": "off",
     },
