@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { Capability, hasCapability } from "../../../organization";
 import {
+  asBundleId,
+  asProductId,
   CatalogRepositoryError,
   type BundleId,
   type CatalogCommerceBundleTarget,
@@ -478,13 +480,13 @@ async function resolveTargets(
   const targets = new Map<string, ResolvedWholesaleTarget>();
 
   for (const bundleId of bundles) {
-    const bundle = await catalog.resolveBundle(businessId, bundleId as BundleId);
+    const bundle = await catalog.resolveBundle(businessId, asBundleId(bundleId));
     if (!bundle) throw new CreateWholesaleOrderError("TARGET_NOT_FOUND");
     targets.set(targetKey("BUNDLE", bundleId), { target: bundle, cogs: null });
     for (const component of bundle.components) products.add(component.productId);
   }
   for (const productId of [...products].toSorted((left, right) => left.localeCompare(right))) {
-    const product = await catalog.resolveProduct(businessId, productId as ProductId);
+    const product = await catalog.resolveProduct(businessId, asProductId(productId));
     if (!product) throw new CreateWholesaleOrderError("TARGET_NOT_FOUND");
     targets.set(targetKey("PRODUCT", productId), { target: product, cogs: product.currentCost });
   }

@@ -26,10 +26,11 @@ function queryPage(value: QueryValue): number {
 function queryState(value: QueryValue): ReturnItemState | undefined {
   const raw = first(value);
   if (!raw || raw === "ALL") return undefined;
-  if (!(RETURN_ITEM_STATES as readonly string[]).includes(raw)) {
+  const state = RETURN_ITEM_STATES.find((entry) => entry === raw);
+  if (!state) {
     throw Object.assign(new Error("Invalid Return state"), { code: "INVALID_FILTER" });
   }
-  return raw as ReturnItemState;
+  return state;
 }
 
 function querySearch(value: QueryValue): string {

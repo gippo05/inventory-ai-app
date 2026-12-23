@@ -64,7 +64,8 @@ function parsePayload(formData: FormData): unknown {
   const raw = formData.get("payload");
   if (typeof raw !== "string" || raw.length === 0 || raw.length > 100_000) throw new OrdersInputError();
   try {
-    return JSON.parse(raw) as unknown;
+    const parsed: unknown = JSON.parse(raw);
+    return parsed;
   } catch {
     throw new OrdersInputError();
   }

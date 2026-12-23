@@ -1,4 +1,4 @@
-import type { ActorId, BusinessId, LocationId } from "../../../shared/primitives/identifiers";
+import { asActorId, type ActorId, type BusinessId, type LocationId } from "../../../shared/primitives/identifiers";
 import { TransactionScopeError, type TransactionContext } from "../../../shared/primitives/transaction";
 import { Money } from "../../../shared/primitives/money";
 import { postgresErrorCode } from "../../../shared/infrastructure/database/postgres-error";
@@ -98,7 +98,7 @@ export class DrizzleReturnRepository extends DrizzleSalesRepository implements R
     const row=rows[0];if(!row)return null;
     return {id,businessId:b,locationId:l,orderId:str(row,"order_id"),returnId:row.return_id as string|null,returnItemId:row.return_item_id as string|null,
       amount:Money.fromMinorUnits(big(row,"amount_minor"),str(row,"amount_currency")),reason:str(row,"reason"),status:row.status as RefundRequestStatus,
-      requestedBy:str(row,"requested_by") as ActorId,requestedAt:new Date(strDate(row.requested_at)),
+      requestedBy:asActorId(str(row,"requested_by")),requestedAt:new Date(strDate(row.requested_at)),
       decidedBy:nullableActor(row,"decided_by"), decidedAt:nullableDate(row,"decided_at")};
   }
   findRefundRequest(b:BusinessId,l:LocationId,id:string) {return this.readRequest(b,l,id,false);}
@@ -132,7 +132,7 @@ function nullableDate(row:Record<string,unknown>,key:string):Date|null {
 }
 function nullableActor(row:Record<string,unknown>,key:string):ActorId|null {
   const value = row[key];
-  return value === null || value === undefined ? null : String(value) as ActorId;
+  return value === null || value === undefined ? null : asActorId(String(value));
 }
 function nullableBig(row:Record<string,unknown>,key:string):bigint|null {
   return row[key] === null || row[key] === undefined ? null : BigInt(String(row[key]));

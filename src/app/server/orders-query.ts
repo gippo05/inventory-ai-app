@@ -48,7 +48,7 @@ function first(value: QueryValue): string {
 
 function enumValue<T extends string>(value: string, allowed: readonly T[]): T | undefined | null {
   if (!value || value === "ALL") return undefined;
-  return allowed.includes(value as T) ? value as T : null;
+  return allowed.find((entry) => entry === value) ?? null;
 }
 
 function dateValue(value: string, endOfDay = false): Date | undefined | null {

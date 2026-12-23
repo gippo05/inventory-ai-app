@@ -98,11 +98,11 @@ export class ReturnWorkflowError extends Error {
 }
 
 export function isReturnItemState(value: string): value is ReturnItemState {
-  return (RETURN_ITEM_STATES as readonly string[]).includes(value);
+  return RETURN_ITEM_STATES.some((state) => state === value);
 }
 
 export function isRefundRequestStatus(value: string): value is RefundRequestStatus {
-  return (REFUND_REQUEST_STATUSES as readonly string[]).includes(value);
+  return REFUND_REQUEST_STATUSES.some((status) => status === value);
 }
 
 /** Validates the positive whole-unit quantity stored by ReturnItem. */

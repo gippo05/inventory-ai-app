@@ -27,7 +27,7 @@ function parseComponents(valueToParse: unknown): readonly HistoricalComponentVie
   if (valueToParse === null || valueToParse === undefined) return null;
   let parsed: unknown = valueToParse;
   if (typeof parsed === "string") {
-    try { parsed = JSON.parse(parsed) as unknown; } catch { throw new Error("Invalid historical component snapshot"); }
+    try { parsed = JSON.parse(parsed); } catch { throw new Error("Invalid historical component snapshot"); }
   }
   if (!Array.isArray(parsed) || parsed.length === 0) throw new Error("Invalid historical component snapshot");
   return parsed.map((component) => parseComponentEntry(component));

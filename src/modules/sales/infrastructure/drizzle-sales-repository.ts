@@ -12,7 +12,7 @@ import {
   type PaymentRecord,
 } from "../domain/entities";
 import { asOrderId, type OrderId } from "../domain/identifiers";
-import type { BusinessId, LocationId } from "../../../shared/primitives/identifiers";
+import { asBusinessId, asLocationId, type BusinessId, type LocationId } from "../../../shared/primitives/identifiers";
 import { Money } from "../../../shared/primitives/money";
 import type {
   ClaimSalesIdempotencyInput,
@@ -351,30 +351,34 @@ function asDate(row: Record<string, unknown>, column: string): Date {
 }
 
 function asSalesChannel(value: string): Order["channel"] {
-  if ((SALES_CHANNELS as readonly string[]).includes(value)) return value as Order["channel"];
+  const channel = SALES_CHANNELS.find((entry) => entry === value);
+  if (channel) return channel;
   throw new SalesRepositoryError("INVALID_STATE");
 }
 
 function asPaymentTerms(value: string): Order["paymentTerms"] {
-  if ((PAYMENT_TERMS as readonly string[]).includes(value)) return value as Order["paymentTerms"];
+  const term = PAYMENT_TERMS.find((entry) => entry === value);
+  if (term) return term;
   throw new SalesRepositoryError("INVALID_STATE");
 }
 
 function asFulfillmentStatus(value: string): Order["fulfillmentStatus"] {
-  if ((FULFILLMENT_STATUSES as readonly string[]).includes(value)) return value as Order["fulfillmentStatus"];
+  const status = FULFILLMENT_STATUSES.find((entry) => entry === value);
+  if (status) return status;
   throw new SalesRepositoryError("INVALID_STATE");
 }
 
 function asPaymentMethod(value: string): PaymentRecord["method"] {
-  if ((PAYMENT_METHODS as readonly string[]).includes(value)) return value as PaymentRecord["method"];
+  const method = PAYMENT_METHODS.find((entry) => entry === value);
+  if (method) return method;
   throw new SalesRepositoryError("INVALID_STATE");
 }
 
 function mapOrder(row: Record<string, unknown>): Order {
   return {
     id: asOrderId(asString(row, "id")),
-    businessId: asString(row, "business_id") as BusinessId,
-    locationId: asString(row, "location_id") as LocationId,
+    businessId: asBusinessId(asString(row, "business_id")),
+    locationId: asLocationId(asString(row, "location_id")),
     channel: asSalesChannel(asString(row, "channel")),
     paymentTerms: asPaymentTerms(asString(row, "payment_terms")),
     fulfillmentStatus: asFulfillmentStatus(asString(row, "fulfillment_status")),

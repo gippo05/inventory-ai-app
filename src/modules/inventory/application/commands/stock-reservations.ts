@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  asBundleId,
+  asProductId,
   CatalogRepositoryError,
   type BundleId,
   type CatalogRepositoryErrorCode,
@@ -9,7 +11,7 @@ import {
   type ProductView,
 } from "../../../catalog";
 import { Capability, hasCapability } from "../../../organization";
-import type { ActorId, BusinessId, LocationId } from "../../../../shared/primitives/identifiers";
+import { asActorId, asBusinessId, asLocationId, type ActorId, type BusinessId, type LocationId } from "../../../../shared/primitives/identifiers";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import {
   TransactionCommitError,
@@ -21,11 +23,13 @@ import {
   InventoryPosition,
   type InventoryPositionState,
 } from "../../domain/inventory-position";
-import type {
-  InventoryPositionId,
-  OutboxEventId,
-  StockMovementId,
-  StockReservationId,
+import {
+  asOutboxEventId,
+  asStockMovementId,
+  asStockReservationId,
+  type InventoryPositionId,
+  type StockMovementId,
+  type StockReservationId,
 } from "../../domain/identifiers";
 import {
   InventoryRepositoryError,
@@ -459,7 +463,7 @@ export class ReserveBundleStock {
           idempotencyKey: normalized.idempotencyKey,
           actorId: context.actorId,
         };
-          const eventId = randomUUID() as OutboxEventId;
+          const eventId = asOutboxEventId(randomUUID());
           await inventory.appendOutboxEvent({
           id: eventId,
           businessId: normalized.businessId,
@@ -832,13 +836,13 @@ async function appendReservationEvent(
   outcome: StockReservationOutcome,
   eventType: string,
 ): Promise<void> {
-  const eventId = randomUUID() as OutboxEventId;
+  const eventId = asOutboxEventId(randomUUID());
   await inventory.appendOutboxEvent({
     id: eventId,
-    businessId: outcome.businessId as BusinessId,
+    businessId: asBusinessId(outcome.businessId),
     aggregateType: "STOCK_RESERVATION",
     aggregateId: outcome.reservationId,
-    actorId: outcome.actorId as ActorId,
+    actorId: asActorId(outcome.actorId),
     operationNamespace: outcome.operationNamespace,
     idempotencyKey: outcome.idempotencyKey,
     eventType,
@@ -927,19 +931,19 @@ function isBundleReservationOutcome(value: unknown): value is BundleReservationO
 
 function mapOutcome(outcome: StockReservationOutcome): StockReservationResult {
   return {
-    businessId: outcome.businessId as BusinessId,
-    locationId: outcome.locationId as LocationId,
-    productId: outcome.productId as ProductId,
-    reservationId: outcome.reservationId as StockReservationId,
+    businessId: asBusinessId(outcome.businessId),
+    locationId: asLocationId(outcome.locationId),
+    productId: asProductId(outcome.productId),
+    reservationId: asStockReservationId(outcome.reservationId),
     quantity: BigInt(outcome.quantity),
     sourceNamespace: outcome.sourceNamespace,
     sourceReference: outcome.sourceReference,
     sourceLineReference: outcome.sourceLineReference,
     status: outcome.status,
-    stockMovementId: outcome.stockMovementId as StockMovementId | null,
+    stockMovementId: outcome.stockMovementId === null ? null : asStockMovementId(outcome.stockMovementId),
     operationNamespace: outcome.operationNamespace,
     idempotencyKey: outcome.idempotencyKey,
-    actorId: outcome.actorId as ActorId,
+    actorId: asActorId(outcome.actorId),
     onHandQuantity: BigInt(outcome.onHandQuantity),
     reservedQuantity: BigInt(outcome.reservedQuantity),
     availableQuantity: BigInt(outcome.availableQuantity),
@@ -948,16 +952,16 @@ function mapOutcome(outcome: StockReservationOutcome): StockReservationResult {
 
 function mapBundleOutcome(outcome: BundleReservationOutcome): ReserveBundleResult {
   return {
-    businessId: outcome.businessId as BusinessId,
-    locationId: outcome.locationId as LocationId,
-    bundleId: outcome.bundleId as BundleId,
+    businessId: asBusinessId(outcome.businessId),
+    locationId: asLocationId(outcome.locationId),
+    bundleId: asBundleId(outcome.bundleId),
     quantity: BigInt(outcome.quantity),
     sourceNamespace: outcome.sourceNamespace,
     sourceReference: outcome.sourceReference,
     sourceLineReference: outcome.sourceLineReference,
     componentReservations: outcome.componentReservations.map((component) => ({
-      reservationId: component.reservationId as StockReservationId,
-      productId: component.productId as ProductId,
+      reservationId: asStockReservationId(component.reservationId),
+      productId: asProductId(component.productId),
       quantity: BigInt(component.quantity),
       sourceLineReference: component.sourceLineReference,
       status: "ACTIVE" as const,
@@ -967,7 +971,7 @@ function mapBundleOutcome(outcome: BundleReservationOutcome): ReserveBundleResul
     })),
     operationNamespace: RESERVE_BUNDLE_OPERATION_NAMESPACE,
     idempotencyKey: outcome.idempotencyKey,
-    actorId: outcome.actorId as ActorId,
+    actorId: asActorId(outcome.actorId),
   };
 }
 

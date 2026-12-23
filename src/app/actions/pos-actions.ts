@@ -198,7 +198,7 @@ export async function completePhysicalSaleAction(
     if (typeof rawPayload !== "string" || rawPayload.length === 0) throw new PosInputError("INVALID_STATE");
     let payload: unknown;
     try {
-      payload = JSON.parse(rawPayload) as unknown;
+      payload = JSON.parse(rawPayload);
     } catch {
       throw new PosInputError("INVALID_STATE");
     }

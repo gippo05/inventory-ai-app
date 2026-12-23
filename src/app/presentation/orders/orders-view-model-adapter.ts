@@ -11,7 +11,7 @@ import type {
 import type {
   ExecutionContext,
 } from "../../../shared/primitives/execution-context";
-import type { Money, MoneySnapshot } from "../../../shared/primitives/money";
+import { V1_OPERATING_CURRENCY, type Money, type MoneySnapshot } from "../../../shared/primitives/money";
 import type {
   OrderDetailView,
   OrderListItem,
@@ -271,15 +271,15 @@ export function createOrdersErrorViewModel(message: string): OrdersWorkspaceView
 export function createOrderDetailErrorViewModel(_message: string): OrderDetailViewModel {
   return {
     id: "Unavailable",
-    businessId: "" as OrderDetailViewModel["businessId"],
-    locationId: "" as OrderDetailViewModel["locationId"],
+    businessId: "",
+    locationId: "",
     channel: "WHOLESALE",
     fulfillmentStatus: "CANCELLED",
     paymentTerms: "CREDIT_AR",
     paymentStatus: "UNPAID",
-    totalAmount: { minorUnits: "0", currency: "PHP" as MoneySnapshot["currency"] },
-    paidAmount: { minorUnits: "0", currency: "PHP" as MoneySnapshot["currency"] },
-    outstandingAmount: { minorUnits: "0", currency: "PHP" as MoneySnapshot["currency"] },
+    totalAmount: { minorUnits: "0", currency: V1_OPERATING_CURRENCY },
+    paidAmount: { minorUnits: "0", currency: V1_OPERATING_CURRENCY },
+    outstandingAmount: { minorUnits: "0", currency: V1_OPERATING_CURRENCY },
     createdAt: new Date(0).toISOString(),
     fulfilledAt: null,
     itemCount: 0,

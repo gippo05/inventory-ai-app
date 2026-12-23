@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { Capability, hasCapability } from "../../../organization";
-import type { BundleId, CatalogCommerceBundleTarget, CatalogCommerceProductTarget, CatalogCommerceReaderFactory, ProductId } from "../../../catalog";
+import { asBundleId, asProductId, type BundleId, type CatalogCommerceBundleTarget, type CatalogCommerceProductTarget, type CatalogCommerceReaderFactory, type ProductId } from "../../../catalog";
 import { InventoryCommerceWriterError, type InventoryCommerceWriterErrorCode, type InventoryCommerceWriterFactory } from "../../../inventory";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import { systemClock, type Clock } from "../../../../shared/primitives/clock";
@@ -410,13 +410,13 @@ async function resolveTargets(
   const targets = new Map<string, ResolvedSaleTarget>();
 
   for (const bundleId of bundles) {
-    const bundle = await catalog.resolveBundle(businessId, bundleId as BundleId);
+    const bundle = await catalog.resolveBundle(businessId, asBundleId(bundleId));
     if (!bundle) throw new CompletePhysicalSaleError("TARGET_NOT_FOUND");
     targets.set(targetKey("BUNDLE", bundleId), { target: bundle, cogs: null });
     for (const component of bundle.components) products.add(component.productId);
   }
   for (const productId of [...products].toSorted((left, right) => left.localeCompare(right))) {
-    const product = await catalog.resolveProduct(businessId, productId as ProductId);
+    const product = await catalog.resolveProduct(businessId, asProductId(productId));
     if (!product) throw new CompletePhysicalSaleError("TARGET_NOT_FOUND");
     targets.set(targetKey("PRODUCT", productId), { target: product, cogs: product.currentCost });
   }

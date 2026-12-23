@@ -12,7 +12,7 @@ function required(name: string): string {
 
 export function getAppEnvironment(): AppEnvironment {
   const value = process.env.APP_ENV ?? "local";
-  if (!appEnvironmentValues.includes(value as AppEnvironment)) {
+  if (!appEnvironmentValues.some((candidate) => candidate === value)) {
     throw new Error(`APP_ENV must be one of: ${appEnvironmentValues.join(", ")}`);
   }
   return value as AppEnvironment;

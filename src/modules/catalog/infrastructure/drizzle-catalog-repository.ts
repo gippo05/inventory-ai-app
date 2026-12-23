@@ -2,7 +2,7 @@ import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type { Sql } from "postgres";
 
-import type { BusinessId } from "../../../shared/primitives/identifiers";
+import { asBusinessId, type BusinessId } from "../../../shared/primitives/identifiers";
 import { Money } from "../../../shared/primitives/money";
 import type { TransactionContext } from "../../../shared/primitives/transaction";
 import { postgresErrorCode } from "../../../shared/infrastructure/database/postgres-error";
@@ -90,7 +90,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
       if (changes.currentTechnicianPrice !== undefined) Object.assign(values, moneyColumns("technicianPrice", changes.currentTechnicianPrice));
       const rows = await this.db.update(products).set(values).where(eq(products.id, productId)).returning({ businessId: products.businessId });
       const businessId = rows[0]?.businessId;
-      return businessId ? this.getProduct(businessId as BusinessId, productId) : null;
+      return businessId ? this.getProduct(asBusinessId(businessId), productId) : null;
     } catch (error) {
       mapDatabaseError(error);
     }
@@ -104,7 +104,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
         updatedAt: sql`now()`,
       }).where(eq(products.id, productId)).returning({ businessId: products.businessId });
       const businessId = rows[0]?.businessId;
-      return businessId ? this.getProduct(businessId as BusinessId, productId) : null;
+      return businessId ? this.getProduct(asBusinessId(businessId), productId) : null;
     } catch (error) {
       mapDatabaseError(error);
     }
@@ -175,7 +175,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
       }
       const rows = await this.db.update(bundles).set(values).where(eq(bundles.id, bundleId)).returning({ businessId: bundles.businessId });
       const businessId = rows[0]?.businessId;
-      return businessId ? this.getBundle(businessId as BusinessId, bundleId) : null;
+      return businessId ? this.getBundle(asBusinessId(businessId), bundleId) : null;
     } catch (error) {
       mapDatabaseError(error);
     }
@@ -189,7 +189,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
         updatedAt: sql`now()`,
       }).where(eq(bundles.id, bundleId)).returning({ businessId: bundles.businessId });
       const businessId = rows[0]?.businessId;
-      return businessId ? this.getBundle(businessId as BusinessId, bundleId) : null;
+      return businessId ? this.getBundle(asBusinessId(businessId), bundleId) : null;
     } catch (error) {
       mapDatabaseError(error);
     }
@@ -270,7 +270,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
       .where(eq(productImages.productId, row.id)).orderBy(asc(productImages.sortOrder));
     return {
       id: asProductId(row.id),
-      businessId: row.businessId as BusinessId,
+      businessId: asBusinessId(row.businessId),
       sku: row.sku,
       name: row.name,
       category: row.category,
@@ -288,7 +288,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
       .where(eq(bundleComponents.bundleId, row.id)).orderBy(asc(bundleComponents.productId));
     return {
       id: asBundleId(row.id),
-      businessId: row.businessId as BusinessId,
+      businessId: asBusinessId(row.businessId),
       sku: row.sku,
       name: row.name,
       status: row.status,

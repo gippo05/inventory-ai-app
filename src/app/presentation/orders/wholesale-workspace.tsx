@@ -18,7 +18,7 @@ import {
   parseOrderMoneyInput,
   wholesaleCreateErrorMessage,
 } from "./orders-presentation";
-import type { MoneySnapshot } from "../../../shared/primitives/money";
+import { V1_OPERATING_CURRENCY, type MoneySnapshot } from "../../../shared/primitives/money";
 import type {
   OrderTargetType,
   WholesaleCreateState,
@@ -73,7 +73,7 @@ function moneyInput(minor: string): string {
 }
 
 function snapshotOrZero(result: ReturnType<typeof parseOrderMoneyInput>): MoneySnapshot {
-  return result.ok ? result.snapshot : { minorUnits: "0", currency: "PHP" as MoneySnapshot["currency"] };
+  return result.ok ? result.snapshot : { minorUnits: "0", currency: V1_OPERATING_CURRENCY };
 }
 
 function ProductGlyph({ item }: { readonly item: WholesaleSellableViewModel }) {

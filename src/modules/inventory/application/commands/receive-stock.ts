@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { type CatalogRepositoryFactory, CatalogRepositoryError } from "../../../catalog";
 import { Capability, hasCapability } from "../../../organization";
-import type { ActorId, BusinessId, LocationId } from "../../../../shared/primitives/identifiers";
+import { asActorId, asBusinessId, asLocationId, type ActorId, type BusinessId, type LocationId } from "../../../../shared/primitives/identifiers";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import {
   TransactionCommitError,
@@ -10,7 +10,7 @@ import {
   type TransactionManager,
 } from "../../../../shared/primitives/transaction";
 import { InventoryPosition, type InventoryPositionState } from "../../domain/inventory-position";
-import type { InventoryPositionId, OutboxEventId, StockMovementId } from "../../domain/identifiers";
+import { asInventoryPositionId, asOutboxEventId, asStockMovementId, type InventoryPositionId, type OutboxEventId, type StockMovementId } from "../../domain/identifiers";
 import type { ProductId } from "../../../catalog";
 
 export const RECEIVE_STOCK_OPERATION_NAMESPACE = "inventory.receive-stock" as const;
@@ -270,7 +270,7 @@ export class ReceiveStock {
             operationNamespace: RECEIVE_STOCK_OPERATION_NAMESPACE,
             idempotencyKey: command.idempotencyKey,
           });
-          const eventId = randomUUID() as OutboxEventId;
+          const eventId = asOutboxEventId(randomUUID());
           const occurredAt = new Date().toISOString();
           const outcome: ReceiveStockOutcome = {
             kind: "RECEIVE_STOCK",
@@ -400,14 +400,14 @@ function isReceiveStockOutcome(value: unknown): value is ReceiveStockOutcome {
 
 function mapOutcome(outcome: ReceiveStockOutcome): ReceiveStockResult {
   return {
-    businessId: outcome.businessId as BusinessId,
-    locationId: outcome.locationId as LocationId,
+    businessId: asBusinessId(outcome.businessId),
+    locationId: asLocationId(outcome.locationId),
     productId: outcome.productId as ProductId,
-    inventoryPositionId: outcome.inventoryPositionId as InventoryPositionId,
-    stockMovementId: outcome.stockMovementId as StockMovementId,
+    inventoryPositionId: asInventoryPositionId(outcome.inventoryPositionId),
+    stockMovementId: asStockMovementId(outcome.stockMovementId),
     operationNamespace: outcome.operationNamespace,
     idempotencyKey: outcome.idempotencyKey,
-    actorId: outcome.actorId as ActorId,
+    actorId: asActorId(outcome.actorId),
     receivedQuantity: BigInt(outcome.receivedQuantity),
     onHandQuantity: BigInt(outcome.onHandQuantity),
     reservedQuantity: BigInt(outcome.reservedQuantity),

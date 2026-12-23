@@ -253,7 +253,7 @@ function normalizeCommand(command: RecordOrderPaymentCommand): NormalizedRecordO
     ? candidate.externalReference.trim() || null
     : candidate?.externalReference ?? null;
   return {
-    orderId: orderId as OrderId,
+    orderId: asOrderId(orderId),
     idempotencyKey,
     method: candidate?.method as PaymentMethod,
     amount: candidate?.amount as Money,

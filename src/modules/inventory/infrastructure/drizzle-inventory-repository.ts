@@ -1,5 +1,7 @@
 import { TransactionScopeError, type TransactionContext } from "../../../shared/primitives/transaction";
 import { postgresErrorCode } from "../../../shared/infrastructure/database/postgres-error";
+import { asProductId } from "../../catalog";
+import { asActorId, asBusinessId, asLocationId } from "../../../shared/primitives/identifiers";
 import {
   InventoryRepositoryError,
   type AppendOutboxEventInput,
@@ -120,9 +122,9 @@ export class DrizzleInventoryRepository implements InventoryRepository, Inventor
       return {
         id: asInventoryPositionId(asString(row, "id")),
         state: {
-          businessId: asString(row, "business_id") as InventoryPositionState["businessId"],
-          productId: asString(row, "product_id") as InventoryPositionState["productId"],
-          locationId: asString(row, "location_id") as InventoryPositionState["locationId"],
+          businessId: asBusinessId(asString(row, "business_id")),
+          productId: asProductId(asString(row, "product_id")),
+          locationId: asLocationId(asString(row, "location_id")),
           onHandQuantity: asBigInt(row, "on_hand_quantity"),
           reservedQuantity: asBigInt(row, "reserved_quantity"),
         },
@@ -161,9 +163,9 @@ export class DrizzleInventoryRepository implements InventoryRepository, Inventor
       );
       return rows.map((row) => ({
         id: asInventoryPositionId(asString(row, "id")),
-        businessId: asString(row, "business_id") as InventoryPositionQueryView["businessId"],
-        productId: asString(row, "product_id") as InventoryPositionQueryView["productId"],
-        locationId: asString(row, "location_id") as InventoryPositionQueryView["locationId"],
+        businessId: asBusinessId(asString(row, "business_id")),
+        productId: asProductId(asString(row, "product_id")),
+        locationId: asLocationId(asString(row, "location_id")),
         onHandQuantity: asBigInt(row, "on_hand_quantity"),
         reservedQuantity: asBigInt(row, "reserved_quantity"),
         availableQuantity: asBigInt(row, "on_hand_quantity") - asBigInt(row, "reserved_quantity"),
@@ -211,16 +213,16 @@ export class DrizzleInventoryRepository implements InventoryRepository, Inventor
       return rows.map((row) => ({
         id: asStockMovementId(asString(row, "id")),
         inventoryPositionId: asInventoryPositionId(asString(row, "inventory_position_id")),
-        businessId: asString(row, "business_id") as StockMovementQueryView["businessId"],
-        productId: asString(row, "product_id") as StockMovementQueryView["productId"],
-        locationId: asString(row, "location_id") as StockMovementQueryView["locationId"],
+        businessId: asBusinessId(asString(row, "business_id")),
+        productId: asProductId(asString(row, "product_id")),
+        locationId: asLocationId(asString(row, "location_id")),
         movementType: asMovementType(asString(row, "movement_type")),
         quantityDelta: asBigInt(row, "quantity_delta"),
         onHandBefore: asBigInt(row, "on_hand_before"),
         onHandAfter: asBigInt(row, "on_hand_after"),
         reservedAfter: asBigInt(row, "reserved_after"),
         availableAfter: asBigInt(row, "available_after"),
-        actorId: asString(row, "actor_id") as StockMovementQueryView["actorId"],
+        actorId: asActorId(asString(row, "actor_id")),
         operationNamespace: asString(row, "operation_namespace"),
         idempotencyKey: asString(row, "idempotency_key"),
         occurredAt: asDate(row, "occurred_at"),
@@ -248,17 +250,17 @@ export class DrizzleInventoryRepository implements InventoryRepository, Inventor
       );
       return rows.map((row) => ({
         id: asStockReservationId(asString(row, "id")),
-        businessId: asString(row, "business_id") as StockReservationQueryView["businessId"],
+        businessId: asBusinessId(asString(row, "business_id")),
         inventoryPositionId: asInventoryPositionId(asString(row, "inventory_position_id")),
-        productId: asString(row, "product_id") as StockReservationQueryView["productId"],
-        locationId: asString(row, "location_id") as StockReservationQueryView["locationId"],
+        productId: asProductId(asString(row, "product_id")),
+        locationId: asLocationId(asString(row, "location_id")),
         quantity: asBigInt(row, "quantity"),
         sourceNamespace: asString(row, "source_namespace"),
         sourceReference: asString(row, "source_reference"),
         sourceLineReference: asNullableString(row, "source_line_reference"),
         status: asReservationStatus(asString(row, "status")),
-        consumedStockMovementId: asNullableString(row, "consumed_stock_movement_id") as StockReservationQueryView["consumedStockMovementId"],
-        actorId: asString(row, "actor_id") as StockReservationQueryView["actorId"],
+        consumedStockMovementId: asNullableStockMovementId(asNullableString(row, "consumed_stock_movement_id")),
+        actorId: asActorId(asString(row, "actor_id")),
         createdAt: asDate(row, "created_at"),
         updatedAt: asDate(row, "updated_at"),
       }));
@@ -506,17 +508,17 @@ function mapReservation(row: Record<string, unknown>): StockReservationRecord {
   }
   return {
     id: asStockReservationId(asString(row, "id")),
-    businessId: asString(row, "business_id") as StockReservationRecord["businessId"],
+    businessId: asBusinessId(asString(row, "business_id")),
     inventoryPositionId: asInventoryPositionId(asString(row, "inventory_position_id")),
-    productId: asString(row, "product_id") as StockReservationRecord["productId"],
-    locationId: asString(row, "location_id") as StockReservationRecord["locationId"],
+    productId: asProductId(asString(row, "product_id")),
+    locationId: asLocationId(asString(row, "location_id")),
     quantity: asBigInt(row, "quantity"),
     sourceNamespace: asString(row, "source_namespace"),
     sourceReference: asString(row, "source_reference"),
     sourceLineReference: asNullableString(row, "source_line_reference"),
     status,
-    consumedStockMovementId: asNullableString(row, "consumed_stock_movement_id") as StockMovementId | null,
-    actorId: asString(row, "actor_id") as StockReservationRecord["actorId"],
+    consumedStockMovementId: asNullableStockMovementId(asNullableString(row, "consumed_stock_movement_id")),
+    actorId: asActorId(asString(row, "actor_id")),
   };
 }
 
@@ -525,6 +527,10 @@ function asNullableString(row: Record<string, unknown>, column: string): string 
   if (value === null || value === undefined) return null;
   if (typeof value !== "string") throw new InventoryRepositoryError("INVALID_STATE");
   return value;
+}
+
+function asNullableStockMovementId(value: string | null): StockMovementId | null {
+  return value === null ? null : asStockMovementId(value);
 }
 
 function mapDatabaseError(error: unknown): never {

@@ -8,5 +8,5 @@ export const ORGANIZATION_ROLES = ["OWNER", "MANAGER", "CASHIER"] as const;
 export type OrganizationRole = (typeof ORGANIZATION_ROLES)[number];
 
 export function isOrganizationRole(value: unknown): value is OrganizationRole {
-  return typeof value === "string" && (ORGANIZATION_ROLES as readonly string[]).includes(value);
+  return typeof value === "string" && ORGANIZATION_ROLES.some((role) => role === value);
 }

@@ -26,7 +26,7 @@ import type {
   SalesPaymentRecord,
 } from "../application/queries/order-queries";
 import { SalesRepositoryError } from "../application/ports/sales-repository";
-import type { ActorId, BusinessId as BrandedBusinessId, LocationId as BrandedLocationId } from "../../../shared/primitives/identifiers";
+import { asActorId, asBusinessId, asLocationId } from "../../../shared/primitives/identifiers";
 
 export class DrizzleSalesQueryRepository implements SalesOrderQueryRepository {
   constructor(private readonly transaction: TransactionContext) {}
@@ -331,27 +331,32 @@ function asDate(row: Record<string, unknown>, column: string): Date {
 }
 
 function asSalesChannel(value: string): SalesChannel {
-  if ((SALES_CHANNELS as readonly string[]).includes(value)) return value as SalesChannel;
+  const channel = SALES_CHANNELS.find((entry) => entry === value);
+  if (channel) return channel;
   throw new SalesRepositoryError("INVALID_STATE");
 }
 
 function asPaymentTerms(value: string): PaymentTerms {
-  if ((PAYMENT_TERMS as readonly string[]).includes(value)) return value as PaymentTerms;
+  const term = PAYMENT_TERMS.find((entry) => entry === value);
+  if (term) return term;
   throw new SalesRepositoryError("INVALID_STATE");
 }
 
 function asFulfillmentStatus(value: string): FulfillmentStatus {
-  if ((FULFILLMENT_STATUSES as readonly string[]).includes(value)) return value as FulfillmentStatus;
+  const status = FULFILLMENT_STATUSES.find((entry) => entry === value);
+  if (status) return status;
   throw new SalesRepositoryError("INVALID_STATE");
 }
 
 function asPaymentStatus(value: string): PaymentStatus {
-  if ((PAYMENT_STATUSES as readonly string[]).includes(value)) return value as PaymentStatus;
+  const status = PAYMENT_STATUSES.find((entry) => entry === value);
+  if (status) return status;
   throw new SalesRepositoryError("INVALID_STATE");
 }
 
 function asPaymentMethod(value: string): PaymentMethod {
-  if ((PAYMENT_METHODS as readonly string[]).includes(value)) return value as PaymentMethod;
+  const method = PAYMENT_METHODS.find((entry) => entry === value);
+  if (method) return method;
   throw new SalesRepositoryError("INVALID_STATE");
 }
 
@@ -367,14 +372,4 @@ function asNullablePriceTier(row: Record<string, unknown>, column: string): Pric
   throw new SalesRepositoryError("INVALID_STATE");
 }
 
-function asActorId(value: string): ActorId {
-  return value as ActorId;
-}
 
-function asBusinessId(value: string): BrandedBusinessId {
-  return value as BrandedBusinessId;
-}
-
-function asLocationId(value: string): BrandedLocationId {
-  return value as BrandedLocationId;
-}

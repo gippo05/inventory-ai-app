@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Capability, hasCapability } from "../../../organization";
 import { InventoryReturnWriterError, type InventoryReturnWriterErrorCode, type InventoryReturnWriterFactory } from "../../../inventory";
-import type { ProductId } from "../../../catalog";
+import { asProductId, type ProductId } from "../../../catalog";
 import { systemClock, type Clock } from "../../../../shared/primitives/clock";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
 import { Money } from "../../../../shared/primitives/money";
@@ -170,13 +170,13 @@ export class InspectReturn extends ReturnCommandBase {
             }
             try {
               demands = expandHistoricalBundleComponents(item.historicalComponents, sellableQuantity)
-                .map((demand) => ({ productId: demand.productId as ProductId, quantity: demand.quantity }));
+                .map((demand) => ({ productId: asProductId(demand.productId), quantity: demand.quantity }));
             } catch (error) {
               if (error instanceof ReturnWorkflowError) throw error;
               throw new ReturnWorkflowError("HISTORICAL_BUNDLE_COMPONENTS_UNAVAILABLE");
             }
           } else {
-            demands = [{ productId: item.targetId as ProductId, quantity: sellableQuantity }];
+            demands = [{ productId: asProductId(item.targetId), quantity: sellableQuantity }];
           }
         }
         const at=this.clock.now();await repository.inspectReturnItem(item,sellableQuantity,unsellableQuantity,context.actorId,at,inspectionNote);
