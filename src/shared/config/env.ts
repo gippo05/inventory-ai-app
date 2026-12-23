@@ -12,10 +12,11 @@ function required(name: string): string {
 
 export function getAppEnvironment(): AppEnvironment {
   const value = process.env.APP_ENV ?? "local";
-  if (!appEnvironmentValues.some((candidate) => candidate === value)) {
+  const parsed = appEnvironmentValues.find((candidate) => candidate === value);
+  if (!parsed) {
     throw new Error(`APP_ENV must be one of: ${appEnvironmentValues.join(", ")}`);
   }
-  return value as AppEnvironment;
+  return parsed;
 }
 
 export function getBrowserConfig() {

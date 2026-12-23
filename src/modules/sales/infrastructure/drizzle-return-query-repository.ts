@@ -8,7 +8,6 @@ import type {
   ReturnList,
   ReturnQueryRepository,
   ReturnQueryRepositoryFactory,
-  ReturnRefundStatus,
   ReturnRow,
   ReturnScope,
   ReturnableItem,
@@ -22,6 +21,17 @@ const nullable = (row: Row, key: string) => row[key] === null || row[key] === un
 const time = (row: Row, key: string) => row[key] === null || row[key] === undefined ? null : new Date(String(row[key])).toISOString();
 
 const actorLabel = (row: Row, key: string) => row[key] === null || row[key] === undefined ? null : "Operator";
+
+const RETURN_TARGET_TYPES = ["PRODUCT", "BUNDLE"] as const;
+const RETURN_ITEM_STATES = ["RECORDED", "RECEIVED", "INSPECTED"] as const;
+const RETURN_REFUND_STATUSES = ["NONE", "PENDING", "APPROVED", "REJECTED"] as const;
+const REFUND_REQUEST_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
+
+function enumField<T extends string>(row: Row, key: string, allowed: readonly T[]): T {
+  const found = allowed.find((entry) => entry === value(row, key));
+  if (!found) throw new Error(`Invalid ${key} enum value`);
+  return found;
+}
 
 function parseComponents(valueToParse: unknown): readonly HistoricalComponentView[] | null {
   if (valueToParse === null || valueToParse === undefined) return null;
@@ -59,16 +69,16 @@ function mapRow(row: Row): ReturnRow {
     channel: value(row, "channel"),
     name: value(row, "name_snapshot"),
     sku: value(row, "sku_snapshot"),
-    targetType: value(row, "target_type") as "PRODUCT" | "BUNDLE",
+    targetType: enumField(row, "target_type", RETURN_TARGET_TYPES),
     quantity: value(row, "quantity"),
-    state: value(row, "state") as ReturnItemState,
+    state: enumField(row, "state", RETURN_ITEM_STATES),
     receivedAt: time(row, "received_at"),
     inspectedAt: time(row, "inspected_at"),
     receivedByLabel: actorLabel(row, "received_by"),
     inspectedByLabel: actorLabel(row, "inspected_by"),
     sellableQuantity: nullable(row, "sellable_quantity"),
     unsellableQuantity: nullable(row, "unsellable_quantity"),
-    refundStatus: value(row, "refund_status") as ReturnRefundStatus,
+    refundStatus: enumField(row, "refund_status", RETURN_REFUND_STATUSES),
     inspectionNote: nullable(row, "inspection_note"),
     historicalComponents: parseComponents(row.historical_components_snapshot),
     historicalBundleSource: historicalSource(row),
@@ -153,7 +163,7 @@ export class DrizzleReturnQueryRepository implements ReturnQueryRepository {
         const sold = BigInt(value(item, "quantity"));
         const returned = BigInt(value(item, "returned"));
         if (returned > sold) throw new Error("Returned quantity exceeds sold quantity");
-        const targetType = value(item, "target_type") as "PRODUCT" | "BUNDLE";
+        const targetType = enumField(item, "target_type", RETURN_TARGET_TYPES);
         const historicalComponents = parseComponents(item.historical_components);
         return {
           id: value(item, "id"),
@@ -173,7 +183,7 @@ export class DrizzleReturnQueryRepository implements ReturnQueryRepository {
         id: value(request, "id"),
         amount: value(request, "amount_minor"),
         reason: value(request, "reason"),
-        status: value(request, "status") as RefundRequestView["status"],
+        status: enumField(request, "status", REFUND_REQUEST_STATUSES),
         requestedBy: "Operator",
         requestedAt: time(request, "requested_at")!,
         decidedBy: actorLabel(request, "decided_by"),

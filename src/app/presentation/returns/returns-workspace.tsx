@@ -13,11 +13,12 @@ import {
   parseOrderMoneyInput,
 } from "../orders/orders-presentation";
 import type { RefundSummary, ReturnRow, ReturnableItem, ReturnableOrder } from "../../../modules/sales";
+import { V1_OPERATING_CURRENCY } from "../../../shared/primitives/money";
 import type { ReturnAction, ReturnActions, ReturnMutationState, ReturnsViewModel } from "./returns-view-model";
 import { wholeQuantity } from "./returns-presentation";
 
 const initial: ReturnMutationState = { status: "IDLE" };
-const money = (minorUnits: string) => formatOrderMoney({ minorUnits, currency: "PHP" as never });
+const money = (minorUnits: string) => formatOrderMoney({ minorUnits, currency: V1_OPERATING_CURRENCY });
 
 function title(value: string): string {
   return value.replaceAll("_", " ").toLowerCase().replace(/^./u, (character) => character.toUpperCase());

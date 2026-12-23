@@ -12,7 +12,7 @@ import type {
   ReturnRepositoryFactory,
   ReturnSourceItem,
 } from "../application/ports/return-repository";
-import type { HistoricalReturnComponent, HistoricalBundleSource, ReturnItemState, RefundRequestStatus } from "../domain/returns";
+import { HISTORICAL_BUNDLE_SOURCES, REFUND_REQUEST_STATUSES, RETURN_ITEM_STATES, RETURN_TARGET_TYPES, type HistoricalReturnComponent } from "../domain/returns";
 import { DrizzleSalesRepository } from "./drizzle-sales-repository";
 
 export class DrizzleReturnRepository extends DrizzleSalesRepository implements ReturnRepository {
@@ -36,10 +36,10 @@ export class DrizzleReturnRepository extends DrizzleSalesRepository implements R
       case when oi.target_type='BUNDLE' then case when oi.bundle_components_snapshot is not null
         then 'ORDER_ITEM_SNAPSHOT' else 'LEGACY_SALE_MOVEMENTS' end else null end historical_bundle_source
       from public.order_items oi where oi.business_id=$1::uuid and oi.order_id=$2::uuid order by oi.id`, [businessId, orderId]);
-    return rows.map(row => ({ id: str(row,"id"), orderId:str(row,"order_id"), targetType: row.target_type as "PRODUCT"|"BUNDLE",
+    return rows.map(row => ({ id: str(row,"id"), orderId:str(row,"order_id"), targetType: enumField(str(row,"target_type"),RETURN_TARGET_TYPES),
       targetId:str(row,"target_id"), quantity:big(row,"quantity"), returnedQuantity:big(row,"returned_quantity"),
       historicalComponents:components(row.historical_components),
-      historicalBundleSource: row.historical_components === null ? null : row.historical_bundle_source as HistoricalBundleSource }));
+      historicalBundleSource: row.historical_components === null ? null : enumField(str(row,"historical_bundle_source"),HISTORICAL_BUNDLE_SOURCES) }));
   }
 
   async createReturn(input: ReturnRecord, items: readonly ReturnItemRecord[]): Promise<void> {
@@ -59,8 +59,8 @@ export class DrizzleReturnRepository extends DrizzleSalesRepository implements R
       [businessId,locationId,returnId,itemId]);
     const row=rows[0]; if (!row) return null;
     return {id:str(row,"id"),businessId,locationId,returnId,orderId:str(row,"order_id"),orderItemId:str(row,"order_item_id"),
-      quantity:big(row,"quantity"),state:row.state as ReturnItemState,targetType:row.target_type as "PRODUCT"|"BUNDLE",targetId:str(row,"target_id"),
-      historicalComponents:components(row.historical_components_snapshot), historicalBundleSource:row.historical_bundle_source as HistoricalBundleSource,
+      quantity:big(row,"quantity"),state:enumField(str(row,"state"),RETURN_ITEM_STATES),targetType:enumField(str(row,"target_type"),RETURN_TARGET_TYPES),targetId:str(row,"target_id"),
+      historicalComponents:components(row.historical_components_snapshot), historicalBundleSource:row.historical_bundle_source === null || row.historical_bundle_source === undefined ? null : enumField(str(row,"historical_bundle_source"),HISTORICAL_BUNDLE_SOURCES),
       receivedBy:nullableActor(row,"received_by"), receivedAt:nullableDate(row,"received_at"),
       sellableQuantity:nullableBig(row,"sellable_quantity"), unsellableQuantity:nullableBig(row,"unsellable_quantity"),
       inspectedBy:nullableActor(row,"inspected_by"), inspectedAt:nullableDate(row,"inspected_at"),
@@ -96,8 +96,8 @@ export class DrizzleReturnRepository extends DrizzleSalesRepository implements R
   private async readRequest(b:BusinessId,l:LocationId,id:string,lock:boolean):Promise<RefundRequestRecord|null> {
     const rows=await this.query(`select * from public.refund_requests where business_id=$1::uuid and location_id=$2::uuid and id=$3::uuid ${lock?"for update":""}`,[b,l,id]);
     const row=rows[0];if(!row)return null;
-    return {id,businessId:b,locationId:l,orderId:str(row,"order_id"),returnId:row.return_id as string|null,returnItemId:row.return_item_id as string|null,
-      amount:Money.fromMinorUnits(big(row,"amount_minor"),str(row,"amount_currency")),reason:str(row,"reason"),status:row.status as RefundRequestStatus,
+    return {id,businessId:b,locationId:l,orderId:str(row,"order_id"),returnId:row.return_id === null || row.return_id === undefined ? null : str(row,"return_id"),returnItemId:row.return_item_id === null || row.return_item_id === undefined ? null : str(row,"return_item_id"),
+      amount:Money.fromMinorUnits(big(row,"amount_minor"),str(row,"amount_currency")),reason:str(row,"reason"),status:enumField(str(row,"status"),REFUND_REQUEST_STATUSES),
       requestedBy:asActorId(str(row,"requested_by")),requestedAt:new Date(strDate(row.requested_at)),
       decidedBy:nullableActor(row,"decided_by"), decidedAt:nullableDate(row,"decided_at")};
   }
@@ -124,6 +124,11 @@ export class DrizzleReturnRepositoryFactory implements ReturnRepositoryFactory {
 }
 function str(row:Record<string,unknown>,key:string):string {
   if(typeof row[key]!=="string")throw new SalesRepositoryError("INVALID_STATE");return row[key];
+}
+function enumField<T extends string>(value:string,allowed:readonly T[]):T {
+  const found=allowed.find((entry)=>entry===value);
+  if(!found) throw new SalesRepositoryError("INVALID_STATE");
+  return found;
 }
 function big(row:Record<string,unknown>,key:string):bigint {return BigInt(String(row[key]));}
 function strDate(value:unknown):string {return value instanceof Date?value.toISOString():String(value);}

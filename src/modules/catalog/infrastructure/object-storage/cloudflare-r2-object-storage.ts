@@ -8,13 +8,13 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-import type {
-  ObjectKey,
-  ObjectStorage,
-  ObjectStorageError,
-  PutObjectInput,
-  Sha256Hex,
-  StoredObjectMetadata,
+import {
+  createSha256Hex,
+  type ObjectKey,
+  type ObjectStorage,
+  type ObjectStorageError,
+  type PutObjectInput,
+  type StoredObjectMetadata,
 } from "../../application/ports/object-storage";
 import type { Result } from "../../../../shared/primitives/result";
 
@@ -145,12 +145,13 @@ export class CloudflareR2ObjectStorage implements ObjectStorage {
         new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
       )) as HeadObjectCommandOutput;
       const sha256 = output.Metadata?.sha256;
+      const digest = sha256 === undefined ? undefined : createSha256Hex(sha256);
 
       if (
         output.ContentLength === undefined ||
         output.ContentType === undefined ||
-        sha256 === undefined ||
-        !/^[a-f0-9]{64}$/u.test(sha256)
+        digest === undefined ||
+        !digest.ok
       ) {
         return {
           ok: false,
@@ -164,7 +165,7 @@ export class CloudflareR2ObjectStorage implements ObjectStorage {
           key,
           byteLength: output.ContentLength,
           contentType: output.ContentType,
-          sha256: sha256 as Sha256Hex,
+          sha256: digest.value,
         },
       };
     } catch (cause) {

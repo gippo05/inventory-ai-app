@@ -45,6 +45,8 @@ import type {
 } from "./pos-view-model";
 
 type PosItemFilter = "ALL" | "PRODUCT" | "BUNDLE";
+const POS_ITEM_FILTERS = ["ALL", "PRODUCT", "BUNDLE"] as const;
+const POS_PRICE_TIERS = ["RETAIL", "TECHNICIAN"] as const;
 
 const initialCheckoutState: PosCheckoutState = { status: "IDLE" };
 const noCheckoutAction: PosCheckoutAction = () => Promise.resolve({
@@ -288,7 +290,7 @@ function buildPosCheckoutPayload(idempotencyKey: string | null, currentCart: rea
   const amount = paymentAmountForTotal(cartPreview.total);
   return {
     idempotencyKey,
-    lines: lines as PosCheckoutPayload["lines"],
+    lines: lines.flatMap((line) => (line === null ? [] : [line])),
     payments: [{ method: paymentMethod, amount, externalReference: paymentMethod === "CASH" ? null : reference.trim() || null }],
   };
 }
@@ -518,7 +520,7 @@ function PosSelectionPanel({ filteredItems, query, setQuery, itemFilter, setItem
                 <Input ref={searchRef} placeholder="Search by product name or SKU…" />
                 <kbd>/</kbd>
               </TextField>
-              <Tabs className="pos-kind-tabs" selectedKey={itemFilter} onSelectionChange={(key) => setItemFilter(key as PosItemFilter)}>
+              <Tabs className="pos-kind-tabs" selectedKey={itemFilter} onSelectionChange={(key) => { const next = POS_ITEM_FILTERS.find((entry) => entry === key); if (next) setItemFilter(next); }}>
                 <TabList aria-label="POS item type"><Tab id="ALL">All</Tab><Tab id="PRODUCT">Products</Tab><Tab id="BUNDLE">Bundles</Tab></TabList>
                 <TabPanel id="ALL" className="sr-only">All Products and Bundles</TabPanel>
                 <TabPanel id="PRODUCT" className="sr-only">Products only</TabPanel>
@@ -563,7 +565,7 @@ function PosCartLineRow({ viewModel, line, preview, staleLineKeys, removeItem, u
     <article className={`pos-cart-line${isStale || isUnavailable || isOverAvailable ? " has-warning" : ""}`} key={line.key}>
                         <div className="pos-cart-line-top"><ProductGlyph item={line.item} /><div className="pos-cart-line-identity"><strong>{line.item.name}</strong><span className="mono">{line.item.sku}</span></div><Button className="icon-button" onPress={() => removeItem(line.key)} aria-label={`Remove ${line.item.name} from sale`} type="button"><Icon name="x" /></Button></div>
                         <div className="pos-cart-line-controls">
-                          <label className="pos-field pos-tier-field"><span>Price tier</span><select value={line.selectedPriceTier} onChange={(event) => updateTier(line.key, event.target.value as PosPriceTier)} aria-label={`${line.item.name} price tier`}>
+                          <label className="pos-field pos-tier-field"><span>Price tier</span><select value={line.selectedPriceTier} onChange={(event) => { const next = POS_PRICE_TIERS.find((entry) => entry === event.target.value); if (next) updateTier(line.key, next); }} aria-label={`${line.item.name} price tier`}>
                             <option value="RETAIL" disabled={!latestItem?.retailPrice && !line.item.retailPrice}>Retail{latestItem?.retailPrice || line.item.retailPrice ? "" : " · not configured"}</option>
                             <option value="TECHNICIAN" disabled={!latestItem?.technicianPrice && !line.item.technicianPrice}>Technician{latestItem?.technicianPrice || line.item.technicianPrice ? "" : " · not configured"}</option>
                           </select></label>

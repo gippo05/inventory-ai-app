@@ -41,6 +41,9 @@ import {
   type CatalogStatusFilter,
 } from "./catalog-presentation";
 
+const CATALOG_KIND_FILTERS = ["ALL", "PRODUCT", "BUNDLE"] as const;
+const CATALOG_STATUS_FILTERS = ["ALL", "ACTIVE", "INACTIVE", "ARCHIVED"] as const;
+
 const catalogTableFeatures = tableFeatures({
   rowSortingFeature,
   sortedRowModel: createSortedRowModel(),
@@ -439,7 +442,7 @@ function CatalogResultsPanel({ query, setQuery, kindFilter, setKindFilter, statu
           <Input ref={searchRef} placeholder="Search product, bundle, or SKU…" />
           <kbd>/</kbd>
         </TextField>
-        <Tabs className="catalog-kind-tabs" selectedKey={kindFilter} onSelectionChange={(key) => setKindFilter(key as CatalogKindFilter)}>
+        <Tabs className="catalog-kind-tabs" selectedKey={kindFilter} onSelectionChange={(key) => { const next = CATALOG_KIND_FILTERS.find((entry) => entry === key); if (next) setKindFilter(next); }}>
           <TabList aria-label="Catalog item type">
             <Tab id="ALL">All</Tab>
             <Tab id="PRODUCT">Products</Tab>
@@ -449,7 +452,7 @@ function CatalogResultsPanel({ query, setQuery, kindFilter, setKindFilter, statu
         </Tabs>
         <label className="status-filter">
           <span>Status</span>
-          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as CatalogStatusFilter)}>
+          <select value={statusFilter} onChange={(event) => { const next = CATALOG_STATUS_FILTERS.find((entry) => entry === event.target.value); if (next) setStatusFilter(next); }}>
             <option value="ALL">All statuses</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="ARCHIVED">Archived</option>
           </select>
         </label>

@@ -265,7 +265,7 @@ export function normalizeFilterForView(input: {
     paymentTerms: input.paymentTerms ?? "ALL",
     fromDate: input.fromDate ? input.fromDate.toISOString().slice(0, 10) : "",
     toDate: input.toDate ? input.toDate.toISOString().slice(0, 10) : "",
-  } as OrdersFilterViewModel;
+  };
 }
 
 export function itemHasNegotiatedPrice(item: Pick<OrderItemViewModel, "selectedPriceTier">): boolean {

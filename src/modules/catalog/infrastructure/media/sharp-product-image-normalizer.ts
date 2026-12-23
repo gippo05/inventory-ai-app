@@ -9,7 +9,7 @@ import type {
   ProductImageValidationError,
   RawProductImage,
 } from "../../application/ports/product-image-normalizer";
-import type { Sha256Hex } from "../../application/ports/object-storage";
+import { createSha256Hex } from "../../application/ports/object-storage";
 import type { Result } from "../../../../shared/primitives/result";
 
 const DEFAULT_MAX_INPUT_BYTES = 10 * 1_024 * 1_024;
@@ -135,6 +135,11 @@ export class SharpProductImageNormalizer implements ProductImageNormalizer {
         .webp({ quality: this.webpQuality })
         .toBuffer({ resolveWithObject: true });
 
+      const digest = createSha256Hex(createHash("sha256").update(output.data).digest("hex"));
+      if (!digest.ok) {
+        return error({ code: "NORMALIZATION_FAILED" });
+      }
+
       return {
         ok: true,
         value: {
@@ -143,7 +148,7 @@ export class SharpProductImageNormalizer implements ProductImageNormalizer {
           width: output.info.width,
           height: output.info.height,
           byteLength: output.data.byteLength,
-          sha256: createHash("sha256").update(output.data).digest("hex") as Sha256Hex,
+          sha256: digest.value,
         },
       };
     } catch {

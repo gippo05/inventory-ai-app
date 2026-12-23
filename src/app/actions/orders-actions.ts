@@ -17,7 +17,7 @@ import {
   type CreateWholesaleOrderPayment,
   type RecordOrderPaymentCommand,
 } from "../../modules/sales";
-import { Money, V1_OPERATING_CURRENCY, type MoneySnapshot } from "../../shared/primitives/money";
+import { currencyCode, Money, V1_OPERATING_CURRENCY } from "../../shared/primitives/money";
 import { parseCatalogSelection } from "../server/catalog-selection";
 import { createRequestSupabaseClient } from "../server/supabase";
 import {
@@ -32,9 +32,9 @@ import type {
 } from "../presentation/orders/orders-view-model";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-const PAYMENT_METHODS = new Set(["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"]);
-const PAYMENT_TERMS = new Set(["PAY_NOW", "COD", "CREDIT_AR"]);
-const TARGET_TYPES = new Set(["PRODUCT", "BUNDLE"]);
+const PAYMENT_METHODS = ["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"] as const;
+const PAYMENT_TERMS = ["PAY_NOW", "COD", "CREDIT_AR"] as const;
+const TARGET_TYPES = ["PRODUCT", "BUNDLE"] as const;
 
 class OrdersInputError extends Error {
   constructor(readonly code: string = "INVALID_STATE") {
@@ -77,7 +77,7 @@ function money(value: unknown): Money {
   const currency = text(candidate.currency);
   if (!/^-?\d+$/u.test(minorUnits) || currency !== V1_OPERATING_CURRENCY) throw new OrdersInputError("INVALID_CURRENCY");
   try {
-    return Money.fromSnapshot({ minorUnits, currency: currency as MoneySnapshot["currency"] });
+    return Money.fromSnapshot({ minorUnits, currency: currencyCode(currency) });
   } catch {
     throw new OrdersInputError("INVALID_CURRENCY");
   }
@@ -107,10 +107,11 @@ function parseWholesaleCommand(payload: unknown): CreateWholesaleOrderCommand {
   const idempotencyKey = text(candidate.idempotencyKey);
   const paymentTerms = text(candidate.paymentTerms);
   if (!idempotencyKey || idempotencyKey.length > 200) throw new OrdersInputError();
-  if (!PAYMENT_TERMS.has(paymentTerms)) throw new OrdersInputError("INVALID_PAYMENT_TERMS");
+  const parsedPaymentTerms = PAYMENT_TERMS.find((entry) => entry === paymentTerms);
+  if (!parsedPaymentTerms) throw new OrdersInputError("INVALID_PAYMENT_TERMS");
   const lines = parseWholesaleLines(candidate);
   const payments = parseWholesalePayments(candidate);
-  return { idempotencyKey, paymentTerms: paymentTerms as CreateWholesaleOrderCommand["paymentTerms"], lines, payments };
+  return { idempotencyKey, paymentTerms: parsedPaymentTerms, lines, payments };
 }
 
 function parseWholesaleLines(candidate: JsonRecord): CreateWholesaleOrderCommand["lines"] {
@@ -121,16 +122,17 @@ function parseWholesaleLines(candidate: JsonRecord): CreateWholesaleOrderCommand
   return rawLines.map((value) => {
     const line = record(value);
     const rawTargetType = text(line.targetType);
-    if (!TARGET_TYPES.has(rawTargetType)) throw new OrdersInputError("TARGET_NOT_FOUND");
+    const parsedTargetType = TARGET_TYPES.find((entry) => entry === rawTargetType);
+    if (!parsedTargetType) throw new OrdersInputError("TARGET_NOT_FOUND");
     const id = targetId(line.targetId);
     const rawDiscount = line.manualDiscountPerUnit;
     return {
-      targetType: rawTargetType,
-      targetId: rawTargetType === "PRODUCT" ? asProductId(id) : asBundleId(id),
+      targetType: parsedTargetType,
+      targetId: parsedTargetType === "PRODUCT" ? asProductId(id) : asBundleId(id),
       quantity: positiveQuantity(line.quantity),
       negotiatedBaseUnitPrice: money(line.negotiatedBaseUnitPrice),
       manualDiscountPerUnit: rawDiscount === null || rawDiscount === undefined ? null : money(rawDiscount),
-    } as CreateWholesaleOrderCommand["lines"][number];
+    };
   });
 }
 
@@ -140,15 +142,16 @@ function parseWholesalePayments(candidate: JsonRecord): readonly CreateWholesale
   return rawPayments.map((value) => {
     const payment = record(value);
     const method = text(payment.method);
-    if (!PAYMENT_METHODS.has(method)) throw new OrdersInputError("INVALID_PAYMENT_METHOD");
+    const parsedMethod = PAYMENT_METHODS.find((entry) => entry === method);
+    if (!parsedMethod) throw new OrdersInputError("INVALID_PAYMENT_METHOD");
     const rawReference = payment.externalReference;
     const externalReference = rawReference === null || rawReference === undefined ? null : text(rawReference);
     if (externalReference !== null && externalReference.length > 200) throw new OrdersInputError();
     return {
-      method,
+      method: parsedMethod,
       amount: money(payment.amount),
       externalReference: externalReference || null,
-    } as CreateWholesaleOrderPayment;
+    };
   });
 }
 
@@ -173,12 +176,13 @@ function parsePaymentPayload(payload: unknown): RecordOrderPaymentCommand {
   const rawReference = candidate.externalReference;
   const externalReference = rawReference === null || rawReference === undefined ? null : text(rawReference);
   if (!UUID_PATTERN.test(orderId) || !idempotencyKey || idempotencyKey.length > 200) throw new OrdersInputError();
-  if (!PAYMENT_METHODS.has(method)) throw new OrdersInputError("INVALID_PAYMENT_METHOD");
+  const parsedMethod = PAYMENT_METHODS.find((entry) => entry === method);
+  if (!parsedMethod) throw new OrdersInputError("INVALID_PAYMENT_METHOD");
   if (externalReference !== null && externalReference.length > 200) throw new OrdersInputError();
   return {
     orderId: asOrderId(orderId),
     idempotencyKey,
-    method: method as RecordOrderPaymentCommand["method"],
+    method: parsedMethod,
     amount: money(candidate.amount),
     externalReference: externalReference || null,
   };

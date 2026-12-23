@@ -8,12 +8,6 @@ import {
 import type { CatalogRequestSelection } from "../../modules/catalog";
 import { asOrderId } from "../../modules/sales";
 import { Capability, hasCapability, type RequestBoundSupabaseClient } from "../../modules/organization";
-import type {
-  OrderChannel,
-  OrderFulfillmentStatus,
-  OrderPaymentStatus,
-  OrderPaymentTerms,
-} from "../presentation/orders/orders-view-model";
 import {
   createOrderDetailViewModel,
   createOrdersWorkspaceViewModel,
@@ -46,9 +40,11 @@ function first(value: QueryValue): string {
   return (typeof value === "string" ? value : value?.[0] ?? "").trim();
 }
 
-function enumValue<T extends string>(value: string, allowed: readonly T[]): T | undefined | null {
-  if (!value || value === "ALL") return undefined;
-  return allowed.find((entry) => entry === value) ?? null;
+function enumValue<T extends string>(value: string, allowed: readonly T[]) {
+  if (!value || value === "ALL") return { valid: true, value: undefined };
+  const found = allowed.find((entry) => entry === value);
+  if (!found) return { valid: false, value: undefined };
+  return { valid: true, value: found };
 }
 
 function dateValue(value: string, endOfDay = false): Date | undefined | null {
@@ -73,7 +69,7 @@ export function parseOrdersQuery(values: OrdersQueryParams): ParsedOrdersQuery {
   const fulfillmentStatus = enumValue(first(values.fulfillmentStatus), ["RESERVED", "FULFILLED", "CANCELLED"] as const);
   const paymentStatus = enumValue(first(values.paymentStatus), ["UNPAID", "PARTIALLY_PAID", "PAID"] as const);
   const paymentTerms = enumValue(first(values.paymentTerms), ["PAY_NOW", "COD", "CREDIT_AR"] as const);
-  if ([channel, fulfillmentStatus, paymentStatus, paymentTerms].includes(null)) return { ok: false };
+  if (![channel, fulfillmentStatus, paymentStatus, paymentTerms].every((entry) => entry.valid)) return { ok: false };
   const fromDate = dateValue(first(values.fromDate));
   const toDate = dateValue(first(values.toDate), true);
   const page = pageValue(first(values.page));
@@ -86,20 +82,20 @@ export function parseOrdersQuery(values: OrdersQueryParams): ParsedOrdersQuery {
       pageSize: DEFAULT_ORDER_PAGE_SIZE,
       filters: {
         search: search || undefined,
-        channel: channel as OrderChannel | undefined,
-        fulfillmentStatus: fulfillmentStatus as OrderFulfillmentStatus | undefined,
-        paymentStatus: paymentStatus as OrderPaymentStatus | undefined,
-        paymentTerms: paymentTerms as OrderPaymentTerms | undefined,
+        channel: channel.value,
+        fulfillmentStatus: fulfillmentStatus.value,
+        paymentStatus: paymentStatus.value,
+        paymentTerms: paymentTerms.value,
         fromDate: fromDate ?? undefined,
         toDate: toDate ?? undefined,
       },
     },
     filters: {
       search,
-      channel: channel ?? "ALL",
-      fulfillmentStatus: fulfillmentStatus ?? "ALL",
-      paymentStatus: paymentStatus ?? "ALL",
-      paymentTerms: paymentTerms ?? "ALL",
+      channel: channel.value ?? "ALL",
+      fulfillmentStatus: fulfillmentStatus.value ?? "ALL",
+      paymentStatus: paymentStatus.value ?? "ALL",
+      paymentTerms: paymentTerms.value ?? "ALL",
       fromDate: first(values.fromDate),
       toDate: first(values.toDate),
     },
