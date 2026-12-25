@@ -455,12 +455,13 @@ describe("Organization Drizzle repository and actor-scoped bootstrap", () => {
     ).rejects.toThrow(/row-level security/iu);
 
     const useCase = new BootstrapBusiness({ getActorId: () => Promise.resolve(actorA) }, manager, repositoryFactory);
-    const result = await useCase.execute({
+    const forgedCommand = {
       businessName: "Forged command actor",
       locationName: "Main",
       actorId: actorB,
       role: "CASHIER",
-    } as never);
+    };
+    const result = await useCase.execute(forgedCommand);
     createdBusinesses.push(result.businessId);
     const created = await database().sql`select created_by from public.businesses where id = ${result.businessId}::uuid`;
     expect(created).toEqual([{ created_by: actorA }]);

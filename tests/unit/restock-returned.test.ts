@@ -30,7 +30,7 @@ function setup() {
     query(statement, parameters) {
       statements.push(statement);
       if (statement.includes("current_setting")) return Promise.resolve([{ value: marker }]);
-      if (statement.includes("set_config")) marker = parameters?.[1] as string;
+      if (statement.includes("set_config")) marker = String(parameters?.[1] ?? "");
       return Promise.resolve([]);
     },
     async withOperationScope(operation, work) {

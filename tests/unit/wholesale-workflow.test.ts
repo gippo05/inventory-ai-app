@@ -35,9 +35,9 @@ import type { Clock } from "../../src/shared/primitives/clock";
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
 import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
 import { Money } from "../../src/shared/primitives/money";
-import type { TransactionContext, TransactionManager, TransactionOperation } from "../../src/shared/primitives/transaction";
+import type { TransactionContext, TransactionManager, TransactionOperation, TransactionQuery } from "../../src/shared/primitives/transaction";
 import { asBundleId, asProductId } from "../../src/modules/catalog";
-import { asOrderId, type OrderId } from "../../src/modules/sales";
+import { asOrderId, asPaymentId, type OrderId } from "../../src/modules/sales";
 import type { Order, PaymentRecord } from "../../src/modules/sales";
 
 const actorId = asActorId("11111111-1111-1111-1111-111111111111");
@@ -56,7 +56,7 @@ class FakeTransaction implements TransactionContext {
   salesMarker = "";
   inventoryMarker = "";
 
-  query(statement: string, parameters: readonly unknown[] = []): Promise<readonly Record<string, unknown>[]> {
+  query: TransactionQuery["query"] = (statement, parameters = []) => {
     if (statement.includes("current_setting")) {
       return Promise.resolve([{ value: parameters[0] === "request.inventory_internal_operation" ? this.inventoryMarker : this.salesMarker }]);
     }
@@ -67,7 +67,7 @@ class FakeTransaction implements TransactionContext {
       if (setting === "request.sales_internal_operation") this.salesMarker = String(value ?? "");
     }
     return Promise.resolve([]);
-  }
+  };
 
   withOperationScope<T>(_operation: TransactionOperation, work: (scopedContext: TransactionContext) => Promise<T>): Promise<T> {
     return work(this);
@@ -108,12 +108,12 @@ class FakeSalesRepository implements SalesRepository {
     return Promise.resolve({ kind: "CLAIMED", recordId: "66666666-6666-6666-6666-666666666666" });
   }
 
-  completeIdempotency(_recordId: string, outcome: unknown): Promise<void> {
+  completeIdempotency: SalesRepository["completeIdempotency"] = (_recordId, outcome) => {
     if (!this.pending) return Promise.reject(new SalesRepositoryError("INVALID_STATE"));
     this.committed.set(this.pending.key, { fingerprint: this.pending.fingerprint, outcome });
     this.pending = null;
     return Promise.resolve();
-  }
+  };
 
   createOrder(input: SalesOrderInsert): Promise<void> { this.orders.push(input); return Promise.resolve(); }
   createOrderItems(input: readonly SalesOrderItemInsert[]): Promise<void> { this.items.push(...input); return Promise.resolve(); }
@@ -275,7 +275,7 @@ function seedOrder(sales: FakeSalesRepository, status: "RESERVED" | "FULFILLED" 
   });
   if (paymentAmount !== null) {
     sales.payments.push({
-      id: "88888888-8888-4888-8888-888888888888" as never,
+      id: asPaymentId("88888888-8888-4888-8888-888888888888"),
       orderId,
       businessId,
       method: "GCASH",
@@ -349,10 +349,10 @@ describe("CreateWholesaleOrder", () => {
     const cashierInventory = new FakeWholesaleInventoryWriter();
     await expect(salesService("CASHIER", cashierSales, cashierInventory).create.execute(createCommand())).rejects.toBeInstanceOf(CreateWholesaleOrderError);
     await expect(salesService("OWNER", new FakeSalesRepository(), new FakeWholesaleInventoryWriter()).create.execute(
-      createCommand({ paymentTerms: "NOT_A_TERM" as never }),
+      createCommand({ paymentTerms: JSON.parse('"NOT_A_TERM"') }),
     )).rejects.toMatchObject({ code: "INVALID_PAYMENT_TERMS" });
     await expect(salesService("OWNER", new FakeSalesRepository(), new FakeWholesaleInventoryWriter()).create.execute(
-      createCommand({ payments: [{ method: "COD" as never, amount: php(1), externalReference: null }] }),
+      createCommand({ payments: [{ method: JSON.parse('"COD"'), amount: php(1), externalReference: null }] }),
     )).rejects.toMatchObject({ code: "INVALID_PAYMENT_METHOD" });
   });
 

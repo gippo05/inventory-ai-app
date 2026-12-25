@@ -20,8 +20,8 @@ import {
   ReserveBundleStock,
   InventoryQueryService,
 } from "../../src/modules/inventory";
-import { DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
-import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
+import { DrizzleCatalogRepositoryFactory, asBundleId, asProductId } from "../../src/modules/catalog";
+import { asActorId, asBusinessId, asLocationId, asMembershipId, type ActorId } from "../../src/shared/primitives/identifiers";
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
 import type { TransactionManager } from "../../src/shared/primitives/transaction";
 import {
@@ -49,9 +49,9 @@ describe("ReceiveStock PostgreSQL transaction", () => {
   const cashierActor = asActorId(randomUUID());
   const businessId = asBusinessId(randomUUID());
   const locationId = asLocationId(randomUUID());
-  const productId = randomUUID();
-  const componentProductId = randomUUID();
-  const bundleId = randomUUID();
+  const productId = asProductId(randomUUID());
+  const componentProductId = asProductId(randomUUID());
+  const bundleId = asBundleId(randomUUID());
   let managerMembershipId = "";
 
   function database(): DatabaseConnection {
@@ -65,14 +65,16 @@ describe("ReceiveStock PostgreSQL transaction", () => {
   }
 
   async function asFixtureActor<T>(actorId: string, work: (client: QueryClient) => Promise<T>): Promise<T> {
-    return await database().sql.begin(async (client) => {
+    let result!: T;
+    await database().sql.begin(async (client) => {
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
-      return work(client);
-    }) as Promise<T>;
+      result = await work(client);
+    });
+    return result;
   }
 
   async function observeRolledBackTransaction<T>(
-    actorId: typeof managerActor,
+    actorId: ActorId,
     context: ExecutionContext,
     work: (
       client: QueryClient,
@@ -131,7 +133,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     return {
       businessId,
       locationId,
-      productId: productId as never,
+      productId,
       quantity,
       idempotencyKey,
     };
@@ -141,7 +143,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     return {
       businessId,
       locationId,
-      productId: productId as never,
+      productId,
       quantityDelta,
       idempotencyKey,
     };
@@ -151,7 +153,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     return {
       businessId,
       locationId,
-      productId: productId as never,
+      productId,
       quantity,
       sourceNamespace: "provider-x",
       sourceReference: "source-1",
@@ -172,7 +174,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     return {
       businessId,
       locationId,
-      bundleId: bundleId as never,
+      bundleId,
       quantity,
       sourceNamespace: "provider-x",
       sourceReference: "bundle-source-1",
@@ -359,7 +361,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     })).resolves.toBe(true);
 
     const cashierContext = { ...managerContext(), actorId: cashierActor, role: "CASHIER" as const };
-    await expect(observeRolledBackTransaction(cashierActor as never, cashierContext, (_client, service) =>
+    await expect(observeRolledBackTransaction(cashierActor, cashierContext, (_client, service) =>
       service.execute(command("cashier-denied")))).rejects.toEqual(new ReceiveStockError("NOT_AUTHORIZED"));
   });
 
@@ -577,7 +579,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
       await service.execute(command("bundle-seed-one", BigInt(10)));
       await service.execute({
         ...command("bundle-seed-two", BigInt(10)),
-        productId: componentProductId as never,
+        productId: componentProductId,
       });
       const first = await reserveBundleStock.execute(reserveBundleCommand("bundle-reserve"));
       expect(await reserveBundleStock.execute(reserveBundleCommand("bundle-reserve"))).toEqual(first);
@@ -673,7 +675,7 @@ describe("ReceiveStock PostgreSQL transaction", () => {
     `;
     try {
       const cashierContext = { ...managerContext(), actorId: cashierActor, role: "CASHIER" as const };
-      const cashierSnapshot = await observeRolledBackTransaction(cashierActor as never, cashierContext, (
+      const cashierSnapshot = await observeRolledBackTransaction(cashierActor, cashierContext, (
         _client,
         _service,
         _adjustStock,

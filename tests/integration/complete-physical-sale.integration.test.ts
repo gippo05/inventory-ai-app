@@ -9,6 +9,9 @@ import {
 import {
   DrizzleCatalogRepositoryFactory,
   TransactionBoundCatalogCommerceReaderFactory,
+  asBundleId,
+  asProductId,
+  type ProductId,
 } from "../../src/modules/catalog";
 import {
   DrizzleInventoryRepositoryFactory,
@@ -36,13 +39,13 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
   const cashierActor = asActorId(randomUUID());
   const businessId = asBusinessId(randomUUID());
   const locationId = asLocationId(randomUUID());
-  const productA = randomUUID();
-  const productB = randomUUID();
-  const bundleId = productB;
+  const productA = asProductId(randomUUID());
+  const productB = asProductId(randomUUID());
+  const bundleId = asBundleId(productB);
   const tenantBId = randomUUID();
   const tenantBLocationId = randomUUID();
-  const tenantBProductId = randomUUID();
-  const tenantBBundleId = randomUUID();
+  const tenantBProductId = asProductId(randomUUID());
+  const tenantBBundleId = asBundleId(randomUUID());
 
   function database(): DatabaseConnection {
     if (!admin) throw new Error("Admin database is not initialized");
@@ -80,7 +83,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
       idempotencyKey: randomUUID(),
       lines: [{
         targetType: "PRODUCT",
-        targetId: productA as never,
+        targetId: productA,
         quantity: BigInt(2),
         selectedPriceTier: "RETAIL",
         expectedBaseUnitPrice: php(1000),
@@ -91,7 +94,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
     };
   }
 
-  async function receive(productId: string, quantity: number): Promise<void> {
+  async function receive(productId: ProductId, quantity: number): Promise<void> {
     const service = new ReceiveStock(
       { getExecutionContext: () => Promise.resolve(context("MANAGER")) },
       new DrizzleTransactionManager(runtimeDatabase()),
@@ -101,7 +104,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
     await service.execute({
       businessId,
       locationId,
-      productId: productId as never,
+      productId,
       quantity: BigInt(quantity),
       idempotencyKey: `seed-${productId}-${randomUUID()}`,
     });
@@ -249,7 +252,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
     const result = await completePhysicalSale("CASHIER").execute(saleCommand({
       idempotencyKey: "technician-split",
       lines: [{
-        targetType: "PRODUCT", targetId: productA as never, quantity: BigInt(2), selectedPriceTier: "TECHNICIAN", expectedBaseUnitPrice: php(800), manualDiscountPerUnit: php(0),
+        targetType: "PRODUCT", targetId: productA, quantity: BigInt(2), selectedPriceTier: "TECHNICIAN", expectedBaseUnitPrice: php(800), manualDiscountPerUnit: php(0),
       }],
       payments: [
         { method: "GCASH", amount: php(1000), externalReference: "gcash-ref" },
@@ -273,7 +276,7 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
     await Promise.all([receive(productA, 4), receive(productB, 8)]);
     const result = await completePhysicalSale("CASHIER").execute(saleCommand({
       idempotencyKey: "bundle-sale",
-      lines: [{ targetType: "BUNDLE", targetId: bundleId as never, quantity: BigInt(2), selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(1800), manualDiscountPerUnit: php(0) }],
+      lines: [{ targetType: "BUNDLE", targetId: bundleId, quantity: BigInt(2), selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(1800), manualDiscountPerUnit: php(0) }],
       payments: [{ method: "CARD", amount: php(3600), externalReference: "terminal-ref" }],
     }));
     expect(result.items).toHaveLength(1);
@@ -297,8 +300,8 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
     const result = await completePhysicalSale("CASHIER").execute(saleCommand({
       idempotencyKey: "same-uuid-product-bundle",
       lines: [
-        { targetType: "PRODUCT", targetId: productB as never, quantity: BigInt(1), selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(500), manualDiscountPerUnit: php(0) },
-        { targetType: "BUNDLE", targetId: bundleId as never, quantity: BigInt(1), selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(1800), manualDiscountPerUnit: php(0) },
+        { targetType: "PRODUCT", targetId: productB, quantity: BigInt(1), selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(500), manualDiscountPerUnit: php(0) },
+        { targetType: "BUNDLE", targetId: bundleId, quantity: BigInt(1), selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(1800), manualDiscountPerUnit: php(0) },
       ],
       payments: [{ method: "CARD", amount: php(2300), externalReference: "same-uuid-ref" }],
     }));
@@ -408,8 +411,8 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
   it("keeps reverse-order multi-Product full-sale concurrency deadlock-safe", async () => {
     await resetTenant();
     await Promise.all([receive(productA, 1), receive(productB, 1)]);
-    const lineA = { targetType: "PRODUCT" as const, targetId: productA as never, quantity: BigInt(1), selectedPriceTier: "RETAIL" as const, expectedBaseUnitPrice: php(1000), manualDiscountPerUnit: php(0) };
-    const lineB = { targetType: "PRODUCT" as const, targetId: productB as never, quantity: BigInt(1), selectedPriceTier: "RETAIL" as const, expectedBaseUnitPrice: php(500), manualDiscountPerUnit: php(0) };
+    const lineA = { targetType: "PRODUCT" as const, targetId: productA, quantity: BigInt(1), selectedPriceTier: "RETAIL" as const, expectedBaseUnitPrice: php(1000), manualDiscountPerUnit: php(0) };
+    const lineB = { targetType: "PRODUCT" as const, targetId: productB, quantity: BigInt(1), selectedPriceTier: "RETAIL" as const, expectedBaseUnitPrice: php(500), manualDiscountPerUnit: php(0) };
     const outcomes = await Promise.allSettled([
       completePhysicalSale("CASHIER").execute(saleCommand({ idempotencyKey: "reverse-order-a", lines: [lineA, lineB], payments: [{ method: "CASH", amount: php(1500), externalReference: null }] })),
       completePhysicalSale("CASHIER").execute(saleCommand({ idempotencyKey: "reverse-order-b", lines: [lineB, lineA], payments: [{ method: "CASH", amount: php(1500), externalReference: null }] })),
@@ -469,12 +472,12 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
     try {
       await expect(completePhysicalSale("MANAGER").execute(saleCommand({
         idempotencyKey: "cross-tenant-product",
-        lines: [{ targetType: "PRODUCT", targetId: tenantBProductId as never, quantity: BigInt(1), selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(700), manualDiscountPerUnit: php(0) }],
+        lines: [{ targetType: "PRODUCT", targetId: tenantBProductId, quantity: BigInt(1), selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(700), manualDiscountPerUnit: php(0) }],
         payments: [{ method: "CASH", amount: php(700), externalReference: null }],
       }))).rejects.toMatchObject({ code: "TARGET_NOT_FOUND" });
       await expect(completePhysicalSale("MANAGER").execute(saleCommand({
         idempotencyKey: "cross-tenant-bundle",
-        lines: [{ targetType: "BUNDLE", targetId: tenantBBundleId as never, quantity: BigInt(1), selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(1200), manualDiscountPerUnit: php(0) }],
+        lines: [{ targetType: "BUNDLE", targetId: tenantBBundleId, quantity: BigInt(1), selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(1200), manualDiscountPerUnit: php(0) }],
         payments: [{ method: "CASH", amount: php(1200), externalReference: null }],
       }))).rejects.toMatchObject({ code: "TARGET_NOT_FOUND" });
 
@@ -625,6 +628,6 @@ describe("CompletePhysicalSale PostgreSQL integration", () => {
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [cashierActor]);
       return client.unsafe("select current_setting('request.inventory_internal_operation', true) as value");
     });
-    expect(marker[0]?.value ?? "").not.toBe("inventory.fulfill-available");
+    expect(marker[0]?.value).not.toBe("inventory.fulfill-available");
   });
 });

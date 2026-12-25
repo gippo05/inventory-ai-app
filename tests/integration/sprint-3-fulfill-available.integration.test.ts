@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
+import { asProductId, DrizzleCatalogRepositoryFactory, type ProductId } from "../../src/modules/catalog";
 import {
   AdjustStock, DrizzleInventoryRepositoryFactory, ReceiveStock, ReserveStock,
   TransactionBoundInventoryCommerceWriterFactory,
@@ -12,9 +12,14 @@ import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src
 import { createDatabaseConnection, createVerifiedRuntimeDatabaseConnection, type DatabaseConnection } from "../../src/shared/infrastructure/database/client";
 import { DrizzleTransactionManager } from "../../src/shared/infrastructure/database/transaction-manager";
 
-function demand(productId: string, quantity: number | string): ProductDemand {
-  return { productId: productId as never, quantity: BigInt(quantity) };
+function demand(productId: ProductId, quantity: number | string): ProductDemand {
+  return { productId, quantity: BigInt(quantity) };
 }
+
+const invalidExecutionRole = (): ExecutionContext["role"] => {
+  // SAFETY: Deliberate forged role literal to verify runtime authorization rejects unknown roles.
+  return "INVALID" as ExecutionContext["role"];
+};
 
 describe("Sprint 3B transaction-bound immediate fulfillment", () => {
   let admin: DatabaseConnection | undefined;
@@ -25,10 +30,10 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
   const cashierActor = asActorId(randomUUID());
   const businessId = asBusinessId(randomUUID());
   const locationId = asLocationId(randomUUID());
-  const productA = randomUUID();
-  const productB = randomUUID();
-  const productC = randomUUID();
-  const productD = randomUUID();
+  const productA = asProductId(randomUUID());
+  const productB = asProductId(randomUUID());
+  const productC = asProductId(randomUUID());
+  const productD = asProductId(randomUUID());
   let managerMembershipId = "";
   let cashierMembershipId = "";
 
@@ -111,11 +116,11 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
     await database().sql`delete from public.inventory_positions where business_id = ${businessId}::uuid`;
   }
 
-  async function seedStock(productId: string, quantity: number): Promise<void> {
+  async function seedStock(productId: ProductId, quantity: number): Promise<void> {
     await receiveService().execute({
       businessId,
       locationId,
-      productId: productId as never,
+      productId,
       quantity: BigInt(quantity),
       idempotencyKey: `seed-${productId}-${quantity}-${randomUUID()}`,
     });
@@ -228,7 +233,7 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
     await cleanInventory();
     await seedStock(productA, 10);
     await reserveService().execute({
-      businessId, locationId, productId: productA as never,
+      businessId, locationId, productId: productA,
       quantity: BigInt(8),
       sourceNamespace: "sprint-3-test",
       sourceReference: "reserved-protection", sourceLineReference: null,
@@ -253,7 +258,7 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
     await seedStock(productA, 1);
     const outcomes = await Promise.allSettled([
       reserveService().execute({
-        businessId, locationId, productId: productA as never, quantity: BigInt(1),
+        businessId, locationId, productId: productA, quantity: BigInt(1),
         sourceNamespace: "sprint-3-test", sourceReference: "reserve-race", sourceLineReference: null,
         idempotencyKey: "reserve-race",
       }),
@@ -264,15 +269,17 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
       select on_hand_quantity, reserved_quantity, on_hand_quantity - reserved_quantity as available
       from public.inventory_positions where business_id = ${businessId}::uuid and product_id = ${productA}::uuid
     `;
-    expect(BigInt(state[0]?.reserved_quantity ?? "-1")).toBeLessThanOrEqual(BigInt(state[0]?.on_hand_quantity ?? "-1"));
-    expect(BigInt(state[0]?.available ?? "-1")).toBeGreaterThanOrEqual(BigInt(0));
+    expect(state).toHaveLength(1);
+    const position = state[0]!;
+    expect(BigInt(String(position.reserved_quantity))).toBeLessThanOrEqual(BigInt(String(position.on_hand_quantity)));
+    expect(BigInt(String(position.available))).toBeGreaterThanOrEqual(BigInt(0));
   });
 
   it("keeps invariants valid when AdjustLoss competes with fulfillment", async () => {
     await cleanInventory();
     await seedStock(productA, 1);
     const outcomes = await Promise.allSettled([
-      adjustService().execute({ businessId, locationId, productId: productA as never, quantityDelta: BigInt(-1), idempotencyKey: "loss-race" }),
+      adjustService().execute({ businessId, locationId, productId: productA, quantityDelta: BigInt(-1), idempotencyKey: "loss-race" }),
       fulfill(context(), [demand(productA, 1)], "loss-race-fulfill"),
     ]);
     expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
@@ -280,8 +287,10 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
       select on_hand_quantity, reserved_quantity, on_hand_quantity - reserved_quantity as available
       from public.inventory_positions where business_id = ${businessId}::uuid and product_id = ${productA}::uuid
     `;
-    expect(BigInt(state[0]?.reserved_quantity ?? "-1")).toBeLessThanOrEqual(BigInt(state[0]?.on_hand_quantity ?? "-1"));
-    expect(BigInt(state[0]?.available ?? "-1")).toBeGreaterThanOrEqual(BigInt(0));
+    expect(state).toHaveLength(1);
+    const position = state[0]!;
+    expect(BigInt(String(position.reserved_quantity))).toBeLessThanOrEqual(BigInt(String(position.on_hand_quantity)));
+    expect(BigInt(String(position.available))).toBeGreaterThanOrEqual(BigInt(0));
   });
 
   it("fulfills multiple Product demands atomically when one demand is insufficient", async () => {
@@ -294,8 +303,11 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
       from public.inventory_positions where business_id = ${businessId}::uuid
       order by product_id
     `;
-    expect(state).toHaveLength(3);
-    expect(state.every((row) => row.on_hand_quantity === "5" && row.reserved_quantity === "0")).toBe(true);
+    expect(state).toEqual([
+      { product_id: productA, on_hand_quantity: "5", reserved_quantity: "0" },
+      { product_id: productB, on_hand_quantity: "5", reserved_quantity: "0" },
+      { product_id: productC, on_hand_quantity: "5", reserved_quantity: "0" },
+    ].toSorted((left, right) => left.product_id.localeCompare(right.product_id)));
     const movements = await database().sql`
       select count(*)::int as count from public.stock_movements
       where business_id = ${businessId}::uuid and movement_type::text = 'SALE_FULFILLMENT'
@@ -349,7 +361,7 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
     await cleanInventory();
     await seedStock(productA, 1);
     await seedStock(productB, 1);
-    await expect(fulfill({ ...context("MANAGER"), role: "INVALID" as never }, [demand(productA, 1)], "invalid-role"))
+    await expect(fulfill({ ...context("MANAGER"), role: invalidExecutionRole() }, [demand(productA, 1)], "invalid-role"))
       .rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
     await expect(fulfill(context("CASHIER"), [demand(productA, 1)], "cashier-fulfillment"))
       .resolves.toHaveLength(1);
@@ -370,7 +382,8 @@ describe("Sprint 3B transaction-bound immediate fulfillment", () => {
         "select current_setting($1, true) as value",
         ["request.inventory_internal_operation"],
       );
-      expect(marker[0]?.value ?? "").not.toBe(FULFILL_AVAILABLE_OPERATION_MARKER);
+      expect(marker).toHaveLength(1);
+      expect(marker[0]?.value).not.toBe(FULFILL_AVAILABLE_OPERATION_MARKER);
 
       const protectedUpdate = await transaction.query(
         `update public.inventory_positions

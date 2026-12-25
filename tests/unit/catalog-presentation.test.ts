@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
 
 import type { BundleView, ProductView } from "../../src/modules/catalog";
-import { asBundleId, asProductId, asProductImageId } from "../../src/modules/catalog";
+import { asBundleId, asProductId, asProductImageId, createObjectKey, createSha256Hex } from "../../src/modules/catalog";
 import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
 import { Money } from "../../src/shared/primitives/money";
 import { createCatalogErrorViewModel, createCatalogWorkspaceViewModel, formatCatalogMoney } from "../../src/app/presentation/catalog/catalog-view-model-adapter";
 import { catalogActionsForRole, filterCatalogItems } from "../../src/app/presentation/catalog/catalog-presentation";
 
 const businessId = asBusinessId("00000000-0000-4000-8000-000000000001");
+const objectKeyResult = createObjectKey("business/x/products/y/images/z.webp");
+if (!objectKeyResult.ok) throw new Error("Expected valid fixture object key");
+const fixtureObjectKey = objectKeyResult.value;
+const sha256Result = createSha256Hex("a".repeat(64));
+if (!sha256Result.ok) throw new Error("Expected valid fixture sha256");
+const fixtureSha256 = sha256Result.value;
 const context = {
   actorId: asActorId("00000000-0000-4000-8000-000000000002"),
   businessId,
@@ -30,12 +36,12 @@ function product(status: "ACTIVE" | "INACTIVE", archivedAt: Date | null = null):
     archivedAt,
     images: [{
       id: asProductImageId("00000000-0000-4000-8000-000000000011"),
-      objectKey: "business/x/products/y/images/z.webp" as never,
+      objectKey: fixtureObjectKey,
       contentType: "image/webp",
       byteLength: BigInt(42),
       width: 100,
       height: 100,
-      sha256: "a".repeat(64) as never,
+      sha256: fixtureSha256,
       sortOrder: 0,
       isPrimary: true,
       createdAt: new Date("2026-08-20T00:00:00Z"),

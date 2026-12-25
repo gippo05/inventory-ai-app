@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  asInventoryPositionId,
+  asStockMovementId,
   InventoryRepositoryError,
   ReceiveStock,
   ReceiveStockError,
@@ -23,8 +25,8 @@ const businessId = asBusinessId("00000000-0000-4000-8000-000000000002");
 const locationId = asLocationId("00000000-0000-4000-8000-000000000003");
 const membershipId = asMembershipId("00000000-0000-4000-8000-000000000004");
 const productId = asProductId("00000000-0000-4000-8000-000000000005");
-const positionId = "00000000-0000-4000-8000-000000000006" as never;
-const movementId = "00000000-0000-4000-8000-000000000007" as never;
+const positionId = asInventoryPositionId("00000000-0000-4000-8000-000000000006");
+const movementId = asStockMovementId("00000000-0000-4000-8000-000000000007");
 
 const context: ExecutionContext = {
   actorId,
@@ -132,10 +134,17 @@ class FakeTransactions implements TransactionManager {
   }
 }
 
+const unusedCatalogMethod = (): Promise<never> => Promise.reject(new Error("Unused CatalogRepository method"));
+
 function repositories(inventory: FakeInventoryRepository) {
   const catalog: CatalogRepository = {
+    createProduct: unusedCatalogMethod, lockProduct: unusedCatalogMethod, lockProductForCommerce: unusedCatalogMethod,
+    updateProduct: unusedCatalogMethod, archiveProduct: unusedCatalogMethod, createBundle: unusedCatalogMethod,
+    lockBundle: unusedCatalogMethod, lockBundleForCommerce: unusedCatalogMethod, updateBundle: unusedCatalogMethod,
+    archiveBundle: unusedCatalogMethod, replaceBundleComponents: unusedCatalogMethod, listProducts: unusedCatalogMethod,
+    listBundles: unusedCatalogMethod, listPriceHistory: unusedCatalogMethod, getBundle: unusedCatalogMethod,
     getProduct: () => Promise.resolve(product),
-  } as never;
+  };
   return {
     inventory: { forTransaction: () => inventory },
     catalog: { forTransaction: () => catalog },

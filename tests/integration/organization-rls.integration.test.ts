@@ -6,6 +6,14 @@ import { createDatabaseConnection, type DatabaseConnection } from "../../src/sha
 
 type QueryClient = TransactionSql;
 
+interface IdRow {
+  readonly id: string;
+}
+
+function readReturnedId(rows: readonly IdRow[]): string {
+  return String(rows[0]?.id ?? "");
+}
+
 describe("organization tenant isolation and RLS", () => {
   let connection: DatabaseConnection | undefined;
   const actorA = randomUUID();
@@ -27,19 +35,23 @@ describe("organization tenant isolation and RLS", () => {
 
   async function asAuthenticated<T>(actorId: string, work: (client: QueryClient) => Promise<T>): Promise<T> {
     if (!connection) throw new Error("Database connection is not initialized");
-    return await connection.sql.begin(async (client) => {
+    let result!: T;
+    await connection.sql.begin(async (client) => {
       await client.unsafe("set local role authenticated");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
-      return work(client);
-    }) as Promise<T>;
+      result = await work(client);
+    });
+    return result;
   }
 
   async function asFixtureActor<T>(actorId: string, work: (client: QueryClient) => Promise<T>): Promise<T> {
     if (!connection) throw new Error("Database connection is not initialized");
-    return await connection.sql.begin(async (client) => {
+    let result!: T;
+    await connection.sql.begin(async (client) => {
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
-      return work(client);
-    }) as Promise<T>;
+      result = await work(client);
+    });
+    return result;
   }
 
   beforeAll(async () => {
@@ -355,9 +367,9 @@ describe("organization tenant isolation and RLS", () => {
 
   it("allows two-step creator bootstrap once and keeps the initial Owner immutable", async () => {
     const created = await asAuthenticated(actorB, (client) =>
-      client.unsafe("insert into public.businesses (name) values ('Bootstrap Business') returning id"),
+      client.unsafe<IdRow[]>("insert into public.businesses (name) values ('Bootstrap Business') returning id"),
     );
-    const createdBusinessId = String(created[0]?.id ?? "");
+    const createdBusinessId = readReturnedId(created);
     bootstrapBusinessId = createdBusinessId;
     expect(createdBusinessId).toMatch(/^[0-9a-f-]{36}$/u);
 

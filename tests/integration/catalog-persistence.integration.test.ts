@@ -10,6 +10,24 @@ import {
 
 type QueryClient = TransactionSql;
 
+interface BackendPidRow {
+  readonly pid: number;
+}
+
+interface CountRow {
+  readonly count: number;
+}
+
+function readBackendPid(rows: readonly BackendPidRow[]): number {
+  const row = rows[0];
+  if (!row) throw new Error("Expected pg_backend_pid() row");
+  return row.pid;
+}
+
+function assertBelowImageLimit(rows: readonly CountRow[]): void {
+  if (rows[0]?.count === 8) throw new Error("Product already has eight images");
+}
+
 describe("Catalog persistence, RLS, and image concurrency", () => {
   let connection: DatabaseConnection | undefined;
   let runtimeConnection: DatabaseConnection | undefined;
@@ -35,22 +53,26 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
     actorId: string,
     work: (client: QueryClient) => Promise<T>,
   ): Promise<T> {
-    return await database().sql.begin(async (client) => {
+    let result!: T;
+    await database().sql.begin(async (client) => {
       await client.unsafe("set local role authenticated");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
-      return work(client);
-    }) as Promise<T>;
+      result = await work(client);
+    });
+    return result;
   }
 
   async function asInventoryActor<T>(
     actorId: string,
     work: (client: QueryClient) => Promise<T>,
   ): Promise<T> {
-    return await runtimeDatabase().sql.begin(async (client) => {
+    let result!: T;
+    await runtimeDatabase().sql.begin(async (client) => {
       await client.unsafe("set local role inventory_app");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
-      return work(client);
-    }) as Promise<T>;
+      result = await work(client);
+    });
+    return result;
   }
 
   function productImageValues(productId: string, position: number, primary = false) {
@@ -457,8 +479,8 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
     let publishSecondPid!: (pid: number) => void;
     const secondPid = new Promise<number>((resolve) => { publishSecondPid = resolve; });
     const secondWriter = asInventoryActor(ownerActor, async (client) => {
-      const rows = await client.unsafe("select pg_backend_pid()::int as pid");
-      publishSecondPid(rows[0]?.pid as number);
+      const rows = await client.unsafe<BackendPidRow[]>("select pg_backend_pid()::int as pid");
+      publishSecondPid(readBackendPid(rows));
       await client.unsafe(
         `insert into public.bundles (business_id, sku, sku_normalized, name)
          values ($1::uuid, $2, 'ignored', 'Concurrent collision')`,
@@ -706,11 +728,11 @@ describe("Catalog persistence, RLS, and image concurrency", () => {
       await client.unsafe("set local role inventory_app");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [ownerActor]);
       await client.unsafe("select id from public.products where id = $1::uuid for update", [productId]);
-      const count = await client.unsafe(
+      const count = await client.unsafe<CountRow[]>(
         "select count(*)::int as count from public.product_images where product_id = $1::uuid",
         [productId],
       );
-      if (count[0]?.count === 8) throw new Error("Product already has eight images");
+      assertBelowImageLimit(count);
       await insertImage(client, productId, 7);
     });
 

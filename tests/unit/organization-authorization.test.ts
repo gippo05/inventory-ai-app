@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { AuthError, createClient, type UserResponse } from "@supabase/supabase-js";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   Capability,
@@ -164,24 +165,31 @@ describe("trusted execution context resolution", () => {
   });
 });
 
-function client(getUser: () => Promise<unknown>): RequestBoundSupabaseClient {
-  return { auth: { getUser } } as RequestBoundSupabaseClient;
+function client(getUser: () => Promise<UserResponse>): RequestBoundSupabaseClient {
+  const supabase = createClient("https://example.supabase.co", "publishable-key", {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  vi.spyOn(supabase.auth, "getUser").mockImplementation(getUser);
+  return supabase;
 }
 
 describe("request-bound Supabase actor provider", () => {
   it("returns the authenticated user id", async () => {
     const provider = new SupabaseAuthenticatedActorProvider(
-      client(() => Promise.resolve({ data: { user: { id: actorId } }, error: null })),
+      client(() => Promise.resolve({
+        data: { user: { id: actorId, app_metadata: {}, user_metadata: {}, aud: "authenticated", created_at: "2026-01-01T00:00:00Z" } },
+        error: null,
+      })),
     );
     await expect(provider.getActorId()).resolves.toBe(actorId);
   });
 
   it("fails closed for missing, failed, or throwing auth responses", async () => {
     await expect(
-      new SupabaseAuthenticatedActorProvider(client(() => Promise.resolve({ data: { user: null }, error: null }))).getActorId(),
+      new SupabaseAuthenticatedActorProvider(client(() => Promise.resolve(JSON.parse('{"data":{"user":null},"error":null}')))).getActorId(),
     ).resolves.toBeNull();
     await expect(
-      new SupabaseAuthenticatedActorProvider(client(() => Promise.resolve({ data: { user: null }, error: new Error("auth failed") }))).getActorId(),
+      new SupabaseAuthenticatedActorProvider(client(() => Promise.resolve({ data: { user: null }, error: new AuthError("auth failed") }))).getActorId(),
     ).resolves.toBeNull();
     await expect(
       new SupabaseAuthenticatedActorProvider(client(() => Promise.reject(new Error("auth failed")))).getActorId(),
@@ -207,12 +215,13 @@ describe("transactional execution context resolution", () => {
     const repositories: OrganizationAuthorizationPortFactory = { forTransaction: () => authorization };
     const resolver = new TransactionalExecutionContextResolver({ getActorId: () => Promise.resolve(actorId) }, transactions, repositories);
 
-    const result = await resolver.resolve({
+    const forgedRequest = {
       businessId,
       locationId,
       actorId: asActorId("88888888-8888-8888-8888-888888888888"),
       role: "CASHIER",
-    } as never);
+    };
+    const result = await resolver.resolve(forgedRequest);
 
     expect(scopedActor).toBe(actorId);
     expect(result).toEqual({ actorId, businessId, locationId, membershipId, role: "OWNER" });

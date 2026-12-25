@@ -9,6 +9,7 @@ import {
   asProductImageId,
   createObjectKey,
   createSha256Hex,
+  type ObjectKey,
   type ProductImageId,
   type ProductImageNormalizer,
 } from "../../src/modules/catalog";
@@ -19,6 +20,22 @@ import {
   type DatabaseConnection,
 } from "../../src/shared/infrastructure/database/client";
 import { DrizzleTransactionManager } from "../../src/shared/infrastructure/database/transaction-manager";
+
+function expectObjectKey(rawKey: string): ObjectKey {
+  const result = createObjectKey(rawKey);
+  if (!result.ok) throw new Error("Invalid expected integration object key");
+  return result.value;
+}
+
+type HeadEntry = Awaited<ReturnType<InMemoryObjectStorage["head"]>>;
+
+function isPresentHead(entry: HeadEntry): boolean {
+  return entry.ok && entry.value !== null;
+}
+
+function isMissingHead(entry: HeadEntry): boolean {
+  return entry.ok && entry.value === null;
+}
 
 describe("Catalog upload orchestration with PostgreSQL", () => {
   let admin: DatabaseConnection | undefined;
@@ -203,13 +220,11 @@ describe("Catalog upload orchestration with PostgreSQL", () => {
     `;
     expect(finalCount).toEqual([{ count: 8 }]);
 
-    const keys = [firstId, secondId].map((id) => {
-      const result = createObjectKey(`business/${businessId}/catalog/products/${concurrentProductId}/images/${id}.webp`);
-      if (!result.ok) throw new Error("Invalid expected integration object key");
-      return result.value;
-    });
+    const keys = [firstId, secondId].map((id) =>
+      expectObjectKey(`business/${businessId}/catalog/products/${concurrentProductId}/images/${id}.webp`),
+    );
     const stored = await Promise.all(keys.map((key) => storage.head(key)));
-    expect(stored.filter((entry) => entry.ok && entry.value !== null)).toHaveLength(1);
-    expect(stored.filter((entry) => entry.ok && entry.value === null)).toHaveLength(1);
+    expect(stored.filter((entry) => isPresentHead(entry))).toHaveLength(1);
+    expect(stored.filter((entry) => isMissingHead(entry))).toHaveLength(1);
   });
 });

@@ -12,12 +12,19 @@ import {
   type ConsumeStockCommand,
   type ReceiveStockCommand,
   type ReserveStockCommand,
+  type StockReservationId,
 } from "../../src/modules/inventory";
-import { DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
+import { DrizzleCatalogRepositoryFactory, asProductId, type ProductId } from "../../src/modules/catalog";
 import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
 import { createDatabaseConnection, createVerifiedRuntimeDatabaseConnection, type DatabaseConnection } from "../../src/shared/infrastructure/database/client";
 import { DrizzleTransactionManager } from "../../src/shared/infrastructure/database/transaction-manager";
+
+function compareBigInt(left: bigint, right: bigint): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
 
 describe("Sprint 2 inventory concurrency and reliability", () => {
   let admin: DatabaseConnection | undefined;
@@ -27,10 +34,10 @@ describe("Sprint 2 inventory concurrency and reliability", () => {
   const actorId = asActorId(randomUUID());
   const businessId = asBusinessId(randomUUID());
   const locationId = asLocationId(randomUUID());
-  const receiveProductId = randomUUID();
-  const adjustProductId = randomUUID();
-  const reserveProductId = randomUUID();
-  const consumeProductId = randomUUID();
+  const receiveProductId = asProductId(randomUUID());
+  const adjustProductId = asProductId(randomUUID());
+  const reserveProductId = asProductId(randomUUID());
+  const consumeProductId = asProductId(randomUUID());
   let membershipId = "";
 
   function database(): DatabaseConnection {
@@ -61,19 +68,19 @@ describe("Sprint 2 inventory concurrency and reliability", () => {
     };
   }
 
-  function receiveCommand(productId: string, idempotencyKey: string, quantity: bigint): ReceiveStockCommand {
-    return { businessId, locationId, productId: productId as never, quantity, idempotencyKey };
+  function receiveCommand(productId: ProductId, idempotencyKey: string, quantity: bigint): ReceiveStockCommand {
+    return { businessId, locationId, productId, quantity, idempotencyKey };
   }
 
-  function adjustCommand(productId: string, idempotencyKey: string, quantityDelta: bigint): AdjustStockCommand {
-    return { businessId, locationId, productId: productId as never, quantityDelta, idempotencyKey };
+  function adjustCommand(productId: ProductId, idempotencyKey: string, quantityDelta: bigint): AdjustStockCommand {
+    return { businessId, locationId, productId, quantityDelta, idempotencyKey };
   }
 
-  function reserveCommand(productId: string, idempotencyKey: string, sourceReference: string, quantity: bigint): ReserveStockCommand {
+  function reserveCommand(productId: ProductId, idempotencyKey: string, sourceReference: string, quantity: bigint): ReserveStockCommand {
     return {
       businessId,
       locationId,
-      productId: productId as never,
+      productId,
       quantity,
       sourceNamespace: "concurrency-provider",
       sourceReference,
@@ -82,8 +89,8 @@ describe("Sprint 2 inventory concurrency and reliability", () => {
     };
   }
 
-  function consumeCommand(reservationId: string, idempotencyKey: string): ConsumeStockCommand {
-    return { businessId, locationId, reservationId: reservationId as never, idempotencyKey };
+  function consumeCommand(reservationId: StockReservationId, idempotencyKey: string): ConsumeStockCommand {
+    return { businessId, locationId, reservationId, idempotencyKey };
   }
 
   async function cleanupBusiness(): Promise<void> {
@@ -179,7 +186,7 @@ describe("Sprint 2 inventory concurrency and reliability", () => {
       receive.execute(receiveCommand(receiveProductId, "receive-b", BigInt(7))),
     ]);
 
-    expect(results.map((result) => result.onHandQuantity).toSorted((left, right) => left < right ? -1 : left > right ? 1 : 0)).toEqual([BigInt(5), BigInt(12)]);
+    expect(results.map((result) => result.onHandQuantity).toSorted(compareBigInt)).toEqual([BigInt(5), BigInt(12)]);
     const state = await database().sql`
       select on_hand_quantity, reserved_quantity from public.inventory_positions
       where business_id = ${businessId}::uuid and product_id = ${receiveProductId}::uuid and location_id = ${locationId}::uuid
@@ -218,7 +225,8 @@ describe("Sprint 2 inventory concurrency and reliability", () => {
 
     const intermediateQuantities = results.map((result) => result.onHandQuantity);
     expect(intermediateQuantities).toContain(BigInt(12));
-    expect(intermediateQuantities.every((value) => value === BigInt(6) || value === BigInt(12) || value === BigInt(16))).toBe(true);
+    const allowedIntermediateQuantities = new Set([BigInt(6), BigInt(12), BigInt(16)]);
+    expect(intermediateQuantities.every((value) => allowedIntermediateQuantities.has(value))).toBe(true);
     const state = await database().sql`
       select on_hand_quantity, reserved_quantity from public.inventory_positions
       where business_id = ${businessId}::uuid and product_id = ${adjustProductId}::uuid and location_id = ${locationId}::uuid
@@ -236,7 +244,7 @@ describe("Sprint 2 inventory concurrency and reliability", () => {
 
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const rejected = results.find((result) => result.status === "rejected");
-    expect(rejected?.status === "rejected" && rejected.reason).toMatchObject(new StockReservationError("VALIDATION_FAILED"));
+    expect(rejected).toMatchObject({ status: "rejected", reason: new StockReservationError("VALIDATION_FAILED") });
     const state = await database().sql`
       select on_hand_quantity, reserved_quantity from public.inventory_positions
       where business_id = ${businessId}::uuid and product_id = ${reserveProductId}::uuid and location_id = ${locationId}::uuid

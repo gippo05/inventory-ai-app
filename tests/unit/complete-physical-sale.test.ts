@@ -21,7 +21,7 @@ import type { InventoryCommerceWriter, InventoryCommerceWriterFactory } from "..
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
 import { asActorId, asBusinessId, asLocationId, asMembershipId } from "../../src/shared/primitives/identifiers";
 import { Money } from "../../src/shared/primitives/money";
-import type { TransactionContext, TransactionManager, TransactionOperation } from "../../src/shared/primitives/transaction";
+import type { TransactionContext, TransactionManager, TransactionOperation, TransactionQuery } from "../../src/shared/primitives/transaction";
 import { asProductId, asBundleId } from "../../src/modules/catalog";
 
 const actorId = asActorId("11111111-1111-1111-1111-111111111111");
@@ -49,13 +49,13 @@ class FakeTransaction implements TransactionContext {
   readonly driver = {};
   marker = "";
 
-  query(statement: string, parameters: readonly unknown[] = []): Promise<readonly Record<string, unknown>[]> {
+  query: TransactionQuery["query"] = (statement, parameters = []) => {
     if (statement.includes("current_setting")) return Promise.resolve([{ value: this.marker }]);
     if (statement.includes("set_config")) {
       this.marker = String(parameters[1] ?? "");
     }
     return Promise.resolve([]);
-  }
+  };
 
   withOperationScope<T>(_operation: TransactionOperation, work: (scopedContext: TransactionContext) => Promise<T>): Promise<T> {
     return work(this);
@@ -84,10 +84,10 @@ class FakeSalesRepository implements SalesRepository {
     });
   }
 
-  completeIdempotency(recordId: string, outcome: unknown): Promise<void> {
+  completeIdempotency: SalesRepository["completeIdempotency"] = (recordId, outcome) => {
     assertCompletedRecordId(recordId); this.committed = { fingerprint: this.pendingFingerprint!, outcome };
     return Promise.resolve();
-  }
+  };
 
   createOrder(input: SalesOrderInsert): Promise<void> {
     this.orders.push(input);

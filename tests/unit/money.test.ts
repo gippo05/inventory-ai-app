@@ -7,6 +7,7 @@ import {
   InvalidMoneySnapshotError,
   Money,
   MoneyOutOfRangeError,
+  V1_OPERATING_CURRENCY,
   defineCurrency,
   parseDecimalMoney,
   requireV1OperatingCurrency,
@@ -35,7 +36,7 @@ describe("Money", () => {
     const money = Money.fromMinorUnits(BigInt(-42), "PHP");
     expect(money.toSnapshot()).toEqual({ minorUnits: "-42", currency: "PHP" });
     expect(Money.fromSnapshot(money.toSnapshot()).equals(money)).toBe(true);
-    expect(() => Money.fromSnapshot({ minorUnits: "1.2", currency: "PHP" as never })).toThrow(InvalidMoneySnapshotError);
+    expect(() => Money.fromSnapshot({ minorUnits: "1.2", currency: V1_OPERATING_CURRENCY })).toThrow(InvalidMoneySnapshotError);
   });
 
   it("parses explicit decimal scales without implicit rounding", () => {
@@ -47,7 +48,7 @@ describe("Money", () => {
       error: { code: "EXCESS_FRACTIONAL_PRECISION", value: "1.234", allowedDigits: 2 },
     });
     expect(parseDecimalMoney("1e2", php)).toMatchObject({ ok: false, error: { code: "INVALID_DECIMAL_SYNTAX" } });
-    expect(parseDecimalMoney("1.00", { code: "php" as never, minorUnitDigits: 2 })).toEqual({
+    expect(parseDecimalMoney("1.00", JSON.parse('{"code":"php","minorUnitDigits":2}'))).toEqual({
       ok: false,
       error: { code: "INVALID_CURRENCY_CODE", value: "php" },
     });

@@ -76,12 +76,11 @@ describe("BootstrapBusiness", () => {
     const calls: string[] = [];
     const useCase = new BootstrapBusiness(actorProvider(actorId), transactions, { forTransaction: () => repository(calls) });
 
-    const result = await useCase.execute({
-      businessName: "  Acme  ",
-      locationName: "  Main  ",
-      actorId: asActorId("99999999-9999-9999-9999-999999999999"),
-      role: "CASHIER",
-    } as never);
+    const forgedCommand = {
+      businessName: "  Acme  ", locationName: "  Main  ",
+      actorId: asActorId("99999999-9999-9999-9999-999999999999"), role: "CASHIER",
+    };
+    const result = await useCase.execute(forgedCommand);
 
     expect(transactions.actorCalls).toEqual([actorId]);
     expect(calls).toEqual([

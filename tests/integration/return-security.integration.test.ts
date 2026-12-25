@@ -4,14 +4,17 @@ import {
   CreateReturn, ReceiveReturn, InspectReturn, RequestRefund, ApproveRefund, DrizzleReturnRepositoryFactory,
 } from "../../src/modules/sales";
 import { DrizzleInventoryRepositoryFactory, TransactionBoundInventoryReturnWriterFactory } from "../../src/modules/inventory";
+import { postgresErrorCode } from "../../src/shared/infrastructure/database/postgres-error";
 import type { TransactionContext } from "../../src/shared/primitives/transaction";
 import { ReturnsFixture, php, type ReturnTenant, type TestRole } from "./fixtures/returns-fixture";
+
+const sqlStateOrCommitted = (code: string | undefined): string => code ?? "COMMITTED";
 
 async function rejected(work: Promise<unknown>, codes: readonly string[] = ["42501", "23514", "23505"]) {
   let error: unknown;
   try { await work; } catch (caught) { error = caught; }
   expect(error).not.equal(undefined, "The forbidden SQL transaction must reject");
-  expect(codes).toContain((error as { code?: string }).code);
+  expect(codes).toContain(postgresErrorCode(error));
 }
 function cloneRestock(tx: TransactionContext, movementId: string, actorId: string, overrides: { quantity?: string; returnId?: string } = {}) {
   return tx.query(`insert into public.stock_movements(business_id,inventory_position_id,product_id,location_id,
@@ -44,7 +47,7 @@ describe("Sprint 4 direct PostgreSQL and RLS boundaries", () => {
     if (receive) await commands("CASHIER").receive.execute({ ...data, idempotencyKey: randomUUID() });
     return data;
   }
-  async function asActor(role: TestRole, salesMarker: string, work: (tx: TransactionContext) => Promise<unknown>) {
+  async function asActor<T>(role: TestRole, salesMarker: string, work: (tx: TransactionContext) => Promise<T>): Promise<T> {
     return await tenant.transactions.withinActorTransaction(tenant.actors[role], async (tx) => {
       await tx.query("select set_config('request.sales_internal_operation',$1,true)", [salesMarker]);
       await tx.query("select set_config('request.inventory_internal_operation','inventory.restock-returned',true)");
@@ -136,7 +139,7 @@ describe("Sprint 4 direct PostgreSQL and RLS boundaries", () => {
         ]);
       });
     } catch (error) {
-      observedCode = (error as { code?: string }).code;
+      observedCode = postgresErrorCode(error);
     }
 
     expect(observedCode).toBe("23514");
@@ -168,7 +171,7 @@ describe("Sprint 4 direct PostgreSQL and RLS boundaries", () => {
         await tx.query("RESET ROLE");
       });
     } catch (error) {
-      observedCode = (error as { code?: string }).code;
+      observedCode = postgresErrorCode(error);
     }
 
     const after = await tenant.stock();
@@ -178,7 +181,7 @@ describe("Sprint 4 direct PostgreSQL and RLS boundaries", () => {
       where business_id=${tenant.businessId}::uuid`)[0]!;
 
     expect({
-      code: observedCode ?? "COMMITTED",
+      code: sqlStateOrCommitted(observedCode),
       on_hand: after.on_hand,
       movement_count: afterCounts.stock_movements,
       evidence_count: Number(afterEvidence.n),

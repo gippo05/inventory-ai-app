@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  asOrderId,
   CreateReturn, ReceiveReturn, InspectReturn, RequestRefund, ApproveRefund, RejectRefund,
-  DrizzleReturnRepositoryFactory, DrizzleReturnQueryRepositoryFactory, DrizzleSalesQueryRepositoryFactory,
+  DrizzleReturnRepository, DrizzleReturnRepositoryFactory, DrizzleReturnQueryRepositoryFactory, DrizzleSalesQueryRepositoryFactory,
   DrizzleSalesRepositoryFactory, RecordOrderPayment, SalesOrderQueryService, SalesReturnQueryService,
+  type CreateReturnCommand,
   type ReturnRepositoryFactory,
 } from "../../src/modules/sales";
 import { DrizzleInventoryRepositoryFactory, TransactionBoundInventoryReturnWriterFactory } from "../../src/modules/inventory";
@@ -12,6 +14,48 @@ import type { TransactionContext, TransactionManager } from "../../src/shared/pr
 import { ReturnsFixture, php, type ReturnTenant, type TestRole } from "./fixtures/returns-fixture";
 
 const disposition = (result: { returnId: string; returnItemId: string }, sellableQuantity: bigint, unsellableQuantity: bigint, idempotencyKey = randomUUID()) => ({ ...result, sellableQuantity, unsellableQuantity, idempotencyKey });
+const expectedRestockMovementCount = (sellable: bigint): number => (sellable === BigInt(0) ? 0 : 1);
+const malformedReturnItem = (): CreateReturnCommand["items"][number] => {
+  // SAFETY: Deliberate null item to verify runtime validation rejects malformed return command payloads.
+  return null as never;
+};
+
+type FailingReturnMethod = "appendOutboxEvent" | "createRefund" | "completeIdempotency";
+
+class FailingReturnRepository extends DrizzleReturnRepository {
+  constructor(
+    tx: TransactionContext,
+    private readonly failingMethod: FailingReturnMethod,
+    private readonly failureMessage: string,
+  ) {
+    super(tx);
+  }
+
+  override appendOutboxEvent(...args: Parameters<DrizzleReturnRepository["appendOutboxEvent"]>): Promise<void> {
+    if (this.failingMethod === "appendOutboxEvent") return Promise.reject(new Error(this.failureMessage));
+    return super.appendOutboxEvent(...args);
+  }
+
+  override createRefund(...args: Parameters<DrizzleReturnRepository["createRefund"]>): Promise<void> {
+    if (this.failingMethod === "createRefund") return Promise.reject(new Error(this.failureMessage));
+    return super.createRefund(...args);
+  }
+
+  override completeIdempotency(...args: Parameters<DrizzleReturnRepository["completeIdempotency"]>): Promise<void> {
+    if (this.failingMethod === "completeIdempotency") return Promise.reject(new Error(this.failureMessage));
+    return super.completeIdempotency(...args);
+  }
+}
+
+const failOutbox = (): ReturnRepositoryFactory => ({
+  forTransaction: (tx) => new FailingReturnRepository(tx, "appendOutboxEvent", "Injected outbox failure"),
+});
+const failRefund = (): ReturnRepositoryFactory => ({
+  forTransaction: (tx) => new FailingReturnRepository(tx, "createRefund", "Injected refund failure"),
+});
+const failIdempotencyCompletion = (): ReturnRepositoryFactory => ({
+  forTransaction: (tx) => new FailingReturnRepository(tx, "completeIdempotency", "Injected idempotency completion failure"),
+});
 describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
   const fixture = new ReturnsFixture();
   let tenant: ReturnTenant;
@@ -65,33 +109,6 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
       }
       await tx.unsafe("alter table public.order_items enable trigger order_items_reject_physical_mutation");
     });
-  }
-  function failOutbox(): ReturnRepositoryFactory {
-    return { forTransaction: (tx) => new Proxy(repositories.forTransaction(tx), {
-      get(target, key, receiver) {
-        if (key === "appendOutboxEvent") return () => Promise.reject(new Error("Injected outbox failure"));
-        const value = Reflect.get(target, key, receiver);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    }) };
-  }
-  function failRefund(): ReturnRepositoryFactory {
-    return { forTransaction: (tx) => new Proxy(repositories.forTransaction(tx), {
-      get(target, key, receiver) {
-        if (key === "createRefund") return () => Promise.reject(new Error("Injected refund failure"));
-        const value = Reflect.get(target, key, receiver);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    }) };
-  }
-  function failIdempotencyCompletion(): ReturnRepositoryFactory {
-    return { forTransaction: (tx) => new Proxy(repositories.forTransaction(tx), {
-      get(target, key, receiver) {
-        if (key === "completeIdempotency") return () => Promise.reject(new Error("Injected idempotency completion failure"));
-        const value = Reflect.get(target, key, receiver);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    }) };
   }
 
   beforeAll(() => fixture.start());
@@ -189,7 +206,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     await expect(services().create.execute({ ...item, orderId: sale.orderId, items: [{ ...item, quantity: BigInt(-1) }], reason: "Invalid", idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "INVALID_QUANTITY" });
     await expect(services().create.execute({ ...item, orderId: randomUUID(), items: [item], reason: "Unknown", idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "ORDER_NOT_FOUND" });
     await expect(services().create.execute({ ...item, orderId: sale.orderId, items: [item, item], reason: "Duplicate", idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "INVALID_QUANTITY" });
-    await expect(services().create.execute({ ...item, orderId: sale.orderId, items: [null as never], reason: "Malformed", idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "INVALID_STATE" });
+    await expect(services().create.execute({ ...item, orderId: sale.orderId, items: [malformedReturnItem()], reason: "Malformed", idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "INVALID_STATE" });
     expect(await tenant.counts()).toEqual(before);
   });
 
@@ -293,12 +310,15 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     expect((await itemState(result.returnItemId)).state).toBe("RECEIVED");
   });
 
-  it.each([false, true])("serializes double/conflicting inspection (conflicting=%s)", async (conflicting) => {
+  it.each([
+    [false, BigInt(1), BigInt(0)],
+    [true, BigInt(0), BigInt(1)],
+  ])("serializes double/conflicting inspection (conflicting=%s)", async (_conflicting, secondSellable, secondUnsellable) => {
     const result = await received();
     const before = await tenant.stock();
     const outcomes = await Promise.allSettled([
       services().inspect.execute(disposition(result, BigInt(1), BigInt(0))),
-      services("OWNER").inspect.execute(disposition(result, conflicting ? BigInt(0) : BigInt(1), conflicting ? BigInt(1) : BigInt(0))),
+      services("OWNER").inspect.execute(disposition(result, secondSellable, secondUnsellable)),
     ]);
     expect(outcomes.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(outcomes.filter((r) => r.status === "rejected")).toHaveLength(1);
@@ -306,7 +326,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const sellable = BigInt(String(item.sellable_quantity));
     expect(BigInt(String((await tenant.stock()).on_hand)) - BigInt(String(before.on_hand))).toBe(sellable);
     const moves = await fixture.admin.sql`select count(*)::int as n from public.stock_movements where business_id=${tenant.businessId}::uuid and movement_type::text='RETURN_RESTOCK'`;
-    expect(moves[0]!.n).toBe(sellable === BigInt(0) ? 0 : 1);
+    expect(moves[0]!.n).toBe(expectedRestockMovementCount(sellable));
   });
 
   it("same inspection key replays once and changed disposition conflicts", async () => {
@@ -382,7 +402,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     const history = await fixture.admin.sql`select requested_by,decided_by from public.refund_requests where id=${request.refundRequestId}::uuid`;
     expect(history[0]).toMatchObject({ requested_by: tenant.actors.CASHIER, decided_by: tenant.actors.OWNER });
     const query = new SalesOrderQueryService({ getExecutionContext: () => Promise.resolve(tenant.context()) }, tenant.transactions, new DrizzleSalesQueryRepositoryFactory());
-    const detail = await query.getOrderDetail({ businessId: tenant.businessId, locationId: tenant.locationId, orderId: sale.orderId as never });
+    const detail = await query.getOrderDetail({ businessId: tenant.businessId, locationId: tenant.locationId, orderId: asOrderId(sale.orderId) });
     expect(detail.outstandingAmount).toEqual(php(0));
     expect(detail.paidAmount).toEqual(php(1000));
     expect(detail.paymentStatus).toBe("PAID");
@@ -394,7 +414,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     await services().approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() });
     expect(await financial(sale.orderId)).toEqual({ paid: "500", refunded: "200" });
     const query = new SalesOrderQueryService({ getExecutionContext: () => Promise.resolve(tenant.context()) }, tenant.transactions, new DrizzleSalesQueryRepositoryFactory());
-    const detail = await query.getOrderDetail({ businessId: tenant.businessId, locationId: tenant.locationId, orderId: sale.orderId as never });
+    const detail = await query.getOrderDetail({ businessId: tenant.businessId, locationId: tenant.locationId, orderId: asOrderId(sale.orderId) });
     expect(detail.outstandingAmount).toEqual(php(500));
     expect(detail.paymentStatus).toBe("PARTIALLY_PAID");
   });
@@ -419,7 +439,7 @@ describe("Sprint 4 Return, Refund and Restock PostgreSQL invariants", () => {
     );
     const outcomes = await Promise.allSettled([
       services("MANAGER").approve.execute({ refundRequestId: request.refundRequestId, idempotencyKey: randomUUID() }),
-      payment.execute({ orderId: sale.orderId as never, idempotencyKey: randomUUID(), method: "CASH", amount: php(500) }),
+      payment.execute({ orderId: asOrderId(sale.orderId), idempotencyKey: randomUUID(), method: "CASH", amount: php(500) }),
     ]);
     expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(2);
     expect(await financial(sale.orderId)).toEqual({ paid: "1000", refunded: "500" });

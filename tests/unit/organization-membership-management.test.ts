@@ -177,7 +177,7 @@ describe("Organization membership management", () => {
       .rejects.toEqual(new MembershipManagementError("NO_CHANGES_REQUESTED"));
     await expect(new ChangeBusinessMembership(setup.value).execute({
       membershipId: managerMembershipId,
-      isActive: "yes" as never,
+      isActive: JSON.parse('"yes"'),
     })).rejects.toEqual(new MembershipManagementError("INVALID_ACTIVATION"));
     await expect(new AddBusinessMembership(setup.value).execute({ targetActorId: asActorId("bad"), role: "CASHIER" }))
       .rejects.toEqual(new MembershipManagementError("INVALID_TARGET_ACTOR_ID"));
