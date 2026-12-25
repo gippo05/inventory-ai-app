@@ -50,16 +50,49 @@ const scenarioGen = gen.record({
   steps: gen.array(stepGen, { minLength: 4, maxLength: 16 }),
 });
 
-function makePgError(code: string): postgres.PostgresError {
-  return new postgres.PostgresError({ message: `sim-${code}`, code, severity: "ERROR" } as never);
+type SimRow = { readonly value?: string | null; readonly set_config?: string; readonly ok?: number };
+interface SimPendingQuery extends Promise<readonly SimRow[]> { values(): SimPendingQuery; execute(): SimPendingQuery }
+const BASE_SQL: Sql = postgres("postgres://127.0.0.1:1/test", { max: 1 });
+const unimplemented = (): Promise<never> => Promise.reject(new Error("unimplemented"));
+const BASE_TX: TransactionSql = Object.assign(postgres("postgres://127.0.0.1:1/test", { max: 1 }), { savepoint: unimplemented, prepare: unimplemented });
+
+function createSimDrivers(
+  makeQuery: (statement: string, params?: readonly unknown[]) => SimPendingQuery,
+  runBegin: <T>(tx: TransactionSql, fn: (t: TransactionSql) => Promise<T>) => Promise<T>,
+): Sql {
+  const tx = new Proxy(BASE_TX, {
+    apply: () => makeQuery("tagged"),
+    get(_target, prop) {
+      if (prop === "unsafe") return (stmt: string, params: readonly unknown[] = []) => makeQuery(stmt, params);
+      if (prop === "file") return () => makeQuery("file");
+      if (prop === "options") return BASE_SQL.options;
+    },
+    set: () => true,
+  });
+  return new Proxy(BASE_SQL, {
+    get(target, prop) {
+      if (prop === "options") return target.options;
+      if (prop === "begin") return <T>(fn: (t: TransactionSql) => Promise<T>): Promise<T> => runBegin(tx, fn);
+    },
+  });
 }
 
-async function captureFailure(work: () => Promise<unknown>): Promise<unknown> {
+function makePgError(code: string): postgres.PostgresError {
+  return Object.assign(new postgres.PostgresError(""), { message: `sim-${code}`, code, severity: "ERROR" });
+}
+
+function asInvalidOperation(raw: string): TransactionOperation {
+  // SAFETY: Deliberate forged runtime string to verify withOperationScope rejects unknown operations.
+  return raw as TransactionOperation;
+}
+
+async function captureFailure<T>(work: () => Promise<T>): Promise<Error | undefined> {
   try {
     await work();
     return undefined;
   } catch (err) {
-    return err;
+    if (err instanceof Error) return err;
+    throw new Error(`Unexpected non-Error rejection: ${String(err)}`, { cause: err });
   }
 }
 
@@ -86,7 +119,7 @@ function createSimulator(scenario: ScenarioInput) {
     return [{ set_config: value }];
   };
 
-  const execStmt = (statement: string, params: readonly unknown[]): Promise<readonly Record<string, unknown>[]> => {
+  const execStmt = (statement: string, params: readonly unknown[]): Promise<readonly SimRow[]> => {
     if (aborted) {
       if (statement.startsWith("select set_config")) unsafeRestores += 1;
       const err = makePgError("25P02");
@@ -105,28 +138,18 @@ function createSimulator(scenario: ScenarioInput) {
     return Promise.resolve([{ ok: 1 }]);
   };
 
-  const makeQuery = (statement: string, params: readonly unknown[] = []) => {
-    const p = execStmt(statement, params) as Promise<readonly Record<string, unknown>[]> & { values: () => unknown; execute: () => unknown };
-    p.values = () => p;
-    p.execute = () => p;
+  const makeQuery = (statement: string, params: readonly unknown[] = []): SimPendingQuery => {
+    const p: SimPendingQuery = Object.assign(execStmt(statement, params), { values: () => p, execute: () => p });
     return p;
   };
 
-  const tx: TransactionSql = Object.assign(
-    (_s: TemplateStringsArray, ..._a: unknown[]) => makeQuery("tagged"),
-    { unsafe: (stmt: string, params: readonly unknown[] = []) => makeQuery(stmt, params), file: () => makeQuery("file") },
-  ) as never;
-
-  const sql: Sql = {
-    options: { parsers: new Map(), serializers: new Map() },
-    async begin<T>(fn: (t: TransactionSql) => Promise<T>): Promise<T> {
-      const out = await fn(tx);
-      if (uncaught !== undefined) throw uncaught;
-      if (scenario.deferredCommitCode !== "NONE") throw makePgError(scenario.deferredCommitCode);
-      committed = true;
-      return out;
-    },
-  } as never;
+  const sql = createSimDrivers(makeQuery, async (tx, fn) => {
+    const out = await fn(tx);
+    if (uncaught !== undefined) throw uncaught;
+    if (scenario.deferredCommitCode !== "NONE") throw makePgError(scenario.deferredCommitCode);
+    committed = true;
+    return out;
+  });
 
   return {
     sql,
@@ -140,7 +163,7 @@ function createSimulator(scenario: ScenarioInput) {
 
 type Simulator = ReturnType<typeof createSimulator>;
 
-function assertScopeErrorCode(caught: unknown, expectedCode: string, message: string): void {
+function assertScopeErrorCode(caught: Error | undefined, expectedCode: string, message: string): void {
   if (!(caught instanceof TransactionScopeError) || caught.code !== expectedCode) {
     throw new Error(`${message} (got ${String(caught)})`);
   }
@@ -160,7 +183,7 @@ async function runOverlapStep(tx: TransactionContext, step: Extract<ScopeStep, {
     tx.withOperationScope(step.opB, (s) => s.query("select 1")),
   ]);
   if (r1.status !== "fulfilled" || r2.status !== "rejected") throw new Error("Overlap was not rejected");
-  assertScopeErrorCode(r2.reason, "OVERLAPPING_SCOPE", "Wrong overlap error");
+  assertScopeErrorCode(r2.reason instanceof Error ? r2.reason : undefined, "OVERLAPPING_SCOPE", "Wrong overlap error");
 }
 
 async function runSqlAbortStep(tx: TransactionContext, sim: Simulator, step: Extract<ScopeStep, { kind: "sqlAbort" }>, st: SimState): Promise<void> {
@@ -203,7 +226,7 @@ async function runStep(tx: TransactionContext, sim: Simulator, step: ScopeStep, 
     return;
   }
   if (step.kind === "invalidOp") {
-    const bad: TransactionOperation = step.raw as never;
+    const bad: TransactionOperation = asInvalidOperation(step.raw);
     const caught = await captureFailure(() => tx.withOperationScope(bad, () => Promise.resolve(1)));
     assertScopeErrorCode(caught, "INVALID_OPERATION", "Invalid op not rejected");
     return;
@@ -219,7 +242,7 @@ function assertAmbientUnchanged(scenario: ScenarioInput, sim: Simulator): void {
   if (sim.settings.get("request.sales_internal_operation") !== scenario.ambientSales) throw new Error("Sales marker leaked");
 }
 
-function assertOutcomeInvariants(scenario: ScenarioInput, sim: Simulator, st: SimState, txErr: unknown): void {
+function assertOutcomeInvariants(scenario: ScenarioInput, sim: Simulator, st: SimState, txErr: Error | undefined): void {
   if (sim.unsafeRestores() !== 0) throw new Error("Unsafe restore executed after DB abort");
   if ((st.aborted || st.poisoned) && sim.isCommitted()) throw new Error("Silent commit after abort or cleanup failure");
   if (st.aborted && txErr instanceof TransactionCommitError) throw new Error("In-callback abort misclassified as commit error");
@@ -233,26 +256,32 @@ function assertOutcomeInvariants(scenario: ScenarioInput, sim: Simulator, st: Si
   if (txErr !== undefined || !sim.isCommitted()) throw new Error("Clean transaction failed unexpectedly");
 }
 
+async function executeScenario(scenario: ScenarioInput): Promise<number> {
+  const sim = createSimulator(scenario);
+  const manager = new DrizzleTransactionManager({ sql: sim.sql });
+  const st: SimState = { poisoned: false, aborted: false };
+  let executedOps = 0;
+  const txErr = await captureFailure(() =>
+    manager.withinTransaction(async (tx) => {
+      for (const step of scenario.steps) {
+        if (st.poisoned || st.aborted) break;
+        executedOps += 1;
+        await runStep(tx, sim, step, st);
+        if (!st.poisoned && !st.aborted) assertAmbientUnchanged(scenario, sim);
+      }
+    }),
+  );
+  assertOutcomeInvariants(scenario, sim, st, txErr);
+  return executedOps;
+}
+
 describe("stateful generative properties for DrizzleTransactionManager operation scopes", () => {
   it("preserves scope invariants across >=10,000 randomized operations over 50 deterministic seeds", async () => {
     let totalOps = 0;
     const seeds = Array.from({ length: 50 }, (_, idx) => 202600 + idx);
 
     const prop = property(scenarioGen, async (scenario) => {
-      const sim = createSimulator(scenario);
-      const manager = new DrizzleTransactionManager({ sql: sim.sql });
-      const st: SimState = { poisoned: false, aborted: false };
-      const txErr = await captureFailure(() =>
-        manager.withinTransaction(async (tx) => {
-          for (const step of scenario.steps) {
-            if (st.poisoned || st.aborted) break;
-            totalOps += 1;
-            await runStep(tx, sim, step, st);
-            if (!st.poisoned && !st.aborted) assertAmbientUnchanged(scenario, sim);
-          }
-        }),
-      );
-      assertOutcomeInvariants(scenario, sim, st, txErr);
+      totalOps += await executeScenario(scenario);
     });
 
     for (const seed of seeds) {

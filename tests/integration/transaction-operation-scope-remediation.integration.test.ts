@@ -1,6 +1,6 @@
 import { sql as drizzleSql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import type { Sql, TransactionSql } from "postgres";
+import postgres, { type Sql, type TransactionSql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -19,67 +19,95 @@ import {
 const MARKER_SQL = "select current_setting('request.inventory_internal_operation', true) as marker";
 const PRIOR_SQL = "select set_config('request.inventory_internal_operation', 'qa-ambient', true)";
 
+type UnsafeParams = Parameters<TransactionSql["unsafe"]>[1];
+type UnsafeResult = Awaited<ReturnType<TransactionSql["unsafe"]>>;
+
+function requireSqlDriver(context: TransactionContext): Sql {
+  const { driver } = context;
+  if (driver !== null && driver instanceof Object && "unsafe" in driver && "options" in driver) {
+    // SAFETY: Verified public context.driver object exposes the postgres.js Sql interface.
+    return driver as Sql;
+  }
+  throw new Error("Expected SQL transaction driver");
+}
+
 interface Deferred<T = void> {
   readonly promise: Promise<T>;
   readonly resolve: (value: T) => void;
-  readonly reject: (reason?: unknown) => void;
+  readonly reject: (reason?: Error) => void;
 }
 
 function createDeferred<T = void>(): Deferred<T> {
   let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
+  let reject!: (reason?: Error) => void;
   const promise = new Promise<T>((r, rej) => { resolve = r; reject = rej; });
   return { promise, resolve, reject };
 }
 
-function scopeCodeSync(fn: () => unknown): string | undefined {
+function scopeCodeSync<T>(fn: () => T): string | undefined {
   try {
     fn();
     return undefined;
   } catch (error) {
-    return scopeCodeOf(error);
+    return error instanceof Error ? scopeCodeOf(error) : undefined;
   }
 }
 
-async function captureRejection(work: () => Promise<unknown>): Promise<unknown> {
+async function captureRejection<T>(work: () => Promise<T>): Promise<Error | undefined> {
   try {
     await work();
     return undefined;
   } catch (error) {
-    return error;
+    if (error instanceof Error) return error;
+    throw new Error(`Unexpected non-Error rejection: ${String(error)}`, { cause: error });
   }
 }
 
-function scopeCodeOf(error: unknown): string | undefined {
+function scopeCodeOf(error: Error | undefined): string | undefined {
   if (error instanceof TransactionScopeError) return error.code;
-  const cause = (error as { cause?: unknown } | null)?.cause;
-  return cause instanceof TransactionScopeError ? cause.code : undefined;
+  return error?.cause instanceof TransactionScopeError ? error.cause.code : undefined;
+}
+
+function pgCodeOf(error: Error | undefined): string | undefined {
+  return error instanceof postgres.PostgresError ? error.code : undefined;
+}
+
+function causePgCodeOf(error: Error | undefined): string | undefined {
+  return error?.cause instanceof postgres.PostgresError ? error.cause.code : undefined;
 }
 
 function wrapBeginUnsafe(
   realSql: Sql,
-  intercept: (raw: TransactionSql, stmt: string, args: unknown[]) => unknown,
+  intercept: (raw: TransactionSql, stmt: string, args: UnsafeParams) => Promise<UnsafeResult>,
 ): Sql {
   const wrapTx = (raw: TransactionSql): TransactionSql =>
     new Proxy(raw, {
       get(txTarget, txProp) {
         if (txProp !== "unsafe") return Reflect.get(txTarget, txProp, txTarget);
-        return (stmt: string, args: unknown[] = []) => intercept(txTarget, stmt, args);
+        return (stmt: string, args: UnsafeParams = []) => intercept(txTarget, stmt, args);
       },
     });
   return new Proxy(realSql, {
     get(target, prop) {
       if (prop !== "begin") return Reflect.get(target, prop, target);
-      return (work: (tx: TransactionSql) => Promise<unknown>) => target.begin((raw) => work(wrapTx(raw)));
+      return <T>(work: (tx: TransactionSql) => Promise<T>) => target.begin((raw) => work(wrapTx(raw)));
     },
   });
+}
+
+function createUndefinedRestoreFaultSql(realSql: Sql, targetValue: string): Sql {
+  return wrapBeginUnsafe(realSql, (raw, stmt, args) =>
+    stmt.includes("set_config($1, $2, true)") && args?.[1] === targetValue
+      ? Promise.reject()
+      : raw.unsafe(stmt, args),
+  );
 }
 
 function wrapBeginWithRollbackBarrier(realSql: Sql, started: Deferred, release: Deferred): Sql {
   return new Proxy(realSql, {
     get(target, prop) {
       if (prop !== "begin") return Reflect.get(target, prop, target);
-      return (work: (tx: TransactionSql) => Promise<unknown>) =>
+      return <T>(work: (tx: TransactionSql) => Promise<T>) =>
         target.begin(async (raw) => {
           try {
             return await work(raw);
@@ -93,7 +121,7 @@ function wrapBeginWithRollbackBarrier(realSql: Sql, started: Deferred, release: 
   });
 }
 
-async function drainAsyncIterable(iterable: AsyncIterable<unknown>): Promise<number> {
+async function drainAsyncIterable<T>(iterable: AsyncIterable<T>): Promise<number> {
   let count = 0;
   for await (const item of iterable) {
     if (item !== undefined) count += 1;
@@ -106,8 +134,8 @@ interface CapturedScopeHandles {
   tagged?: ReturnType<Sql["unsafe"]>;
   exec?: ReturnType<Sql["unsafe"]>;
   forEach?: ReturnType<Sql["unsafe"]>;
-  cursorIter?: AsyncIterable<unknown>;
-  cursorCb?: Promise<unknown>;
+  cursorIter?: AsyncIterable<readonly postgres.Row[]>;
+  cursorCb?: Promise<postgres.ExecutionResult<postgres.Row>>;
   readable?: ReturnType<Sql["unsafe"]>;
   drizzle?: ReturnType<ReturnType<typeof drizzle>["execute"]>;
 }
@@ -120,7 +148,7 @@ async function runLazyPostgresProbe(manager: DrizzleTransactionManager) {
     const captured: CapturedScopeHandles = {};
 
     await tx.withOperationScope("inventory.release", (child) => {
-      const drv = child.driver as Sql;
+      const drv = requireSqlDriver(child);
       captured.lazy = drv.unsafe(MARKER_SQL);
       captured.tagged = drv`select current_setting('request.inventory_internal_operation', true) as marker`;
       captured.exec = drv.unsafe(MARKER_SQL);
@@ -146,14 +174,15 @@ async function runLazyPostgresProbe(manager: DrizzleTransactionManager) {
     );
     codes.childDrizzle = scopeCodeOf(await captureRejection(() => Promise.resolve(captured.drizzle)));
 
-    const parentLazy = (tx.driver as Sql).unsafe(MARKER_SQL);
-    const parentDrizzle = drizzle(tx.driver as Sql).execute(drizzleSql.raw(MARKER_SQL));
+    const parentDrv = requireSqlDriver(tx);
+    const parentLazy = parentDrv.unsafe(MARKER_SQL);
+    const parentDrizzle = drizzle(parentDrv).execute(drizzleSql.raw(MARKER_SQL));
     await tx.withOperationScope("inventory.reserve", async () => {
       codes.parentLazy = scopeCodeOf(await captureRejection(() => Promise.resolve(parentLazy)));
       codes.parentDrizzle = scopeCodeOf(await captureRejection(() => Promise.resolve(parentDrizzle)));
     });
 
-    validDrizzleMarker = (await drizzle(tx.driver as Sql).execute(drizzleSql.raw(MARKER_SQL)))[0]?.marker;
+    validDrizzleMarker = (await drizzle(requireSqlDriver(tx)).execute(drizzleSql.raw(MARKER_SQL)))[0]?.marker;
   });
   return { ...codes, validDrizzleMarker };
 }
@@ -185,12 +214,12 @@ async function runLifecycleProbe(realSql: Sql) {
   let setConfigAfterClose = false;
   const setupSql = wrapBeginUnsafe(realSql, (raw, stmt, args) => {
     if (outerClosed && stmt.includes("set_config")) setConfigAfterClose = true;
-    if (!stmt.includes("current_setting($1, true)")) return raw.unsafe(stmt, args as never[]);
+    if (!stmt.includes("current_setting($1, true)")) return raw.unsafe(stmt, args);
     setupStarted.resolve();
-    return setupRelease.promise.then(() => raw.unsafe(stmt, args as never[]));
+    return setupRelease.promise.then(() => raw.unsafe(stmt, args));
   });
 
-  let detached!: Promise<unknown>;
+  let detached!: Promise<Error | undefined>;
   let detachedWorkRan = false;
   const outerErr = await captureRejection(() =>
     new DrizzleTransactionManager({ sql: setupSql }).withinTransaction(async (tx) => {
@@ -220,8 +249,8 @@ async function runLifecycleProbe(realSql: Sql) {
 }
 
 async function runHandoffRacePostgresProbe(realSql: Sql, rootMode: "resolve" | "reject") {
-  const ready = createDeferred<unknown>();
-  const markerResult = createDeferred<unknown>();
+  const ready = createDeferred<UnsafeResult>();
+  const markerResult = createDeferred<UnsafeResult>();
   const rootDone = createDeferred<string>();
   const primary = new Error("pg17-root-primary-handoff-error");
   let setConfigCalls = 0;
@@ -230,20 +259,20 @@ async function runHandoffRacePostgresProbe(realSql: Sql, rootMode: "resolve" | "
   const raceSql = wrapBeginUnsafe(realSql, (raw, stmt, args) => {
     if (stmt.includes("set_config($1, $2, true)")) {
       setConfigCalls += 1;
-      if (!held && args[1] === "inventory.release") {
+      if (!held && args?.[1] === "inventory.release") {
         held = true;
-        void raw.unsafe(stmt, args as never[]).then(
+        void raw.unsafe(stmt, args).then(
           (rows) => ready.resolve(rows),
-          (error) => ready.reject(error),
+          (error) => ready.reject(error instanceof Error ? error : new Error(String(error))),
         );
         return markerResult.promise;
       }
     }
-    return raw.unsafe(stmt, args as never[]);
+    return raw.unsafe(stmt, args);
   });
 
   let capturedRoot!: TransactionContext;
-  let detached!: Promise<unknown>;
+  let detached!: Promise<Error | undefined>;
   let detachedWorkRan = false;
   let rootHandleBeforeSettle: string | undefined;
   let rootHandleAfterSettle: string | undefined;
@@ -294,7 +323,7 @@ async function runSqlStateAndLookAlikeProbe(manager: DrizzleTransactionManager) 
   const drizzle3f = await captureRejection(() =>
     manager.withinTransaction(async (tx) => {
       await tx.withOperationScope("inventory.release", async (child) => {
-        await drizzle(child.driver as Sql).execute(
+        await drizzle(requireSqlDriver(child)).execute(
           drizzleSql.raw("create table phase2a1_qa_nonexistent_schema.test (id int)"),
         );
       });
@@ -317,11 +346,11 @@ async function runSqlStateAndLookAlikeProbe(manager: DrizzleTransactionManager) 
   });
 
   return {
-    drizzle3fCause: (drizzle3f as { cause?: { code?: string } })?.cause?.code,
+    drizzle3fCause: causePgCodeOf(drizzle3f),
     drizzle3fExtracted: postgresErrorCode(drizzle3f),
     drizzle3fIsPg: isPostgresError(drizzle3f),
     swallowedIsCommit: swallowed3f instanceof TransactionCommitError,
-    swallowedCode: (swallowed3f as { code?: string })?.code,
+    swallowedCode: pgCodeOf(swallowed3f),
     lookAlikePreserved,
     restoredMarker,
   };
@@ -372,11 +401,7 @@ describe("Phase 2A.1 QA remediation regressions (PG17)", () => {
   it("poisons and rolls back a real PG17 write when restore rejects with undefined", async () => {
     await connection.sql`create temp table if not exists p2a1_undef_restore (id text primary key)`;
     await connection.sql`truncate p2a1_undef_restore`;
-    const faultSql = wrapBeginUnsafe(connection.sql, (raw, stmt, args) =>
-      stmt.includes("set_config($1, $2, true)") && args[1] === "qa-ambient"
-        ? Promise.reject()
-        : raw.unsafe(stmt, args as never[]),
-    );
+    const faultSql = createUndefinedRestoreFaultSql(connection.sql, "qa-ambient");
     const faultManager = new DrizzleTransactionManager({ sql: faultSql });
 
     const txErr = await captureRejection(() =>

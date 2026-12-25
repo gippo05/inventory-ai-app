@@ -14,6 +14,11 @@ import {
   type ObjectStorage,
   type PutObjectInput,
 } from "../../src/modules/catalog/application/ports/object-storage";
+import type {
+  NormalizedProductImage,
+  ProductImageValidationError,
+} from "../../src/modules/catalog/application/ports/product-image-normalizer";
+import type { Result } from "../../src/shared/primitives/result";
 import { SharpProductImageNormalizer } from "../../src/modules/catalog/infrastructure/media/sharp-product-image-normalizer";
 import {
   CloudflareR2ObjectStorage,
@@ -99,7 +104,7 @@ describe("InMemoryObjectStorage", () => {
 
     const firstRead = storage.readBytes(objectKey);
     expect(firstRead).toEqual(Uint8Array.from([1, 2, 3]));
-    if (firstRead) firstRead[0] = 7;
+    mutateFirstByte(firstRead);
     expect(storage.readBytes(objectKey)).toEqual(Uint8Array.from([1, 2, 3]));
   });
 });
@@ -108,18 +113,27 @@ type SentCommand = Parameters<R2CommandSender["send"]>[0];
 
 class StubR2Client implements R2CommandSender {
   readonly commands: SentCommand[] = [];
-  responses: Array<unknown | Error> = [];
+  responses: Array<object | Error> = [];
 
-  send(command: SentCommand): Promise<unknown> {
+  send(command: SentCommand): Promise<object> {
     this.commands.push(command);
     const response = this.responses.shift();
-    if (response instanceof Error || (typeof response === "object" && response !== null && "throwMe" in response)) {
+    if (response instanceof Error || (response !== undefined && "throwMe" in response)) {
       return Promise.resolve().then(() => {
         throw response;
       });
     }
     return Promise.resolve(response ?? {});
   }
+}
+
+function mutateFirstByte(bytes: Uint8Array | null): void {
+  if (bytes) bytes[0] = 7;
+}
+
+function assertPutObjectCommand(command: SentCommand): PutObjectCommand {
+  if (!(command instanceof PutObjectCommand)) throw new TypeError("Expected PutObjectCommand");
+  return command;
 }
 
 function providerError(
@@ -151,8 +165,8 @@ describe("CloudflareR2ObjectStorage", () => {
     expect(await storage.putIfAbsent(input)).toMatchObject({ ok: true });
     const command = client.commands[0];
     expect(command).toBeInstanceOf(PutObjectCommand);
-    if (!(command instanceof PutObjectCommand)) throw new TypeError("Expected PutObjectCommand");
-    expect(command.input).toMatchObject({
+    const putCommand = assertPutObjectCommand(command);
+    expect(putCommand.input).toMatchObject({
       Bucket: "catalog-media",
       Key: objectKey,
       Body: input.bytes,
@@ -279,6 +293,11 @@ function makeImage(
   return pipeline[format]().toBuffer();
 }
 
+function assertNormalized(result: Result<NormalizedProductImage, ProductImageValidationError>): NormalizedProductImage {
+  if (!result.ok) throw new Error("Expected normalized product image");
+  return result.value;
+}
+
 function makeAnimatedWebp(): Promise<Buffer> {
   const red = Buffer.alloc(2 * 2 * 4);
   const blue = Buffer.alloc(2 * 2 * 4);
@@ -308,13 +327,13 @@ describe("SharpProductImageNormalizer", () => {
     });
 
     expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.contentType).toBe("image/webp");
-    expect(result.value.width).toBe(12);
-    expect(result.value.height).toBe(8);
-    expect(result.value.byteLength).toBe(result.value.bytes.byteLength);
-    expect(result.value.sha256).toMatch(/^[a-f0-9]{64}$/u);
-    expect((await sharp(result.value.bytes).metadata()).format).toBe("webp");
+    const normalized = assertNormalized(result);
+    expect(normalized.contentType).toBe("image/webp");
+    expect(normalized.width).toBe(12);
+    expect(normalized.height).toBe(8);
+    expect(normalized.byteLength).toBe(normalized.bytes.byteLength);
+    expect(normalized.sha256).toMatch(/^[a-f0-9]{64}$/u);
+    expect((await sharp(normalized.bytes).metadata()).format).toBe("webp");
   });
 
   it("applies orientation, caps dimensions, and strips metadata", async () => {
@@ -335,10 +354,10 @@ describe("SharpProductImageNormalizer", () => {
     });
 
     expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.width).toBe(1_000);
-    expect(result.value.height).toBe(2_000);
-    const metadata = await sharp(result.value.bytes).metadata();
+    const normalized = assertNormalized(result);
+    expect(normalized.width).toBe(1_000);
+    expect(normalized.height).toBe(2_000);
+    const metadata = await sharp(normalized.bytes).metadata();
     expect(metadata.orientation).toBeUndefined();
     expect(metadata.exif).toBeUndefined();
   });

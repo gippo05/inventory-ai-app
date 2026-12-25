@@ -3,7 +3,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
 import postgres, { type Sql } from "postgres";
 
-import { DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
+import { asProductId, DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
 import { DrizzleInventoryRepositoryFactory, ReceiveStock } from "../../src/modules/inventory";
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
 import {
@@ -97,14 +97,14 @@ test.describe("Sprint 3G Orders, Wholesale UI, and later Payment acceptance", ()
       await receiveStock.execute({
         businessId,
         locationId,
-        productId: productId as never,
+        productId: asProductId(productId),
         quantity: BigInt(20),
         idempotencyKey: `orders-e2e-seed-${productId}`,
       });
       await receiveStock.execute({
         businessId,
         locationId,
-        productId: componentId as never,
+        productId: asProductId(componentId),
         quantity: BigInt(40),
         idempotencyKey: `orders-e2e-seed-${componentId}`,
       });

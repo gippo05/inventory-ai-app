@@ -11,85 +11,150 @@ import {
   DrizzleTransactionManager,
   getInternalTransactionHandle,
   withTransactionContext,
+  type TransactionDriver,
 } from "../../src/shared/infrastructure/database/transaction-manager";
+
+type FakeRow = {
+  readonly statement?: string;
+  readonly value?: string | null;
+  readonly set_config?: string;
+  readonly ok?: number;
+};
 
 interface Deferred<T = void> {
   readonly promise: Promise<T>;
   readonly resolve: (value: T) => void;
-  readonly reject: (reason?: unknown) => void;
+  readonly reject: (reason?: Error) => void;
 }
 
 function createDeferred<T = void>(): Deferred<T> {
   let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
+  let reject!: (reason?: Error) => void;
   const promise = new Promise<T>((r, rej) => { resolve = r; reject = rej; });
   return { promise, resolve, reject };
 }
 
-function scopeCodeSync(fn: () => unknown): string | undefined {
+const BASE_SQL: Sql = postgres("postgres://127.0.0.1:1/test", { max: 1 });
+
+function unimplementedTxMethod(): Promise<never> {
+  return Promise.reject(new Error("unimplemented fake tx method"));
+}
+
+const BASE_TX: TransactionSql = Object.assign(
+  postgres("postgres://127.0.0.1:1/test", { max: 1 }),
+  { savepoint: unimplementedTxMethod, prepare: unimplementedTxMethod },
+);
+
+function createFakeTx<TQuery>(handlers: {
+  readonly tagged: () => TQuery;
+  readonly unsafe: (stmt: string, params?: readonly unknown[]) => TQuery;
+  readonly file: () => TQuery;
+}): TransactionSql {
+  return new Proxy(BASE_TX, {
+    apply: () => handlers.tagged(),
+    get(_target, prop) {
+      if (prop === "unsafe") return handlers.unsafe;
+      if (prop === "file") return handlers.file;
+      if (prop === "options") return BASE_SQL.options;
+    },
+    set: () => true,
+  });
+}
+
+function createFakeSql(begin: <T>(fn: (tx: TransactionSql) => Promise<T>) => Promise<T>): Sql {
+  return new Proxy(BASE_SQL, {
+    get(target, prop) {
+      if (prop === "begin") return begin;
+      if (prop === "options") return target.options;
+    },
+  });
+}
+
+function scopeCodeSync<T>(fn: () => T): string | undefined {
   try {
     fn();
     return undefined;
   } catch (error) {
-    return scopeCodeOf(error);
+    return error instanceof Error ? scopeCodeOf(error) : undefined;
   }
 }
 
-async function captureRejection(work: () => Promise<unknown>): Promise<unknown> {
+async function captureRejection<T>(work: () => Promise<T>): Promise<Error | undefined> {
   try {
     await work();
     return undefined;
   } catch (error) {
-    return error;
+    if (error instanceof Error) return error;
+    throw new Error(`Unexpected non-Error rejection: ${String(error)}`, { cause: error });
   }
 }
 
-function scopeCodeOf(error: unknown): string | undefined {
+function scopeCodeOf(error: Error | undefined): string | undefined {
   return error instanceof TransactionScopeError ? error.code : undefined;
 }
 
 function makePgError(code: string, message = `pg-${code}`): postgres.PostgresError {
-  return new postgres.PostgresError({ message, code, severity: "ERROR" } as never);
+  const err = new postgres.PostgresError("");
+  err.message = message;
+  err.code = code;
+  err.severity = "ERROR";
+  return err;
 }
 
-interface FakeLazyQuery extends Promise<readonly Record<string, unknown>[]> {
+interface FakeLazyQuery {
+  then<TResult1 = readonly FakeRow[], TResult2 = never>(
+    onfulfilled?: ((value: readonly FakeRow[]) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: Error) => TResult2 | PromiseLike<TResult2>) | null,
+  ): Promise<TResult1 | TResult2>;
+  catch<TResult = never>(
+    onrejected?: ((reason: Error) => TResult | PromiseLike<TResult>) | null,
+  ): Promise<readonly FakeRow[] | TResult>;
+  finally(onfinally?: (() => void) | null): Promise<readonly FakeRow[]>;
   execute(): FakeLazyQuery;
-  forEach(fn: (row: unknown) => void): Promise<void>;
-  readable(): Promise<readonly Record<string, unknown>[]>;
-  writable(): Promise<readonly Record<string, unknown>[]>;
+  forEach(fn: (row: FakeRow) => void): Promise<void>;
+  readable(): Promise<readonly FakeRow[]>;
+  writable(): Promise<readonly FakeRow[]>;
   values(): FakeLazyQuery;
-  cursor(): AsyncIterable<readonly Record<string, unknown>[]>;
+  cursor(): AsyncIterable<readonly FakeRow[]>;
 }
+
+type LazyUnsafeQuery = ReturnType<TransactionSql["unsafe"]>;
 
 interface StaleScopeHandles {
-  awaitQuery?: FakeLazyQuery;
-  exec?: FakeLazyQuery;
-  forEach?: FakeLazyQuery;
-  cursor?: AsyncIterable<readonly Record<string, unknown>[]>;
-  readable?: FakeLazyQuery;
-  writable?: FakeLazyQuery;
+  awaitQuery?: ReturnType<LazyUnsafeQuery["values"]>;
+  exec?: LazyUnsafeQuery;
+  forEach?: LazyUnsafeQuery;
+  cursor?: AsyncIterable<readonly postgres.Row[]>;
+  readable?: LazyUnsafeQuery;
+  writable?: LazyUnsafeQuery;
 }
 
 const THEN_KEY = "then" as const;
 
 function createLazyQuery(statement: string, log: string[]): FakeLazyQuery {
   let ran = false;
-  const run = (): Promise<readonly Record<string, unknown>[]> => {
+  const run = (): Promise<readonly FakeRow[]> => {
     if (!ran) {
       ran = true;
       log.push(statement);
     }
     return Promise.resolve([{ statement }]);
   };
-  const query = Object.create(Promise.prototype) as FakeLazyQuery;
-  Object.assign(query, {
-    catch: (fail?: (reason: unknown) => unknown) => run().catch(fail),
-    finally: (fin?: () => unknown) => run().finally(fin),
+  const query: FakeLazyQuery = {
+    [THEN_KEY](ok, fail) {
+      return run().then(ok, fail);
+    },
+    catch(fail) {
+      return run().catch(fail);
+    },
+    finally(fin) {
+      return run().finally(fin);
+    },
     execute: () => {
       void run();
       return query;
     },
-    forEach: async (fn: (row: unknown) => void) => {
+    forEach: async (fn: (row: FakeRow) => void) => {
       const rows = await run();
       for (const row of rows) fn(row);
     },
@@ -101,29 +166,25 @@ function createLazyQuery(statement: string, log: string[]): FakeLazyQuery {
         next: () => run().then((rows) => ({ value: rows, done: false })),
       }),
     }),
-  });
-  Object.defineProperty(query, THEN_KEY, {
-    value: (ok?: (value: readonly Record<string, unknown>[]) => unknown, fail?: (reason: unknown) => unknown) =>
-      run().then(ok, fail),
-    enumerable: true,
-    configurable: true,
-  });
+  };
   return query;
 }
 
 function createLazyDriverManager() {
   const executed: string[] = [];
-  const fakeTx: TransactionSql = Object.assign(
-    () => createLazyQuery("tagged", executed),
-    { unsafe: (stmt: string) => createLazyQuery(stmt, executed), file: () => createLazyQuery("file", executed) },
-  ) as never;
-  const sql: Sql = {
-    options: { parsers: new Map(), serializers: new Map() },
-    begin<T>(fn: (tx: TransactionSql) => Promise<T>): Promise<T> {
-      return fn(fakeTx);
-    },
-  } as never;
+  const fakeTx = createFakeTx({
+    tagged: () => createLazyQuery("tagged", executed),
+    unsafe: (stmt: string) => createLazyQuery(stmt, executed),
+    file: () => createLazyQuery("file", executed),
+  });
+  const sql = createFakeSql((fn) => fn(fakeTx));
   return { manager: new DrizzleTransactionManager({ sql }), executed };
+}
+
+function requirePublicLazyDriver(context: TransactionContext): TransactionDriver {
+  if (!(context.driver instanceof Object && "unsafe" in context.driver)) throw new Error("Expected public lazy transaction driver");
+  // SAFETY: Verified public context.driver object exposes the scoped TransactionDriver unsafe method.
+  return context.driver as TransactionDriver;
 }
 
 async function runLazyDriverProbe() {
@@ -133,7 +194,7 @@ async function runLazyDriverProbe() {
     const stale: StaleScopeHandles = {};
 
     await tx.withOperationScope("inventory.release", (child) => {
-      const drv = child.driver as { unsafe: (s: string) => FakeLazyQuery };
+      const drv = requirePublicLazyDriver(child);
       stale.awaitQuery = drv.unsafe("stale-then").values();
       stale.exec = drv.unsafe("stale-exec");
       stale.forEach = drv.unsafe("stale-foreach");
@@ -143,7 +204,7 @@ async function runLazyDriverProbe() {
       return Promise.resolve();
     });
 
-    const parentLazy = (tx.driver as { unsafe: (s: string) => FakeLazyQuery }).unsafe("overlap-then");
+    const parentLazy = requirePublicLazyDriver(tx).unsafe("overlap-then");
     await tx.withOperationScope("inventory.reserve", async () => {
       codes.overlap = scopeCodeOf(await captureRejection(() => Promise.resolve(parentLazy)));
     });
@@ -162,15 +223,15 @@ interface MockDriverOptions {
   readonly delayRollback?: { readonly started: Deferred; readonly release: Deferred };
   readonly pauseCurrentSetting?: { readonly started: Deferred; readonly release: Deferred };
   readonly holdSetConfigResult?: {
-    readonly ready: Deferred<readonly Record<string, unknown>[]>;
-    readonly result: Deferred<readonly Record<string, unknown>[]>;
+    readonly ready: Deferred<readonly FakeRow[]>;
+    readonly result: Deferred<readonly FakeRow[]>;
   };
   readonly failRestoreWithUndefined?: boolean;
   readonly failQueryOnce?: Error;
 }
 
 function wrapHeldSetConfig(
-  execUnsafe: (stmt: string, params?: readonly unknown[]) => Promise<readonly Record<string, unknown>[]>,
+  execUnsafe: (stmt: string, params?: readonly unknown[]) => Promise<readonly FakeRow[]>,
   settings: Map<string, string>,
   statements: string[],
   hold: MockDriverOptions["holdSetConfigResult"],
@@ -196,7 +257,7 @@ function createMockDriverManager(options: MockDriverOptions = {}) {
   let uncaught: unknown;
   let failQuery = options.failQueryOnce;
 
-  const execUnsafe = async (stmt: string, params: readonly unknown[] = []) => {
+  const execUnsafe = async (stmt: string, params: readonly unknown[] = []): Promise<readonly FakeRow[]> => {
     statements.push(stmt);
     if (stmt.includes("current_setting")) {
       if (options.pauseCurrentSetting) {
@@ -221,35 +282,28 @@ function createMockDriverManager(options: MockDriverOptions = {}) {
   };
 
   const unsafe = wrapHeldSetConfig(execUnsafe, settings, statements, options.holdSetConfigResult);
-  const fakeTx: TransactionSql = Object.assign(
-    () => execUnsafe("tagged"),
-    { unsafe, file: () => execUnsafe("file") },
-  ) as never;
-
-  const sql: Sql = {
-    options: { parsers: new Map(), serializers: new Map() },
-    async begin<T>(fn: (tx: TransactionSql) => Promise<T>): Promise<T> {
-      try {
-        const res = await fn(fakeTx);
-        if (uncaught !== undefined) throw uncaught;
-        committed = true;
-        return res;
-      } catch (err) {
-        if (options.delayRollback) {
-          options.delayRollback.started.resolve();
-          await options.delayRollback.release.promise;
-        }
-        throw err;
+  const fakeTx = createFakeTx({ tagged: () => execUnsafe("tagged"), unsafe, file: () => execUnsafe("file") });
+  const sql = createFakeSql(async (fn) => {
+    try {
+      const res = await fn(fakeTx);
+      if (uncaught !== undefined) throw uncaught;
+      committed = true;
+      return res;
+    } catch (err) {
+      if (options.delayRollback) {
+        options.delayRollback.started.resolve();
+        await options.delayRollback.release.promise;
       }
-    },
-  } as never;
+      throw err;
+    }
+  });
 
   return { manager: new DrizzleTransactionManager({ sql }), settings, statements, isCommitted: () => committed };
 }
 
 async function runHandoffRace(rootMode: "resolve" | "reject") {
-  const ready = createDeferred<readonly Record<string, unknown>[]>();
-  const markerResult = createDeferred<readonly Record<string, unknown>[]>();
+  const ready = createDeferred<readonly FakeRow[]>();
+  const markerResult = createDeferred<readonly FakeRow[]>();
   const rootDone = createDeferred<string>();
   const primary = new Error("root-primary-handoff-error");
   const { manager, statements, isCommitted } = createMockDriverManager({
@@ -257,7 +311,7 @@ async function runHandoffRace(rootMode: "resolve" | "reject") {
   });
 
   let capturedRoot!: TransactionContext;
-  let detached!: Promise<unknown>;
+  let detached!: Promise<Error | undefined>;
   let detachedWorkRan = false;
   let rootHandleBeforeSettle: string | undefined;
   let rootHandleAfterSettle: string | undefined;
@@ -351,7 +405,7 @@ describe("Phase 2A.1 QA remediation regressions (unit)", () => {
     const release = createDeferred();
     const { manager, statements } = createMockDriverManager({ pauseCurrentSetting: { started, release } });
     let detachedWorkRan = false;
-    let detachedPromise!: Promise<unknown>;
+    let detachedPromise!: Promise<Error | undefined>;
 
     const outerErr = await captureRejection(() =>
       manager.withinTransaction(async (tx) => {
@@ -401,8 +455,8 @@ describe("Phase 2A.1 QA remediation regressions (unit)", () => {
     hApp.settings.set("request.inventory_internal_operation", "qa-ambient");
     const lookAlike = Object.assign(new Error("app-lookalike"), { name: "PostgresError", severity: "ERROR", code: "23505" });
     const unboundPgErr = makePgError("23505", "foreign-connection-error");
-    let lookAlikeCaught: unknown;
-    let unboundPgCaught: unknown;
+    let lookAlikeCaught: Error | undefined;
+    let unboundPgCaught: Error | undefined;
     await hApp.manager.withinTransaction(async (tx) => {
       lookAlikeCaught = await captureRejection(() => tx.withOperationScope("inventory.release", () => { throw lookAlike; }));
       unboundPgCaught = await captureRejection(() => tx.withOperationScope("inventory.reserve", () => { throw unboundPgErr; }));
@@ -444,8 +498,8 @@ describe("Phase 2A.1 QA remediation regressions (unit)", () => {
     });
     const closedRootCode = scopeCodeOf(await captureRejection(() => Promise.resolve().then(() => getInternalTransactionHandle(capturedRoot))));
     let capturedFixture!: TransactionContext;
-    const rawTx: TransactionSql = Object.assign(() => Promise.resolve([]), { unsafe: () => Promise.resolve([{ ok: 1 }]), file: () => Promise.resolve([]) }) as never;
-    const fixtureValue = await withTransactionContext(rawTx, { parsers: new Map(), serializers: new Map() } as never, (ctx) => {
+    const rawTx = createFakeTx({ tagged: () => Promise.resolve([]), unsafe: () => Promise.resolve([{ ok: 1 }]), file: () => Promise.resolve([]) });
+    const fixtureValue = await withTransactionContext(rawTx, BASE_SQL.options, (ctx) => {
       capturedFixture = ctx;
       return ctx.query("select 1");
     });

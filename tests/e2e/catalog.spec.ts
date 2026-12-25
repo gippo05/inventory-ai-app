@@ -30,7 +30,7 @@ async function signIn(page: Page, email: string, password: string, workspace: st
     throw new Error(`Browser sign-in stopped before the Auth request: ${message ?? "unknown"}`);
   }
   if (!authResponse.ok()) {
-    const body = await authResponse.json().catch(() => ({})) as { readonly error_code?: string; readonly code?: string };
+    const body: { readonly error_code?: string; readonly code?: string } = await authResponse.json().catch(() => ({}));
     throw new Error(`Local Supabase sign-in rejected: HTTP ${authResponse.status()} ${body.error_code ?? body.code ?? "unknown"}`);
   }
   await expect(page).toHaveURL(new RegExp(`businessId=`, "u"));

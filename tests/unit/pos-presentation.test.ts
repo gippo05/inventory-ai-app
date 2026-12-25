@@ -15,12 +15,18 @@ import {
   typedPosLineIdentity,
   updatePosCartLineQuantity,
   removePosCartLine,
+  type PosLinePreview,
 } from "../../src/app/presentation/pos/pos-presentation";
 import type { PosSellableViewModel } from "../../src/app/presentation/pos/pos-view-model";
 import { V1_OPERATING_CURRENCY, type MoneySnapshot } from "../../src/shared/primitives/money";
 
 function price(minorUnits: number | string): MoneySnapshot {
   return { minorUnits: String(minorUnits), currency: V1_OPERATING_CURRENCY };
+}
+
+function assertOkLinePreview(preview: PosLinePreview): Extract<PosLinePreview, { ok: true }> {
+  if (!preview.ok) throw new Error("Expected ok preview");
+  return preview;
 }
 
 function item(overrides: Partial<PosSellableViewModel> = {}): PosSellableViewModel {
@@ -84,8 +90,8 @@ describe("POS presentation behavior", () => {
       finalUnitPrice: price(1224),
       lineTotal: price(3672),
     });
-    if (!preview.ok) throw new Error("Expected ok preview");
-    expect(formatPosMoney(preview.lineTotal)).toBe("PHP 36.72");
+    const okPreview = assertOkLinePreview(preview);
+    expect(formatPosMoney(okPreview.lineTotal)).toBe("PHP 36.72");
   });
 
   it("calculates cash tender and change without sending tender as payment", () => {

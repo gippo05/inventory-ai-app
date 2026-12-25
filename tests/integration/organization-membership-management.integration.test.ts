@@ -77,32 +77,32 @@ describe("Organization membership management application and RLS", () => {
     actorId: string,
     work: (client: QueryClient) => Promise<T>,
   ): Promise<T> {
-    return await database().sql.begin(async (client) => {
+    return await database().sql.begin<Promise<T>>(async (client) => {
       await client.unsafe("set local role authenticated");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
-    }) as Promise<T>;
+    });
   }
 
   async function asFixtureActor<T>(
     actorId: string,
     work: (client: QueryClient) => Promise<T>,
   ): Promise<T> {
-    return await database().sql.begin(async (client) => {
+    return await database().sql.begin<Promise<T>>(async (client) => {
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
-    }) as Promise<T>;
+    });
   }
 
   async function asInventoryActor<T>(
     actorId: string,
     work: (client: QueryClient) => Promise<T>,
   ): Promise<T> {
-    return await runtimeDatabase().sql.begin(async (client) => {
+    return await runtimeDatabase().sql.begin<Promise<T>>(async (client) => {
       await client.unsafe("set local role inventory_app");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
-    }) as Promise<T>;
+    });
   }
 
   function context(

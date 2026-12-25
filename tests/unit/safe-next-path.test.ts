@@ -27,6 +27,7 @@ describe("safeNextPath", () => {
   it("uses only the first scalar value and rejects malformed escapes", () => {
     expect(safeNextPath(["/first", "/second"])).toBe("/first");
     expect(safeNextPath("/%zz")).toBe("/");
-    expect(safeNextPath(undefined)).toBe("/");
+    const missingNext: string | string[] | undefined = undefined;
+    expect(safeNextPath(missingNext)).toBe("/");
   });
 });

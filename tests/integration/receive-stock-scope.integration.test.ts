@@ -76,21 +76,27 @@ function assertReceiveStockFailure(caught: Error | undefined, expectedCode: Rece
   return caught;
 }
 
-function describeCommitFailure(cause: Error | undefined) {
+function describeCommitFailure(cause: unknown) {
   if (!(cause instanceof TransactionCommitError)) return null;
   return { phase: cause.phase, reason: cause.reason, code: cause.code, sqlState: postgresErrorCode(cause) };
 }
 
-function describeScopeFailure(cause: Error | undefined) {
+function describeScopeFailure(cause: unknown) {
   return cause instanceof TransactionScopeError ? cause.code : null;
 }
 
+async function isBlankPooledMarker(client: TransactionContext): Promise<boolean> {
+  const rows = await client.query("select current_setting('request.inventory_internal_operation', true) as value");
+  const value = rows[0]?.value;
+  return value === "" || value === null;
+}
+
 async function runAsFixtureActor<T>(db: DatabaseConnection, actorId: string, work: (client: TransactionSql) => Promise<T>): Promise<T> {
-  const result = await db.sql.begin(async (client) => {
+  const result = await db.sql.begin<Promise<T>>(async (client) => {
     await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
     return work(client);
   });
-  return result as T;
+  return result;
 }
 
 async function clearInventoryRows(db: DatabaseConnection, businessId: string): Promise<void> {
@@ -273,10 +279,10 @@ describe("ReceiveStock Phase 2A.2 scoped transaction PG17 integration", () => {
       availableQuantity: BigInt(10),
     });
 
-    const pooledMarker = await transactions.withinActorTransaction(managerActor, (tx) =>
-      tx.query("select current_setting('request.inventory_internal_operation', true) as value"),
+    const pooledMarkerBlank = await transactions.withinActorTransaction(managerActor, (tx) =>
+      isBlankPooledMarker(tx),
     );
-    expect(pooledMarker[0]?.value === "" || pooledMarker[0]?.value === null).toBe(true);
+    expect(pooledMarkerBlank).toBe(true);
     expect(await readInventoryCounts(db(), businessId)).toEqual({ positions: 1, movements: 1, outbox: 1, idempotency: 1 });
 
     const replay = await service.execute(command("commit-scope-1", BigInt(10)));
@@ -378,7 +384,7 @@ describe("ReceiveStock Phase 2A.2 scoped transaction PG17 integration", () => {
 
     const caught = await captureRejection(() => service.execute(command("deferred-commit-23514", BigInt(8))));
     const typed = assertReceiveStockFailure(caught, "INVALID_STATE");
-    expect(describeCommitFailure(typed.cause instanceof Error ? typed.cause : undefined)).toEqual({
+    expect(describeCommitFailure(typed.cause)).toEqual({
       phase: "commit",
       reason: "INVALID_STATE",
       code: "23514",
@@ -406,7 +412,7 @@ describe("ReceiveStock Phase 2A.2 scoped transaction PG17 integration", () => {
     });
 
     const typed = assertReceiveStockFailure(caught, "PERSISTENCE_FAILED");
-    expect(describeScopeFailure(typed.cause instanceof Error ? typed.cause : undefined)).toBe("OVERLAPPING_SCOPE");
+    expect(describeScopeFailure(typed.cause)).toBe("OVERLAPPING_SCOPE");
     expect(typed.cause).not.toBeInstanceOf(TransactionCommitError);
     expect(await readInventoryCounts(db(), businessId)).toEqual({ positions: 0, movements: 0, outbox: 0, idempotency: 0 });
   });

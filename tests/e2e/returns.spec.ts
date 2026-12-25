@@ -29,7 +29,7 @@ test.describe("Sprint 4 Returns and independent refunds", () => {
     adminAuth = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
     fixture = new ReturnsFixture(databaseUrl);
     await fixture.start();
-    const e2eActors = {} as Record<"OWNER" | "CASHIER", string>;
+    const e2eActors: Partial<Record<"OWNER" | "CASHIER", string>> = {};
     for (const role of ["OWNER", "CASHIER"] as const) {
       const result = await adminAuth.auth.admin.createUser({ email: emails[role], password, email_confirm: true });
       if (result.error || !result.data.user) throw result.error ?? new Error("E2E actor unavailable");

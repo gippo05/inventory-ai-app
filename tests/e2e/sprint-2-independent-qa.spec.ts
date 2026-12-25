@@ -7,7 +7,7 @@ import {
   DrizzleInventoryRepositoryFactory,
   ReceiveStock,
 } from "../../src/modules/inventory";
-import { DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
+import { asProductId, DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
 import {
   asActorId,
   asBusinessId,
@@ -94,7 +94,7 @@ test.describe("Sprint 2 independent inventory E2E", () => {
       await receiveStock.execute({
         businessId,
         locationId,
-        productId: productId as never,
+        productId: asProductId(productId),
         quantity: BigInt(10),
         idempotencyKey: "qa-e2e-receive",
       });

@@ -264,6 +264,21 @@ async function captureRejection(work: () => Promise<object | void>): Promise<Err
   }
 }
 
+function commitFailureCause(sqlState: string | undefined): Error {
+  return sqlState ? createPgError(sqlState, `commit ${sqlState}`) : new Error("commit failed");
+}
+
+function observeCommitCause(typed: ReceiveStockError): readonly [ReceiveStockError["code"], string, string, string | undefined] {
+  const cause = typed.cause;
+  if (cause instanceof TransactionCommitError) return [typed.code, cause.phase, cause.reason, cause.code];
+  return [typed.code, "unexpected", "unexpected", undefined];
+}
+
+function observePgFailure(sqlState: string, caught: Error | undefined, expectedCause: Error): readonly [string, string, boolean, boolean] {
+  if (caught instanceof InventoryRepositoryError) return [sqlState, caught.code, caught.transactionAborted, caught.cause === expectedCause];
+  return [sqlState, "UNEXPECTED", false, false];
+}
+
 async function claimWithFailingQuery(failure: Error, idempotencyKey: string): Promise<Error | undefined> {
   const tx: TransactionContext = {
     kind: "transaction",
@@ -405,16 +420,11 @@ describe("ReceiveStock typed operation scope pilot", () => {
       const h = createHarness();
       const commitErr = new TransactionCommitError(reason, "Transaction commit failed", {
         code: sqlState,
-        cause: sqlState ? createPgError(sqlState, `commit ${sqlState}`) : new Error("commit failed"),
+        cause: commitFailureCause(sqlState),
       });
       h.transactions.commitError = commitErr;
       const typed = assertReceiveStockError(await captureRejection(() => h.service.execute(command())), expectedCode, commitErr);
-      const cause = typed.cause;
-      observed.push(
-        cause instanceof TransactionCommitError
-          ? [typed.code, cause.phase, cause.reason, cause.code]
-          : [typed.code, "unexpected", "unexpected", undefined],
-      );
+      observed.push(observeCommitCause(typed));
     }
     expect(observed).toEqual([
       ["NOT_AUTHORIZED", "commit", "NOT_AUTHORIZED", "42501"],
@@ -430,11 +440,7 @@ describe("ReceiveStock typed operation scope pilot", () => {
     for (const sqlState of ["42501", "23514", "22P02", "23505"]) {
       const pgErr = createPgError(sqlState, `pg ${sqlState}`);
       const caught = await claimWithFailingQuery(pgErr, `pg-${sqlState}`);
-      observed.push(
-        caught instanceof InventoryRepositoryError
-          ? [sqlState, caught.code, caught.transactionAborted, caught.cause === pgErr]
-          : [sqlState, "UNEXPECTED", false, false],
-      );
+      observed.push(observePgFailure(sqlState, caught, pgErr));
     }
     expect(observed).toEqual([
       ["42501", "NOT_AUTHORIZED", true, true],

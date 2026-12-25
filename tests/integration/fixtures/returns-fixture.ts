@@ -3,7 +3,7 @@ import {
   CompletePhysicalSale, CreateWholesaleOrder, FulfillWholesaleOrder,
   DrizzleSalesRepositoryFactory,
 } from "../../../src/modules/sales";
-import { DrizzleCatalogRepositoryFactory, TransactionBoundCatalogCommerceReaderFactory } from "../../../src/modules/catalog";
+import { asBundleId, asProductId, DrizzleCatalogRepositoryFactory, TransactionBoundCatalogCommerceReaderFactory } from "../../../src/modules/catalog";
 import {
   DrizzleInventoryRepositoryFactory, ReceiveStock,
   TransactionBoundInventoryCommerceWriterFactory, TransactionBoundWholesaleInventoryCommerceWriterFactory,
@@ -75,7 +75,8 @@ export class ReturnsFixture {
       CASHIER: asActorId(actorOverrides.CASHIER ?? randomUUID()),
     };
     this.businesses.push(businessId);
-    for (const [role, actor] of Object.entries(actors) as [TestRole, string][]) {
+    for (const role of ["OWNER", "MANAGER", "CASHIER"] as const) {
+      const actor = actors[role];
       this.actors.push(actor);
       if (!actorOverrides[role]) {
         await this.admin.sql`insert into auth.users (id,aud,role,email,email_confirmed_at,created_at,updated_at,raw_app_meta_data,raw_user_meta_data)
@@ -112,14 +113,14 @@ export class ReturnsFixture {
     const contexts = { getExecutionContext: () => Promise.resolve(context()) };
     const receive = new ReceiveStock(contexts, transactions, inventory, new DrizzleCatalogRepositoryFactory());
     for (const productId of [productA, productB]) {
-      await receive.execute({ businessId, locationId, productId: productId as never, quantity: BigInt(100), idempotencyKey: randomUUID() });
+      await receive.execute({ businessId, locationId, productId: asProductId(productId), quantity: BigInt(100), idempotencyKey: randomUUID() });
     }
     const physical = new CompletePhysicalSale(contexts, transactions, sales, catalog, new TransactionBoundInventoryCommerceWriterFactory(inventory));
     const createWholesale = new CreateWholesaleOrder(contexts, transactions, sales, catalog, wholesaleInventory);
     const fulfillWholesale = new FulfillWholesaleOrder(contexts, transactions, sales, wholesaleInventory);
     const sold = async (quantity = BigInt(1), bundle = false, paidMinor?: bigint, fulfilled = true) => {
       const unit = bundle ? BigInt(3000) : BigInt(1000);
-      const line = { targetType: bundle ? "BUNDLE" as const : "PRODUCT" as const, targetId: (bundle ? bundleId : productA) as never, quantity };
+      const line = { targetType: bundle ? "BUNDLE" as const : "PRODUCT" as const, targetId: bundle ? asBundleId(bundleId) : asProductId(productA), quantity };
       let orderId: string;
       if (paidMinor === undefined) {
         const result = await physical.execute({ idempotencyKey: randomUUID(), lines: [{ ...line, selectedPriceTier: "RETAIL", expectedBaseUnitPrice: php(unit) }], payments: [{ method: "CASH", amount: php(unit * quantity) }] });

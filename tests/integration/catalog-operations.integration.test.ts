@@ -7,6 +7,7 @@ import {
   DrizzleCatalogRepositoryFactory,
   TransactionBoundCatalogCommerceReaderFactory,
   type CatalogExecutionContextProvider,
+  type CatalogPriceHistoryEntry,
 } from "../../src/modules/catalog";
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
 import {
@@ -26,6 +27,14 @@ import type { TransactionSql } from "postgres";
 
 function contextProvider(context: ExecutionContext): CatalogExecutionContextProvider {
   return { getExecutionContext: () => Promise.resolve(context) };
+}
+
+function revisionsAscending(a: bigint, b: bigint): number {
+  return a < b ? -1 : 1;
+}
+
+function minorUnitsOrNull(entry: CatalogPriceHistoryEntry): bigint | null {
+  return entry.money?.minorUnits ?? null;
 }
 
 describe("Catalog command/query repository integration", () => {
@@ -77,22 +86,22 @@ describe("Catalog command/query repository integration", () => {
     actorId: typeof ownerActor,
     work: (client: TransactionSql) => Promise<T>,
   ): Promise<T> {
-    return await runtimeDatabase().sql.begin(async (client) => {
+    return await runtimeDatabase().sql.begin<Promise<T>>(async (client) => {
       await client.unsafe("set local role inventory_app");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
-    }) as Promise<T>;
+    });
   }
 
   async function asAuthenticatedActor<T>(
     actorId: typeof ownerActor,
     work: (client: TransactionSql) => Promise<T>,
   ): Promise<T> {
-    return await database().sql.begin(async (client) => {
+    return await database().sql.begin<Promise<T>>(async (client) => {
       await client.unsafe("set local role authenticated");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [actorId]);
       return work(client);
-    }) as Promise<T>;
+    });
   }
 
   beforeAll(async () => {
@@ -227,7 +236,7 @@ describe("Catalog command/query repository integration", () => {
     const imageIds = [randomUUID(), randomUUID()];
     await asRuntimeActor(ownerActor, async (client) => {
       for (const position of [1, 0]) {
-        const imageId = imageIds[position] as string;
+        const imageId = imageIds[position];
         await client.unsafe(
           `insert into public.product_images (
             id, business_id, product_id, object_key, content_type,
@@ -266,7 +275,7 @@ describe("Catalog command/query repository integration", () => {
       ["PRODUCT_RETAIL_PRICE", BigInt(250)],
       ["PRODUCT_TECHNICIAN_PRICE", BigInt(225)],
     ]);
-    expect(history.map((entry) => entry.revision)).toEqual(history.map((entry) => entry.revision).toSorted((a, b) => a < b ? -1 : 1));
+    expect(history.map((entry) => entry.revision)).toEqual(history.map((entry) => entry.revision).toSorted((a, b) => revisionsAscending(a, b)));
 
     const archived = await owner.commands.archiveProduct(businessId, created.id);
     expect(archived).toMatchObject({ status: "INACTIVE" });
@@ -330,9 +339,9 @@ describe("Catalog command/query repository integration", () => {
       currentTechnicianPrice: Money.fromMinorUnits(BigInt(450), "PHP"),
     });
     const bundleHistory = await manager.queries.priceHistory(businessId, { kind: "BUNDLE", id: created.id });
-    expect(bundleHistory.map((entry) => entry.money?.minorUnits ?? null)).toEqual([BigInt(500), null, BigInt(450)]);
+    expect(bundleHistory.map((entry) => minorUnitsOrNull(entry))).toEqual([BigInt(500), null, BigInt(450)]);
     expect(bundleHistory.map((entry) => entry.revision)).toEqual(
-      bundleHistory.map((entry) => entry.revision).toSorted((a, b) => a < b ? -1 : 1),
+      bundleHistory.map((entry) => entry.revision).toSorted((a, b) => revisionsAscending(a, b)),
     );
 
     const archived = await manager.commands.archiveBundle(businessId, created.id);

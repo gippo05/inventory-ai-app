@@ -13,6 +13,7 @@ import { isPostgresError, postgresErrorCode } from "../../src/shared/infrastruct
 import {
   DrizzleTransactionManager,
   getInternalTransactionHandle,
+  type TransactionDriver,
 } from "../../src/shared/infrastructure/database/transaction-manager";
 
 interface CyclicCauseError {
@@ -26,17 +27,105 @@ interface SimulatedPgOptions {
   readonly failNextQueryError?: Error;
 }
 
-function makePgError(code: string, message = `pg-${code}`): postgres.PostgresError {
-  return new postgres.PostgresError({ message, code, severity: "ERROR" } as never);
+type FakeQueryRow = {
+  readonly value?: string | null;
+  readonly set_config?: string;
+  readonly ok?: number;
+};
+
+interface FakePendingQuery extends Promise<readonly FakeQueryRow[]> {
+  values(): FakePendingQuery;
+  execute(): FakePendingQuery;
 }
 
-async function captureError(work: () => Promise<unknown>): Promise<unknown> {
+const BASE_SQL: Sql = postgres("postgres://127.0.0.1:1/test", { max: 1 });
+
+function unimplementedTxMethod(): Promise<never> {
+  return Promise.reject(new Error("unimplemented fake tx method"));
+}
+
+const BASE_TX: TransactionSql = Object.assign(
+  postgres("postgres://127.0.0.1:1/test", { max: 1 }),
+  { savepoint: unimplementedTxMethod, prepare: unimplementedTxMethod },
+);
+
+function createFakeTx(
+  makeQuery: (statement: string, params?: readonly unknown[]) => FakePendingQuery,
+): TransactionSql {
+  return new Proxy(BASE_TX, {
+    apply: () => makeQuery("tagged"),
+    get(_target, prop) {
+      if (prop === "unsafe") return (stmt: string, params: readonly unknown[] = []) => makeQuery(stmt, params);
+      if (prop === "file") return () => makeQuery("file");
+      if (prop === "options") return BASE_SQL.options;
+    },
+    set: () => true,
+  });
+}
+
+function createFakeSql(begin: <T>(fn: (tx: TransactionSql) => Promise<T>) => Promise<T>): Sql {
+  return new Proxy(BASE_SQL, {
+    get(target, prop) {
+      if (prop === "begin") return begin;
+      if (prop === "options") return target.options;
+    },
+  });
+}
+
+function makePgError(code: string, message = `pg-${code}`): postgres.PostgresError {
+  const err = new postgres.PostgresError("");
+  err.message = message;
+  err.code = code;
+  err.severity = "ERROR";
+  return err;
+}
+
+function asInvalidOperation(raw: string): TransactionOperation {
+  // SAFETY: Deliberate forged runtime string to verify withOperationScope rejects unknown operations.
+  return raw as TransactionOperation;
+}
+
+function requirePublicDriver(context: TransactionContext): TransactionDriver {
+  const { driver } = context;
+  if (driver !== null && driver instanceof Object && "unsafe" in driver) {
+    // SAFETY: Verified public context.driver object exposes the postgres.js unsafe method.
+    return driver as TransactionDriver;
+  }
+  throw new Error("Expected public SQL transaction driver");
+}
+
+async function captureError<T>(work: () => Promise<T>): Promise<Error | undefined> {
   try {
     await work();
     return undefined;
   } catch (err) {
-    return err;
+    if (err instanceof Error) return err;
+    throw new Error(`Unexpected non-Error rejection: ${String(err)}`, { cause: err });
   }
+}
+
+function expectError(value: Error | undefined): Error {
+  expect(value).toBeInstanceOf(Error);
+  if (!(value instanceof Error)) throw new TypeError(`Expected Error, got ${String(value)}`);
+  return value;
+}
+
+function expectScopeError(value: Error | undefined): TransactionScopeError {
+  expect(value).toBeInstanceOf(TransactionScopeError);
+  if (!(value instanceof TransactionScopeError)) throw new TypeError(`Expected TransactionScopeError, got ${String(value)}`);
+  return value;
+}
+
+function expectCommitError(value: Error | undefined): TransactionCommitError {
+  expect(value).toBeInstanceOf(TransactionCommitError);
+  if (!(value instanceof TransactionCommitError)) throw new TypeError(`Expected TransactionCommitError, got ${String(value)}`);
+  return value;
+}
+
+function expectPgError(value: Error | undefined): postgres.PostgresError {
+  expect(value).toBeInstanceOf(postgres.PostgresError);
+  if (!(value instanceof postgres.PostgresError)) throw new TypeError(`Expected PostgresError, got ${String(value)}`);
+  return value;
 }
 
 function runInScope<T>(
@@ -59,8 +148,8 @@ function createHarness(options: SimulatedPgOptions = {}) {
   let releaseGate: (() => void) | undefined;
   const gate = options.delayCurrentSettingMs ? new Promise<void>((resolve) => { releaseGate = resolve; }) : undefined;
 
-  function makeQuery(statement: string, params: readonly unknown[] = []) {
-    const run = async (): Promise<readonly Record<string, unknown>[]> => {
+  function makeQuery(statement: string, params: readonly unknown[] = []): FakePendingQuery {
+    const run = async (): Promise<readonly FakeQueryRow[]> => {
       statements.push(statement);
       if (txAborted) {
         const err = makePgError("25P02", "current transaction is aborted");
@@ -94,35 +183,29 @@ function createHarness(options: SimulatedPgOptions = {}) {
       }
       return [{ ok: 1 }];
     };
-    const p = run() as Promise<readonly Record<string, unknown>[]> & { values: () => unknown; execute: () => unknown };
-    p.values = () => p;
-    p.execute = () => p;
+    const p: FakePendingQuery = Object.assign(run(), {
+      values: () => p,
+      execute: () => p,
+    });
     return p;
   }
 
-  const fakeTx: TransactionSql = Object.assign(
-    (_strings: TemplateStringsArray, ..._args: unknown[]) => makeQuery("tagged"),
-    { unsafe: (stmt: string, params: readonly unknown[] = []) => makeQuery(stmt, params), file: () => makeQuery("file") },
-  ) as never;
-
-  const sql: Sql = {
-    options: { parsers: new Map(), serializers: new Map() },
-    async begin<T>(fn: (tx: TransactionSql) => Promise<T>): Promise<T> {
-      try {
-        const result = await fn(fakeTx);
-        if (uncaughtError !== undefined) throw uncaughtError;
-        if (options.deferredCommitError !== undefined) throw options.deferredCommitError;
-        committed = true;
-        return result;
-      } catch (error) {
-        rolledBack = true;
-        if (error instanceof postgres.PostgresError && error.code === "25P02" && uncaughtError !== undefined) {
-          throw uncaughtError;
-        }
-        throw error;
+  const fakeTx = createFakeTx(makeQuery);
+  const sql = createFakeSql(async (fn) => {
+    try {
+      const result = await fn(fakeTx);
+      if (uncaughtError !== undefined) throw uncaughtError;
+      if (options.deferredCommitError !== undefined) throw options.deferredCommitError;
+      committed = true;
+      return result;
+    } catch (error) {
+      rolledBack = true;
+      if (error instanceof postgres.PostgresError && error.code === "25P02" && uncaughtError !== undefined) {
+        throw uncaughtError;
       }
-    },
-  } as never;
+      throw error;
+    }
+  });
 
   return {
     manager: new DrizzleTransactionManager({ sql }),
@@ -199,7 +282,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
   it("rejects overlapping scopes deterministically during setup race and rejects invalid runtime operations", async () => {
     const h = createHarness({ delayCurrentSettingMs: true });
     await h.manager.withinTransaction(async (tx) => {
-      const invalidOp: TransactionOperation = "inventory.forged" as never;
+      const invalidOp = asInvalidOperation("inventory.forged");
       await expect(tx.withOperationScope(invalidOp, () => Promise.resolve("bad"))).rejects.toMatchObject({ code: "INVALID_OPERATION" });
 
       const first = tx.withOperationScope("inventory.receive-stock", () => Promise.resolve("first-ok"));
@@ -238,7 +321,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
       ]) {
         await expect(staleCall()).rejects.toMatchObject({ code: "STALE_HANDLE" });
       }
-      expect(() => (leakedChild.driver as TransactionSql).unsafe("select 1")).toThrow(TransactionScopeError);
+      expect(() => requirePublicDriver(leakedChild).unsafe("select 1")).toThrow(TransactionScopeError);
     });
 
     await expect(leakedRoot.query("select 1")).rejects.toMatchObject({ code: "STALE_HANDLE" });
@@ -275,7 +358,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
         "restore-secondary",
         async (tx) => {
           const primary = await captureError(() => tx.withOperationScope("inventory.receive-stock", () => { throw new Error("PRIMARY_ERR"); }));
-          expect((primary as Error).message).toBe("PRIMARY_ERR");
+          expect(expectError(primary).message).toBe("PRIMARY_ERR");
           return "attempt-commit";
         },
         "PRIMARY_ERR",
@@ -284,8 +367,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
     for (const [restoreMsg, body] of cases) {
       const h = createHarness({ failNextRestoreError: new Error(restoreMsg) });
       const err = await captureError(() => h.manager.withinTransaction(body));
-      expect(err).toBeInstanceOf(TransactionScopeError);
-      expect((err as TransactionScopeError).code).toBe("CLEANUP_FAILED");
+      expect(expectScopeError(err).code).toBe("CLEANUP_FAILED");
       expect(h.isCommitted()).toBe(false);
     }
   });
@@ -301,8 +383,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
     for (const [cause, reason, code] of matrix) {
       const h = createHarness({ deferredCommitError: cause });
       const err = await captureError(() => runInScope(h.manager, "sales.complete-physical-sale", () => Promise.resolve("ok")));
-      expect(err).toBeInstanceOf(TransactionCommitError);
-      const commitErr = err as TransactionCommitError;
+      const commitErr = expectCommitError(err);
       expect({ phase: commitErr.phase, reason: commitErr.reason, code: commitErr.code }).toEqual({
         phase: "commit",
         reason,
@@ -322,7 +403,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
       }),
     );
     expect(swallowedErr).not.toBeInstanceOf(TransactionCommitError);
-    expect((swallowedErr as postgres.PostgresError).code).toBe("23505");
+    expect(expectPgError(swallowedErr).code).toBe("23505");
 
     const hLeak = createHarness({ delayCurrentSettingMs: true });
     let releaseInner: (() => void) | undefined;
@@ -340,8 +421,7 @@ describe("DrizzleTransactionManager operation scope lifecycle", () => {
     hLeak.releaseGate();
     const leakErr = await txRun;
     releaseInner?.();
-    expect(leakErr).toBeInstanceOf(TransactionScopeError);
-    expect((leakErr as TransactionScopeError).code).toBe("OVERLAPPING_SCOPE");
+    expect(expectScopeError(leakErr).code).toBe("OVERLAPPING_SCOPE");
     await expect(leakedWork).rejects.toMatchObject({ code: "OVERLAPPING_SCOPE" });
     expect(hLeak.isCommitted()).toBe(false);
   });

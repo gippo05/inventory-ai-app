@@ -7,7 +7,7 @@ import {
   DrizzleInventoryRepositoryFactory,
   ReceiveStock,
 } from "../../src/modules/inventory";
-import { DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
+import { asProductId, DrizzleCatalogRepositoryFactory } from "../../src/modules/catalog";
 import type { ExecutionContext } from "../../src/shared/primitives/execution-context";
 import {
   asActorId,
@@ -108,7 +108,7 @@ test.describe("Sprint 3E Physical Store POS acceptance", () => {
         await receiveStock.execute({
           businessId,
           locationId,
-          productId: productId as never,
+          productId: asProductId(productId),
           quantity: BigInt(quantity),
           idempotencyKey: `pos-e2e-seed-${productId}`,
         });

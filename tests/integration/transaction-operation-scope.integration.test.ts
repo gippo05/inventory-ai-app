@@ -47,16 +47,55 @@ const DEFERRED_COMMIT_CASES: ReadonlyArray<{
   },
 ];
 
-async function captureRejection(work: () => Promise<unknown>): Promise<unknown> {
+type UnsafeParams = Parameters<TransactionSql["unsafe"]>[1];
+
+function requireSqlDriver(context: TransactionContext): Sql {
+  const { driver } = context;
+  if (driver !== null && driver instanceof Object && "unsafe" in driver && "options" in driver) {
+    // SAFETY: Verified public context.driver object exposes the postgres.js Sql interface.
+    return driver as Sql;
+  }
+  throw new Error("Expected SQL transaction driver");
+}
+
+function asInvalidOperation(raw: string): TransactionOperation {
+  // SAFETY: Deliberate forged runtime string to verify withOperationScope rejects unknown operations.
+  return raw as TransactionOperation;
+}
+
+async function captureRejection<T>(work: () => Promise<T>): Promise<Error | undefined> {
   try {
     await work();
     return undefined;
   } catch (error) {
-    return error;
+    if (error instanceof Error) return error;
+    throw new Error(`Unexpected non-Error rejection: ${String(error)}`, { cause: error });
   }
 }
 
-async function scopeErrorCode(work: () => Promise<unknown>): Promise<string | undefined> {
+function expectError(value: Error | undefined): Error {
+  expect(value).toBeInstanceOf(Error);
+  if (!(value instanceof Error)) throw new TypeError(`Expected Error, got ${String(value)}`);
+  return value;
+}
+
+function expectCommitError(value: Error | undefined): TransactionCommitError {
+  expect(value).toBeInstanceOf(TransactionCommitError);
+  if (!(value instanceof TransactionCommitError)) throw new TypeError(`Expected TransactionCommitError, got ${String(value)}`);
+  return value;
+}
+
+function expectPgError(value: Error | undefined): postgres.PostgresError {
+  expect(value).toBeInstanceOf(postgres.PostgresError);
+  if (!(value instanceof postgres.PostgresError)) throw new TypeError(`Expected PostgresError, got ${String(value)}`);
+  return value;
+}
+
+function causeScopeCodeOf(error: Error | undefined): string | undefined {
+  return error?.cause instanceof TransactionScopeError ? error.cause.code : undefined;
+}
+
+async function scopeErrorCode<T>(work: () => Promise<T>): Promise<string | undefined> {
   const rejected = await captureRejection(work);
   return rejected instanceof TransactionScopeError ? rejected.code : undefined;
 }
@@ -68,11 +107,40 @@ async function readMarkers(tx: TransactionContext) {
   return rows[0];
 }
 
+type MarkerSnapshot = Awaited<ReturnType<typeof readMarkers>>;
+
+async function readCommittedMarkers(sql: Sql): Promise<{ readonly sales: string; readonly inventory: string }> {
+  const afterCommit = await sql`
+    select current_setting('request.sales_internal_operation', true) as sales,
+           current_setting('request.inventory_internal_operation', true) as inventory
+  `;
+  return {
+    sales: afterCommit[0]?.sales || "",
+    inventory: afterCommit[0]?.inventory || "",
+  };
+}
+
+function runDeferredCommitCase(
+  txManager: DrizzleTransactionManager,
+  triggerSql: string,
+): Promise<Error | undefined> {
+  return captureRejection(() =>
+    txManager.withinTransaction(async (tx) => {
+      await tx.query("create temp table phase2a1_def (id int primary key) on commit drop");
+      await tx.query(triggerSql);
+      await tx.withOperationScope("sales.complete-physical-sale", async (scoped) => {
+        await scoped.query("insert into phase2a1_def values (1)");
+      });
+      return "callback-settled";
+    }),
+  );
+}
+
 function runDuplicateKeyInScope(
   manager: DrizzleTransactionManager,
   op: TransactionOperation,
   mode: "opaque" | "wrapped" | "swallowed",
-): Promise<unknown> {
+): Promise<Error | undefined> {
   return captureRejection(() =>
     manager.withinTransaction(async (tx) => {
       await tx.query("create temp table phase2a1_tmp_dup (id text primary key) on commit drop");
@@ -95,16 +163,16 @@ function createRestoreDropSql(realSql: Sql, targetRestoreValue: string): Sql {
   return new Proxy(realSql, {
     get(target, prop) {
       if (prop !== "begin") return Reflect.get(target, prop, target);
-      return (work: (tx: TransactionSql) => Promise<unknown>) =>
+      return <T>(work: (tx: TransactionSql) => Promise<T>) =>
         target.begin((realTx) => {
           const proxiedTx = new Proxy(realTx, {
             get(txTarget, txProp) {
               if (txProp === "unsafe") {
-                return (stmt: string, params: unknown[] = []) => {
-                  if (stmt.includes("set_config") && params[1] === targetRestoreValue) {
+                return (stmt: string, params: UnsafeParams = []) => {
+                  if (stmt.includes("set_config") && params?.[1] === targetRestoreValue) {
                     return Promise.reject(new Error("pg17-restore-transport-drop"));
                   }
-                  return txTarget.unsafe(stmt, params as never[]);
+                  return txTarget.unsafe(stmt, params);
                 };
               }
               return Reflect.get(txTarget, txProp, txTarget);
@@ -131,7 +199,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
   });
 
   it("preserves cross-channel and sequential same-channel nesting, restores ambient markers, and does not leak to pool", async () => {
-    const snapshots: Array<Record<string, unknown> | undefined> = [];
+    const snapshots: MarkerSnapshot[] = [];
 
     await manager.withinTransaction(async (tx) => {
       await tx.query(
@@ -159,14 +227,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
       { sales: "sales.inspect-return", inventory: "ambient-inv" },
     ]);
 
-    const afterCommit = await connection.sql`
-      select current_setting('request.sales_internal_operation', true) as sales,
-             current_setting('request.inventory_internal_operation', true) as inventory
-    `;
-    expect({
-      sales: afterCommit[0]?.sales || "",
-      inventory: afterCommit[0]?.inventory || "",
-    }).toEqual({ sales: "", inventory: "" });
+    expect(await readCommittedMarkers(connection.sql)).toEqual({ sales: "", inventory: "" });
   });
 
   it("handles Drizzle .returning(), opaque/wrapped SQL failures without 25P02 masking, and swallowed SQL separately from commit", async () => {
@@ -175,7 +236,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
         await tx.query("create temp table phase2a1_tmp_items (id text primary key, val text not null) on commit drop");
         await tx.withOperationScope("inventory.receive-stock", async (scoped) => {
           expect(getInternalTransactionHandle(scoped).driver).toBe(scoped.driver);
-          const db = drizzle(scoped.driver as Sql);
+          const db = drizzle(requireSqlDriver(scoped));
           await db.insert(tempItems).values({ id: "k1", val: "v1" }).returning();
           expect(await db.select().from(tempItems).where(eq(tempItems.id, "k1"))).toHaveLength(1);
           await db.insert(tempItems).values({ id: "k1", val: "v2" }).returning();
@@ -187,15 +248,15 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
       isCommitErr: drizzleErr instanceof TransactionCommitError,
       code: postgresErrorCode(drizzleErr),
       isPg: isPostgresError(drizzleErr),
-      causeIsPg: (drizzleErr as { cause?: unknown }).cause instanceof postgres.PostgresError,
+      causeIsPg: drizzleErr?.cause instanceof postgres.PostgresError,
     }).toEqual({ isCommitErr: false, code: "23505", isPg: true, causeIsPg: true });
 
     const opaqueErr = await runDuplicateKeyInScope(manager, "inventory.adjust-stock", "opaque");
-    expect((opaqueErr as Error).message).toBe("OPAQUE_APP_ERROR");
+    expect(expectError(opaqueErr).message).toBe("OPAQUE_APP_ERROR");
 
     const wrappedErr = await runDuplicateKeyInScope(manager, "inventory.consume", "wrapped");
     expect({
-      message: (wrappedErr as Error).message,
+      message: expectError(wrappedErr).message,
       code: postgresErrorCode(wrappedErr),
       isPg: isPostgresError(wrappedErr),
     }).toEqual({ message: "outer-wrapper", code: "23505", isPg: true });
@@ -204,7 +265,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
     expect({
       isCommitErr: swallowedErr instanceof TransactionCommitError,
       isPgErr: swallowedErr instanceof postgres.PostgresError,
-      code: (swallowedErr as postgres.PostgresError).code,
+      code: expectPgError(swallowedErr).code,
     }).toEqual({ isCommitErr: false, isPgErr: true, code: "23505" });
   });
 
@@ -224,18 +285,8 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
     const observed: Array<{ readonly phase: string; readonly reason: string; readonly code: string | undefined; readonly pgCause: boolean }> = [];
 
     for (const deferredCase of DEFERRED_COMMIT_CASES) {
-      const deferredTriggerSql = deferredCase.triggerSql;
-      const commitErr = await captureRejection(() =>
-        manager.withinTransaction(async (tx) => {
-          await tx.query("create temp table phase2a1_def (id int primary key) on commit drop");
-          await tx.query(deferredTriggerSql);
-          await tx.withOperationScope("sales.complete-physical-sale", async (scoped) => {
-            await scoped.query("insert into phase2a1_def values (1)");
-          });
-          return "callback-settled";
-        }),
-      );
-      const typed = commitErr as TransactionCommitError;
+      const commitErr = await runDeferredCommitCase(manager, deferredCase.triggerSql);
+      const typed = expectCommitError(commitErr);
       observed.push({
         phase: typed.phase,
         reason: typed.reason,
@@ -263,7 +314,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
       }),
     );
 
-    let observedPrimary: unknown;
+    let observedPrimary: Error | undefined;
     const poisonedCode = await scopeErrorCode(() =>
       dropManager.withinTransaction(async (tx) => {
         await tx.query("select set_config('request.inventory_internal_operation', 'prior-cleanup', true)");
@@ -279,7 +330,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
     expect({
       normalCode,
       poisonedCode,
-      primaryMsg: (observedPrimary as Error).message,
+      primaryMsg: expectError(observedPrimary).message,
     }).toEqual({
       normalCode: "CLEANUP_FAILED",
       poisonedCode: "CLEANUP_FAILED",
@@ -296,7 +347,7 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
       exitedRoot = tx;
       await tx.query("create temp table phase2a1_tmp_items (id text primary key, val text not null) on commit drop");
 
-      const bogusOp: TransactionOperation = "inventory.arbitrary" as never;
+      const bogusOp = asInvalidOperation("inventory.arbitrary");
       expect(await scopeErrorCode(() => tx.withOperationScope(bogusOp, () => Promise.resolve("nope")))).toBe("INVALID_OPERATION");
 
       const raceWinner = tx.withOperationScope("inventory.fulfill-available", async (activeScope) => {
@@ -311,9 +362,8 @@ describe("Phase 2A.1 transaction operation scope PG17 integration", () => {
 
       recordedCodes.staleChildQuery = await scopeErrorCode(() => exitedChild.query("select 1"));
       recordedCodes.staleChildScope = await scopeErrorCode(() => exitedChild.withOperationScope("sales.create-return", () => Promise.resolve(1)));
-      const staleDrizzle = await captureRejection(() => drizzle(exitedChild.driver as Sql).select().from(tempItems));
-      const drizzleCause = (staleDrizzle as { cause?: unknown }).cause;
-      recordedCodes.staleChildDrizzle = drizzleCause instanceof TransactionScopeError ? drizzleCause.code : undefined;
+      const staleDrizzle = await captureRejection(() => drizzle(requireSqlDriver(exitedChild)).select().from(tempItems));
+      recordedCodes.staleChildDrizzle = causeScopeCodeOf(staleDrizzle);
     });
 
     recordedCodes.staleRootQuery = await scopeErrorCode(() => exitedRoot.query("select 1"));

@@ -19,10 +19,16 @@ import {
   type ReserveStockCommand,
 } from "../../src/modules/inventory";
 import {
+  asBundleId,
+  asProductId,
   CatalogQueryService,
   DrizzleCatalogRepositoryFactory,
 } from "../../src/modules/catalog";
 import { createInventoryWorkspaceViewModel } from "../../src/app/presentation/inventory/inventory-view-model-adapter";
+
+function expectedPooledOnHand(role: "OWNER" | "MANAGER"): bigint {
+  return role === "OWNER" ? BigInt(1) : BigInt(2);
+}
 import {
   asActorId,
   asBusinessId,
@@ -97,26 +103,26 @@ describe("Sprint 2 independent adversarial PostgreSQL QA", () => {
   }
 
   async function asAuthenticatedCashier<T>(work: (client: TransactionSql) => Promise<T>): Promise<T> {
-    return await database().sql.begin(async (client) => {
+    return await database().sql.begin<Promise<T>>(async (client) => {
       await client.unsafe("set local role authenticated");
       await client.unsafe("select set_config('request.jwt.claim.sub', $1, true)", [cashierActorId]);
       return work(client);
-    }) as Promise<T>;
+    });
   }
 
   function receive(productId: string, key: string, quantity: bigint): ReceiveStockCommand {
-    return { businessId, locationId, productId: productId as never, quantity, idempotencyKey: key };
+    return { businessId, locationId, productId: asProductId(productId), quantity, idempotencyKey: key };
   }
 
   function adjust(productId: string, key: string, quantityDelta: bigint): AdjustStockCommand {
-    return { businessId, locationId, productId: productId as never, quantityDelta, idempotencyKey: key };
+    return { businessId, locationId, productId: asProductId(productId), quantityDelta, idempotencyKey: key };
   }
 
   function reserve(productId: string, key: string, sourceReference: string, quantity: bigint): ReserveStockCommand {
     return {
       businessId,
       locationId,
-      productId: productId as never,
+      productId: asProductId(productId),
       quantity,
       sourceNamespace: "independent-qa",
       sourceReference,
@@ -129,7 +135,7 @@ describe("Sprint 2 independent adversarial PostgreSQL QA", () => {
     return {
       businessId,
       locationId,
-      bundleId: bundleId as never,
+      bundleId: asBundleId(bundleId),
       quantity: BigInt(1),
       sourceNamespace: "independent-qa",
       sourceReference,
@@ -280,7 +286,7 @@ describe("Sprint 2 independent adversarial PostgreSQL QA", () => {
       activeActorId = testActorId;
       activeMembershipId = testMembershipId;
       await expect(api.receive.execute(receive(productA, `qa-role-${role.toLowerCase()}`, BigInt(1)))).resolves.toMatchObject({
-        onHandQuantity: role === "OWNER" ? BigInt(1) : BigInt(2),
+        onHandQuantity: expectedPooledOnHand(role),
       });
     }
     activeRole = "CASHIER";
@@ -404,7 +410,7 @@ describe("Sprint 2 independent adversarial PostgreSQL QA", () => {
       });
       const projectedProduct = appProjection.positions.find((row) => row.productId === productA);
       expect(projectedProduct).toMatchObject({ productId: productA, sku: "QA-A", onHand: "5", reserved: "2", available: "3" });
-      expect(projectedProduct && "currentCost" in projectedProduct).toBe(false);
+      expect(projectedProduct).not.toHaveProperty("currentCost");
       expect(JSON.stringify(appProjection)).not.toMatch(/cost|margin/iu);
       await expect(api.receive.execute(receive(productA, "qa-exposure-cashier-receive", BigInt(1))))
         .rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
@@ -421,7 +427,7 @@ describe("Sprint 2 independent adversarial PostgreSQL QA", () => {
       expect(managerProducts).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: productA, sku: "QA-A" }),
       ]));
-      await expect(api.catalogQueries.priceHistory(businessId, { kind: "PRODUCT", id: productA as never }))
+      await expect(api.catalogQueries.priceHistory(businessId, { kind: "PRODUCT", id: asProductId(productA) }))
         .resolves.toEqual(expect.any(Array));
     } finally {
       activeRole = "MANAGER";
