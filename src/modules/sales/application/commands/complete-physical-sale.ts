@@ -526,13 +526,37 @@ function decodeOutcome(record: SalesIdempotencyRecord, requestFingerprint: strin
   return mapOutcome(record.outcome);
 }
 
+function isSaleText(value: SalesIdempotencyRecord["outcome"]): value is string {
+  return typeof value === "string";
+}
+
+function ownSaleValue(record: SalesIdempotencyRecord["outcome"], key: string): SalesIdempotencyRecord["outcome"] {
+  if (typeof record !== "object" || record === null || Array.isArray(record)) return undefined;
+  const desc = Object.getOwnPropertyDescriptor(record, key);
+  return desc && "value" in desc ? desc.value : undefined;
+}
+
+function hasSaleOutcomeFields(value: SalesIdempotencyRecord["outcome"]): value is object {
+  return ([["kind", "COMPLETE_PHYSICAL_SALE"], ["channel", "PHYSICAL_STORE"], ["fulfillmentStatus", "FULFILLED"], ["paymentStatus", "PAID"]] as const).every(([key, want]) => ownSaleValue(value, key) === want);
+}
+
+function isPersistedSalePayment(entry: SalesIdempotencyRecord["outcome"]): boolean {
+  const amount = ownSaleValue(entry, "amount"), externalReference = ownSaleValue(entry, "externalReference"), method = ownSaleValue(entry, "method");
+  const minorUnits = ownSaleValue(amount, "minorUnits");
+  return isSaleText(method) && VALID_PAYMENT_METHODS.has(method) && ownSaleValue(amount, "currency") === V1_OPERATING_CURRENCY
+    && isSaleText(minorUnits) && /^[1-9]\d*$/u.test(minorUnits) && (externalReference === null || isSaleText(externalReference));
+}
+
 function isOutcome(value: unknown): value is CompletePhysicalSaleOutcome {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<CompletePhysicalSaleOutcome>;
-  return candidate.kind === "COMPLETE_PHYSICAL_SALE" && candidate.channel === "PHYSICAL_STORE"
-    && candidate.fulfillmentStatus === "FULFILLED" && candidate.paymentStatus === "PAID"
-    && typeof candidate.orderId === "string" && typeof candidate.completedAt === "string"
-    && Array.isArray(candidate.items) && Array.isArray(candidate.payments);
+  if (!hasSaleOutcomeFields(value)) return false;
+  const completedAt = ownSaleValue(value, "completedAt"), items = ownSaleValue(value, "items"), orderId = ownSaleValue(value, "orderId"), payments = ownSaleValue(value, "payments");
+  return isSaleText(orderId) && isSaleText(completedAt) && !Number.isNaN(Date.parse(completedAt))
+    && Array.isArray(items) && Array.isArray(payments) && payments.every((entry) => isPersistedSalePayment(entry));
+}
+
+function parseNonNegativeBigInt(raw: string): bigint {
+  if (!isSaleText(raw) || !/^\d+$/u.test(raw)) throw new CompletePhysicalSaleError("INVALID_STATE");
+  return BigInt(raw);
 }
 
 function mapOutcome(outcome: CompletePhysicalSaleOutcome): CompletePhysicalSaleResult {
@@ -542,9 +566,9 @@ function mapOutcome(outcome: CompletePhysicalSaleOutcome): CompletePhysicalSaleR
       paymentStatus: outcome.paymentStatus, totalAmount: Money.fromSnapshot(outcome.totalAmount),
       paidAmount: Money.fromSnapshot(outcome.paidAmount), outstandingAmount: Money.fromSnapshot(outcome.outstandingAmount),
       items: outcome.items.map((item) => ({
-        targetType: item.targetType, targetId: item.targetId, name: item.name, sku: item.sku, quantity: BigInt(item.quantity),
-        selectedPriceTier: item.selectedPriceTier, baseUnitPrice: Money.fromSnapshot(item.baseUnitPrice),
-        manualDiscountPerUnit: Money.fromSnapshot(item.manualDiscountPerUnit),
+        targetType: item.targetType, targetId: item.targetId, name: item.name, sku: item.sku,
+        quantity: parseNonNegativeBigInt(item.quantity), selectedPriceTier: item.selectedPriceTier,
+        baseUnitPrice: Money.fromSnapshot(item.baseUnitPrice), manualDiscountPerUnit: Money.fromSnapshot(item.manualDiscountPerUnit),
         finalUnitPrice: Money.fromSnapshot(item.finalUnitPrice), lineTotal: Money.fromSnapshot(item.lineTotal),
       })),
       payments: outcome.payments.map((payment) => ({

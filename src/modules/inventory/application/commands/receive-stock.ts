@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { type CatalogRepositoryFactory, CatalogRepositoryError } from "../../../catalog";
+import { asProductId, type CatalogRepositoryFactory, CatalogRepositoryError, type ProductId } from "../../../catalog";
 import { Capability, hasCapability } from "../../../organization";
 import { asActorId, asBusinessId, asLocationId, type ActorId, type BusinessId, type LocationId } from "../../../../shared/primitives/identifiers";
 import type { ExecutionContext } from "../../../../shared/primitives/execution-context";
@@ -11,7 +11,6 @@ import {
 } from "../../../../shared/primitives/transaction";
 import { InventoryPosition, type InventoryPositionState } from "../../domain/inventory-position";
 import { asInventoryPositionId, asOutboxEventId, asStockMovementId, type InventoryPositionId, type OutboxEventId, type StockMovementId } from "../../domain/identifiers";
-import type { ProductId } from "../../../catalog";
 
 export const RECEIVE_STOCK_OPERATION_NAMESPACE = "inventory.receive-stock" as const;
 export const RECEIVE_STOCK_EVENT_TYPE = "inventory.stock_received.v1" as const;
@@ -381,28 +380,26 @@ function decodeOutcome(record: IdempotencyRecord, requestFingerprint: string): R
 }
 
 function isReceiveStockOutcome(value: unknown): value is ReceiveStockOutcome {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<ReceiveStockOutcome>;
-  return candidate.kind === "RECEIVE_STOCK"
-    && candidate.operationNamespace === RECEIVE_STOCK_OPERATION_NAMESPACE
-    && typeof candidate.businessId === "string"
-    && typeof candidate.locationId === "string"
-    && typeof candidate.productId === "string"
-    && typeof candidate.inventoryPositionId === "string"
-    && typeof candidate.stockMovementId === "string"
-    && typeof candidate.idempotencyKey === "string"
-    && typeof candidate.actorId === "string"
-    && typeof candidate.receivedQuantity === "string"
-    && typeof candidate.onHandQuantity === "string"
-    && typeof candidate.reservedQuantity === "string"
-    && typeof candidate.availableQuantity === "string";
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  if (Object.getOwnPropertyDescriptor(value, "kind")?.value !== "RECEIVE_STOCK") return false;
+  if (Object.getOwnPropertyDescriptor(value, "operationNamespace")?.value !== RECEIVE_STOCK_OPERATION_NAMESPACE) return false;
+  const fields: readonly [string, boolean][] = [
+    ["businessId", false], ["locationId", false], ["productId", false], ["inventoryPositionId", false],
+    ["stockMovementId", false], ["idempotencyKey", false], ["actorId", false],
+    ["receivedQuantity", true], ["onHandQuantity", true], ["reservedQuantity", true], ["availableQuantity", true],
+  ];
+  return fields.every(([key, isQuantity]) => {
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    return desc !== undefined && "value" in desc && typeof desc.value === "string" && (!isQuantity || /^\d+$/u.test(desc.value));
+  });
 }
 
 function mapOutcome(outcome: ReceiveStockOutcome): ReceiveStockResult {
+  const productId: ProductId = asProductId(outcome.productId);
   return {
     businessId: asBusinessId(outcome.businessId),
     locationId: asLocationId(outcome.locationId),
-    productId: outcome.productId as ProductId,
+    productId,
     inventoryPositionId: asInventoryPositionId(outcome.inventoryPositionId),
     stockMovementId: asStockMovementId(outcome.stockMovementId),
     operationNamespace: outcome.operationNamespace,

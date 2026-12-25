@@ -57,6 +57,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const VALID_PAYMENT_TERMS = new Set<string>(["PAY_NOW", "COD", "CREDIT_AR"]);
 const VALID_TARGET_TYPES = new Set<string>(["PRODUCT", "BUNDLE"]);
 const VALID_PAYMENT_METHODS = new Set<string>(["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"]);
+const VALID_PAYMENT_STATUSES = new Set<string>(["UNPAID", "PARTIALLY_PAID", "PAID"]);
 
 export interface CreateWholesaleOrderLine {
   readonly targetType: "PRODUCT" | "BUNDLE";
@@ -359,24 +360,29 @@ function appendWholesaleReservedOutboxEvent(
   });
 }
 
+function trimIfText(value: string): string {
+  return isWholesaleText(value) ? value.trim() : value;
+}
+
+function normalizeOptionalRef(value: string | null | undefined): string | null {
+  return isWholesaleText(value) ? value.trim() || null : value ?? null;
+}
+
 function normalizeCommand(command: CreateWholesaleOrderCommand): NormalizedCreateWholesaleOrderCommand {
-  const candidate = command as CreateWholesaleOrderCommand | null | undefined;
   return {
-    idempotencyKey: typeof candidate?.idempotencyKey === "string" ? candidate.idempotencyKey.trim() : (candidate?.idempotencyKey as never),
-    paymentTerms: candidate?.paymentTerms as CreateWholesaleOrderCommand["paymentTerms"],
-    lines: Array.isArray(candidate?.lines)
-      ? candidate.lines.map((line) => ({
+    idempotencyKey: trimIfText(command?.idempotencyKey),
+    paymentTerms: command?.paymentTerms,
+    lines: Array.isArray(command?.lines)
+      ? command.lines.map((line) => ({
         ...line,
-        targetId: typeof line.targetId === "string" ? line.targetId.trim() : line.targetId,
+        targetId: trimIfText(line.targetId),
         manualDiscountPerUnit: line.manualDiscountPerUnit ?? null,
       }))
-      : (candidate?.lines as readonly CreateWholesaleOrderLine[]),
-    payments: Array.isArray(candidate?.payments)
-      ? candidate.payments.map((payment) => ({
+      : command?.lines,
+    payments: Array.isArray(command?.payments)
+      ? command.payments.map((payment) => ({
         ...payment,
-        externalReference: typeof payment.externalReference === "string"
-          ? payment.externalReference.trim() || null
-          : payment.externalReference ?? null,
+        externalReference: normalizeOptionalRef(payment.externalReference),
       }))
       : [],
   };
@@ -418,10 +424,9 @@ function validateWholesalePayment(payment: CreateWholesaleOrderPayment): void {
 }
 
 function validateCommand(command: NormalizedCreateWholesaleOrderCommand): void {
-  if (!command || !isNonEmptyString(command.idempotencyKey)) throw new CreateWholesaleOrderError("INVALID_STATE");
+  if (!isNonEmptyString(command.idempotencyKey)) throw new CreateWholesaleOrderError("INVALID_STATE");
   if (!VALID_PAYMENT_TERMS.has(command.paymentTerms)) throw new CreateWholesaleOrderError("INVALID_PAYMENT_TERMS");
   if (!Array.isArray(command.lines) || command.lines.length === 0) throw new CreateWholesaleOrderError("EMPTY_ORDER");
-  if (!Array.isArray(command.payments)) throw new CreateWholesaleOrderError("INVALID_STATE");
   for (const line of command.lines) validateWholesaleLine(line);
   for (const payment of command.payments) validateWholesalePayment(payment);
 }
@@ -602,18 +607,39 @@ function decodeOutcome(record: SalesIdempotencyRecord, requestFingerprint: strin
   return mapOutcome(record.outcome);
 }
 
+function isWholesaleText(value: SalesIdempotencyRecord["outcome"]): value is string {
+  return typeof value === "string";
+}
+
+function readWholesaleOwn(record: SalesIdempotencyRecord["outcome"], key: string): SalesIdempotencyRecord["outcome"] {
+  if (typeof record !== "object" || record === null || Array.isArray(record)) return undefined;
+  const desc = Object.getOwnPropertyDescriptor(record, key);
+  return desc && "value" in desc ? desc.value : undefined;
+}
+
+function hasWholesaleHeader(value: SalesIdempotencyRecord["outcome"]): value is object {
+  const status = readWholesaleOwn(value, "paymentStatus"), terms = readWholesaleOwn(value, "paymentTerms");
+  return ([["kind", "CREATE_WHOLESALE_ORDER"], ["channel", "WHOLESALE"], ["fulfillmentStatus", "RESERVED"]] as const).every(([key, want]) => readWholesaleOwn(value, key) === want)
+    && isWholesaleText(terms) && VALID_PAYMENT_TERMS.has(terms) && isWholesaleText(status) && VALID_PAYMENT_STATUSES.has(status);
+}
+
+function isWholesalePaymentSnapshot(entry: SalesIdempotencyRecord["outcome"]): boolean {
+  const method = readWholesaleOwn(entry, "method"), money = readWholesaleOwn(entry, "amount"), ref = readWholesaleOwn(entry, "externalReference");
+  const minorUnits = readWholesaleOwn(money, "minorUnits");
+  return isWholesaleText(method) && VALID_PAYMENT_METHODS.has(method) && readWholesaleOwn(money, "currency") === V1_OPERATING_CURRENCY
+    && isWholesaleText(minorUnits) && /^[1-9]\d*$/u.test(minorUnits) && (ref === null || isWholesaleText(ref));
+}
+
 function isOutcome(value: unknown): value is CreateWholesaleOrderOutcome {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<CreateWholesaleOrderOutcome>;
-  return candidate.kind === "CREATE_WHOLESALE_ORDER"
-    && candidate.channel === "WHOLESALE"
-    && candidate.fulfillmentStatus === "RESERVED"
-    && typeof candidate.paymentTerms === "string"
-    && VALID_PAYMENT_TERMS.has(candidate.paymentTerms)
-    && typeof candidate.orderId === "string"
-    && typeof candidate.createdAt === "string"
-    && Array.isArray(candidate.items)
-    && Array.isArray(candidate.payments);
+  if (!hasWholesaleHeader(value)) return false;
+  const createdAt = readWholesaleOwn(value, "createdAt"), items = readWholesaleOwn(value, "items"), orderId = readWholesaleOwn(value, "orderId"), payments = readWholesaleOwn(value, "payments");
+  return isWholesaleText(orderId) && isWholesaleText(createdAt) && !Number.isNaN(Date.parse(createdAt))
+    && Array.isArray(items) && Array.isArray(payments) && payments.every((entry) => isWholesalePaymentSnapshot(entry));
+}
+
+function parseWholesaleQuantity(raw: string): bigint {
+  if (!isWholesaleText(raw) || !/^\d+$/u.test(raw)) throw new CreateWholesaleOrderError("INVALID_STATE");
+  return BigInt(raw);
 }
 
 function mapOutcome(outcome: CreateWholesaleOrderOutcome): CreateWholesaleOrderResult {
@@ -625,11 +651,11 @@ function mapOutcome(outcome: CreateWholesaleOrderOutcome): CreateWholesaleOrderR
       paymentStatus: outcome.paymentStatus,
       items: outcome.items.map((item) => ({
         targetType: item.targetType, targetId: item.targetId, name: item.name, sku: item.sku,
-        quantity: BigInt(item.quantity), selectedPriceTier: null, baseUnitPrice: Money.fromSnapshot(item.baseUnitPrice),
-        manualDiscountPerUnit: Money.fromSnapshot(item.manualDiscountPerUnit),
+        quantity: parseWholesaleQuantity(item.quantity), selectedPriceTier: null,
+        baseUnitPrice: Money.fromSnapshot(item.baseUnitPrice), manualDiscountPerUnit: Money.fromSnapshot(item.manualDiscountPerUnit),
         finalUnitPrice: Money.fromSnapshot(item.finalUnitPrice), lineTotal: Money.fromSnapshot(item.lineTotal),
         bundleComponentsSnapshot: item.bundleComponentsSnapshot?.map((component) => ({
-          productId: component.productId, requiredQuantity: BigInt(component.requiredQuantity),
+          productId: component.productId, requiredQuantity: parseWholesaleQuantity(component.requiredQuantity),
         })) ?? null,
       })),
       payments: outcome.payments.map((payment) => ({

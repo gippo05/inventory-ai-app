@@ -144,21 +144,26 @@ function nullableBig(row:Record<string,unknown>,key:string):bigint|null {
 }
 const MAX_COMPONENT_QUANTITY = BigInt("9223372036854775807");
 
-function parseComponent(component: unknown, seen: Set<string>): HistoricalReturnComponent {
-  if (!component || typeof component !== "object") throw new SalesRepositoryError("INVALID_STATE");
-  const { productId, requiredQuantity } = component as Record<string, unknown>;
-  if (typeof productId !== "string" || productId.length === 0 || productId.trim() !== productId || seen.has(productId)) {
-    throw new SalesRepositoryError("INVALID_STATE");
-  }
-  if (typeof requiredQuantity !== "string" || !/^\d+$/u.test(requiredQuantity)) {
-    throw new SalesRepositoryError("INVALID_STATE");
-  }
+function validateComponentQuantity(requiredQuantity: string): string {
+  if (!/^\d+$/u.test(requiredQuantity)) throw new SalesRepositoryError("INVALID_STATE");
   const quantity = BigInt(requiredQuantity);
-  if (quantity <= BigInt(0) || quantity > MAX_COMPONENT_QUANTITY) {
+  if (quantity <= BigInt(0) || quantity > MAX_COMPONENT_QUANTITY) throw new SalesRepositoryError("INVALID_STATE");
+  return requiredQuantity;
+}
+
+function parseComponent(component: unknown, seen: Set<string>): HistoricalReturnComponent {
+  if (!component || typeof component !== "object" || Array.isArray(component)) {
+    throw new SalesRepositoryError("INVALID_STATE");
+  }
+  if (!("productId" in component) || !("requiredQuantity" in component)) {
+    throw new SalesRepositoryError("INVALID_STATE");
+  }
+  const { productId, requiredQuantity } = component;
+  if (typeof productId !== "string" || typeof requiredQuantity !== "string" || productId.trim().length === 0 || productId.trim() !== productId || seen.has(productId)) {
     throw new SalesRepositoryError("INVALID_STATE");
   }
   seen.add(productId);
-  return { productId, requiredQuantity };
+  return { productId, requiredQuantity: validateComponentQuantity(requiredQuantity) };
 }
 
 function components(value: unknown): readonly HistoricalReturnComponent[] | null {

@@ -267,10 +267,14 @@ function readBundleComponents(value: unknown): SalesOrderItemRecord["bundleCompo
   if (value === null || value === undefined) return null;
   if (!Array.isArray(value)) throw new SalesRepositoryError("INVALID_STATE");
   return value.map((entry) => {
-    if (!entry || typeof entry !== "object") throw new SalesRepositoryError("INVALID_STATE");
-    const record = entry as Record<string, unknown>;
-    const productId = asString(record, "productId");
-    const requiredQuantity = record.requiredQuantity;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new SalesRepositoryError("INVALID_STATE");
+    }
+    if (!("productId" in entry) || !("requiredQuantity" in entry)) {
+      throw new SalesRepositoryError("INVALID_STATE");
+    }
+    const productId = asString({ productId: entry.productId }, "productId");
+    const requiredQuantity = entry.requiredQuantity;
     if (typeof requiredQuantity !== "string" && typeof requiredQuantity !== "number" && typeof requiredQuantity !== "bigint") {
       throw new SalesRepositoryError("INVALID_STATE");
     }

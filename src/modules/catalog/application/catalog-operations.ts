@@ -449,11 +449,17 @@ export class CatalogQueryService {
   ) {}
 
   listProducts(businessId: BusinessId): Promise<readonly ProductView[]> {
-    return this.query(businessId, (repository) => repository.listProducts(businessId));
+    return this.query(businessId, async (repository, role) => {
+      const products = await repository.listProducts(businessId);
+      return role === "CASHIER" ? products.map((product) => ({ ...product, currentCost: null })) : products;
+    });
   }
 
   getProduct(businessId: BusinessId, productId: ProductId): Promise<ProductView | null> {
-    return this.query(businessId, (repository) => repository.getProduct(businessId, productId));
+    return this.query(businessId, async (repository, role) => {
+      const product = await repository.getProduct(businessId, productId);
+      return role === "CASHIER" && product ? { ...product, currentCost: null } : product;
+    });
   }
 
   listBundles(businessId: BusinessId): Promise<readonly BundleView[]> {
@@ -465,10 +471,16 @@ export class CatalogQueryService {
   }
 
   priceHistory(businessId: BusinessId, target: PriceHistoryTarget): Promise<readonly CatalogPriceHistoryEntry[]> {
-    return this.query(businessId, (repository) => repository.listPriceHistory(businessId, target));
+    return this.query(businessId, async (repository, role) => {
+      const entries = await repository.listPriceHistory(businessId, target);
+      return role === "CASHIER" ? entries.filter((entry) => entry.priceKind !== "PRODUCT_COST") : entries;
+    });
   }
 
-  private async query<T>(businessId: BusinessId, work: (repository: CatalogRepository) => Promise<T>): Promise<T> {
+  private async query<T>(
+    businessId: BusinessId,
+    work: (repository: CatalogRepository, role: ExecutionContext["role"]) => Promise<T>,
+  ): Promise<T> {
     const context = await this.contexts.getExecutionContext();
     if (!context) throw new CatalogApplicationError("UNAUTHENTICATED");
     if (context.businessId !== businessId || !hasCapability(context.role, Capability.READ_CATALOG)) {
@@ -476,7 +488,7 @@ export class CatalogQueryService {
     }
     try {
       return await this.transactions.withinActorTransaction(context.actorId, (transaction) =>
-        work(this.repositories.forTransaction(transaction)).then((value) => context.role === "CASHIER" ? sanitizeCashierCatalogValue(value) : value));
+        work(this.repositories.forTransaction(transaction), context.role));
     } catch (error) {
       if (error instanceof CatalogApplicationError) throw error;
       if (error instanceof CatalogRepositoryError) throw new CatalogApplicationError(error.code);
@@ -533,16 +545,6 @@ function validateProductMoney(cost: Money | null, retailPrice: Money | null, tec
   validateMoneyPair(cost, retailPrice);
   validateMoneyPair(cost, technicianPrice);
   validateMoneyPair(retailPrice, technicianPrice);
-}
-
-function sanitizeCashierCatalogValue<T>(value: T): T {
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeCashierCatalogValue(item)) as T;
-  }
-  if (value && typeof value === "object" && "currentCost" in value) {
-    return { ...(value as object), currentCost: null } as T;
-  }
-  return value;
 }
 
 function validateComponents(components: readonly BundleComponentView[]): void {

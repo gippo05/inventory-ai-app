@@ -172,6 +172,23 @@ export function assertInspection(state: ReturnItemState, quantity: bigint, sella
   }
 }
 
+interface DerivedRefundState {
+  readonly refundedAmount: Money;
+  readonly netPaidAmount: Money;
+  readonly refundableAmount: Money;
+  readonly refundStatus: RefundStatus;
+}
+
+function createDerivedRefundState(paidAmount: Money, refunded: bigint): DerivedRefundState {
+  const net = Money.fromMinorUnits(paidAmount.minorUnits - refunded, paidAmount.currency);
+  return {
+    refundedAmount: Money.fromMinorUnits(refunded, paidAmount.currency),
+    netPaidAmount: net,
+    refundableAmount: net,
+    refundStatus: refunded === BigInt(0) ? "NONE" : refunded === paidAmount.minorUnits ? "REFUNDED" : "PARTIALLY_REFUNDED",
+  };
+}
+
 export function deriveRefundState(paidAmount: Money, refunds: readonly Money[]): {
   readonly refundedAmount: Money; readonly netPaidAmount: Money;
   readonly refundableAmount: Money; readonly refundStatus: RefundStatus;
@@ -187,12 +204,7 @@ export function deriveRefundState(paidAmount: Money, refunds: readonly Money[]):
     refunded += amount.minorUnits;
   }
   if (refunded > paidAmount.minorUnits) throw new ReturnWorkflowError("REFUND_EXCEEDS_REFUNDABLE");
-  const net = Money.fromMinorUnits(paidAmount.minorUnits - refunded, paidAmount.currency);
-  return {
-    refundedAmount: Money.fromMinorUnits(refunded, paidAmount.currency),
-    netPaidAmount: net, refundableAmount: net,
-    refundStatus: refunded === BigInt(0) ? "NONE" : refunded === paidAmount.minorUnits ? "REFUNDED" : "PARTIALLY_REFUNDED",
-  };
+  return createDerivedRefundState(paidAmount, refunded);
 }
 
 export function assertRefundAmount(amount: Money, refundableAmount: Money): void {

@@ -320,21 +320,24 @@ function decodeOutcome(
 }
 
 function isAdjustStockOutcome(value: unknown): value is AdjustStockOutcome {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<AdjustStockOutcome>;
-  return candidate.kind === "ADJUST_STOCK"
-    && typeof candidate.businessId === "string"
-    && typeof candidate.locationId === "string"
-    && typeof candidate.productId === "string"
-    && typeof candidate.inventoryPositionId === "string"
-    && typeof candidate.stockMovementId === "string"
-    && candidate.operationNamespace === ADJUST_STOCK_OPERATION_NAMESPACE
-    && typeof candidate.idempotencyKey === "string"
-    && typeof candidate.actorId === "string"
-    && typeof candidate.quantityDelta === "string"
-    && typeof candidate.onHandQuantity === "string"
-    && typeof candidate.reservedQuantity === "string"
-    && typeof candidate.availableQuantity === "string";
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  if (!("kind" in value) || value.kind !== "ADJUST_STOCK") return false;
+  if (!("operationNamespace" in value) || value.operationNamespace !== ADJUST_STOCK_OPERATION_NAMESPACE) return false;
+  if (!("quantityDelta" in value) || typeof value.quantityDelta !== "string" || !/^-?\d+$/u.test(value.quantityDelta)) return false;
+  const requiredStrings = [
+    "businessId", "locationId", "productId", "inventoryPositionId",
+    "stockMovementId", "idempotencyKey", "actorId",
+  ] as const;
+  const nonNegativeBalances = ["onHandQuantity", "reservedQuantity", "availableQuantity"] as const;
+  const hasStrings = requiredStrings.every((field) => {
+    const entry = Object.getOwnPropertyDescriptor(value, field);
+    return entry !== undefined && "value" in entry && typeof entry.value === "string";
+  });
+  const hasBalances = nonNegativeBalances.every((field) => {
+    const entry = Object.getOwnPropertyDescriptor(value, field);
+    return entry !== undefined && "value" in entry && typeof entry.value === "string" && /^\d+$/u.test(entry.value);
+  });
+  return hasStrings && hasBalances;
 }
 
 function mapOutcome(outcome: AdjustStockOutcome): AdjustStockResult {

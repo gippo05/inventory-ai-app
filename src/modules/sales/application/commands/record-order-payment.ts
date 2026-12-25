@@ -245,24 +245,26 @@ function appendPaymentOutboxEvent(
   });
 }
 
+function trimOrEmpty(value: PersistedValue): string {
+  return isText(value) ? value.trim() : "";
+}
+
 function normalizeCommand(command: RecordOrderPaymentCommand): NormalizedRecordOrderPaymentCommand {
-  const candidate = command as RecordOrderPaymentCommand | null | undefined;
-  const orderId = typeof candidate?.orderId === "string" ? candidate.orderId.trim() : "";
-  const idempotencyKey = typeof candidate?.idempotencyKey === "string" ? candidate.idempotencyKey.trim() : "";
-  const externalReference = typeof candidate?.externalReference === "string"
-    ? candidate.externalReference.trim() || null
-    : candidate?.externalReference ?? null;
+  const rawRef = command?.externalReference ?? "";
+  if (!isText(rawRef)) throw new RecordOrderPaymentError("INVALID_STATE");
+  const trimmedRef = rawRef.trim();
+  if (trimmedRef.length > 200) throw new RecordOrderPaymentError("INVALID_STATE");
   return {
-    orderId: asOrderId(orderId),
-    idempotencyKey,
-    method: candidate?.method as PaymentMethod,
-    amount: candidate?.amount as Money,
-    externalReference,
+    orderId: asOrderId(trimOrEmpty(command?.orderId)),
+    idempotencyKey: trimOrEmpty(command?.idempotencyKey),
+    method: command?.method,
+    amount: command?.amount,
+    externalReference: trimmedRef || null,
   };
 }
 
 function validateCommand(command: NormalizedRecordOrderPaymentCommand): void {
-  if (!ORDER_ID_PATTERN.test(command.orderId) || command.idempotencyKey.length === 0 || command.idempotencyKey.length > 200) {
+  if (!ORDER_ID_PATTERN.test(command.orderId) || !/^[\s\S]{1,200}$/u.test(command.idempotencyKey)) {
     throw new RecordOrderPaymentError("INVALID_STATE");
   }
   if (!isPaymentMethod(command.method)) throw new RecordOrderPaymentError("INVALID_PAYMENT_METHOD");
@@ -270,7 +272,6 @@ function validateCommand(command: NormalizedRecordOrderPaymentCommand): void {
     throw new RecordOrderPaymentError("INVALID_PAYMENT_AMOUNT");
   }
   if (command.amount.minorUnits <= BigInt(0)) throw new RecordOrderPaymentError("INVALID_PAYMENT_AMOUNT");
-  if (command.externalReference && command.externalReference.length > 200) throw new RecordOrderPaymentError("INVALID_STATE");
 }
 
 function canonicalFingerprint(command: NormalizedRecordOrderPaymentCommand, context: ExecutionContext): string {
@@ -323,25 +324,48 @@ function createOutcome(
   };
 }
 
+type PersistedValue = SalesIdempotencyRecord["outcome"];
+const ALLOWED_FULFILLMENT = new Set<string>(["RESERVED", "FULFILLED"]);
+const ALLOWED_TERMS = new Set<string>(["COD", "CREDIT_AR"]);
+const ALLOWED_PAYMENT_STATUS = new Set<string>(["UNPAID", "PARTIALLY_PAID", "PAID"]);
+const ALLOWED_PAYMENT_METHODS = new Set<string>(["CASH", "GCASH", "MAYA", "BANK_TRANSFER", "CARD"]);
+
+function isText(value: PersistedValue): value is string {
+  return typeof value === "string";
+}
+
+function ownField(record: PersistedValue, key: string): PersistedValue {
+  if (typeof record !== "object" || record === null || Array.isArray(record)) return undefined;
+  const desc = Object.getOwnPropertyDescriptor(record, key);
+  return desc && "value" in desc ? desc.value : undefined;
+}
+
 function decodeOutcome(record: SalesIdempotencyRecord, requestFingerprint: string): RecordOrderPaymentResult {
   if (record.requestFingerprint !== requestFingerprint) throw new RecordOrderPaymentError("IDEMPOTENCY_CONFLICT");
   if (!isOutcome(record.outcome)) throw new RecordOrderPaymentError("INVALID_STATE");
   return mapOutcome(record.outcome);
 }
 
+function isPaymentEntry(value: PersistedValue): boolean {
+  const id = ownField(value, "id");
+  const method = ownField(value, "method");
+  const recordedAt = ownField(value, "recordedAt");
+  const externalReference = ownField(value, "externalReference");
+  return isText(id) && isPaymentMethod(method) && isText(recordedAt) && !Number.isNaN(Date.parse(recordedAt))
+    && (externalReference === null || isText(externalReference));
+}
+
 function isOutcome(value: unknown): value is RecordOrderPaymentOutcome {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<RecordOrderPaymentOutcome>;
-  return candidate.kind === "RECORD_ORDER_PAYMENT"
-    && candidate.channel === "WHOLESALE"
-    && (candidate.fulfillmentStatus === "RESERVED" || candidate.fulfillmentStatus === "FULFILLED")
-    && (candidate.paymentTerms === "COD" || candidate.paymentTerms === "CREDIT_AR")
-    && (candidate.paymentStatus === "UNPAID" || candidate.paymentStatus === "PARTIALLY_PAID" || candidate.paymentStatus === "PAID")
-    && typeof candidate.orderId === "string"
-    && Boolean(candidate.payment)
-    && typeof candidate.payment?.id === "string"
-    && isPaymentMethod(candidate.payment?.method)
-    && typeof candidate.payment?.recordedAt === "string";
+  const fulfillment = ownField(value, "fulfillmentStatus");
+  const terms = ownField(value, "paymentTerms");
+  const status = ownField(value, "paymentStatus");
+  return ownField(value, "kind") === "RECORD_ORDER_PAYMENT"
+    && ownField(value, "channel") === "WHOLESALE"
+    && isText(fulfillment) && ALLOWED_FULFILLMENT.has(fulfillment)
+    && isText(terms) && ALLOWED_TERMS.has(terms)
+    && isText(status) && ALLOWED_PAYMENT_STATUS.has(status)
+    && isText(ownField(value, "orderId"))
+    && isPaymentEntry(ownField(value, "payment"));
 }
 
 function mapOutcome(outcome: RecordOrderPaymentOutcome): RecordOrderPaymentResult {
@@ -370,8 +394,8 @@ function mapOutcome(outcome: RecordOrderPaymentOutcome): RecordOrderPaymentResul
   }
 }
 
-function isPaymentMethod(value: PaymentMethod | undefined): value is PaymentMethod {
-  return value === "CASH" || value === "GCASH" || value === "MAYA" || value === "BANK_TRANSFER" || value === "CARD";
+function isPaymentMethod(value: PersistedValue): value is PaymentMethod {
+  return isText(value) && ALLOWED_PAYMENT_METHODS.has(value);
 }
 
 function resolvePaymentErrorCode(error: Error): RecordOrderPaymentErrorCode {

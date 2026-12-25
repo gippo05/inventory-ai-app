@@ -30,12 +30,13 @@ class PosInputError extends Error {
   }
 }
 
-function record(value: unknown): Record<string, unknown> {
+function readPosField(value: JsonValue | undefined, key: string): JsonValue | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new PosInputError();
-  return value as Record<string, unknown>;
+  const desc = Object.getOwnPropertyDescriptor(value, key);
+  return desc && "value" in desc ? desc.value : undefined;
 }
 
-function stringValue(value: unknown): string {
+function stringValue(value: JsonValue | undefined): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
@@ -48,10 +49,9 @@ function validatedSelection(selection: CatalogRequestSelection): CatalogRequestS
   return result.selection;
 }
 
-function moneySnapshot(value: unknown): Money {
-  const candidate = record(value);
-  const minorUnits = stringValue(candidate.minorUnits);
-  const currency = stringValue(candidate.currency);
+function moneySnapshot(value: JsonValue | undefined): Money {
+  const minorUnits = stringValue(readPosField(value, "minorUnits"));
+  const currency = stringValue(readPosField(value, "currency"));
   if (!minorUnits || !currency) throw new PosInputError("INVALID_CURRENCY");
   try {
     const money = Money.fromSnapshot({
@@ -66,7 +66,7 @@ function moneySnapshot(value: unknown): Money {
   }
 }
 
-function quantity(value: unknown): bigint {
+function quantity(value: JsonValue | undefined): bigint {
   const raw = stringValue(value);
   if (!/^[1-9]\d*$/u.test(raw)) throw new PosInputError("INVALID_QUANTITY");
   try {
@@ -79,19 +79,18 @@ function quantity(value: unknown): bigint {
   }
 }
 
-function targetId(value: unknown): string {
+function targetId(value: JsonValue | undefined): string {
   const raw = stringValue(value);
   if (!UUID_PATTERN.test(raw)) throw new PosInputError("INVALID_STATE");
   return raw;
 }
 
-function parseCommand(payload: unknown): CompletePhysicalSaleCommand {
-  const candidate = record(payload);
-  const idempotencyKey = stringValue(candidate.idempotencyKey);
+function parseCommand(payload: JsonValue): CompletePhysicalSaleCommand {
+  const idempotencyKey = stringValue(readPosField(payload, "idempotencyKey"));
   if (!idempotencyKey || idempotencyKey.length > 200) throw new PosInputError("INVALID_STATE");
 
-  const rawLines = candidate.lines;
-  const rawPayments = candidate.payments;
+  const rawLines = readPosField(payload, "lines");
+  const rawPayments = readPosField(payload, "payments");
   if (!Array.isArray(rawLines) || rawLines.length === 0 || rawLines.length > 100) throw new PosInputError("EMPTY_SALE");
   if (!Array.isArray(rawPayments) || rawPayments.length === 0 || rawPayments.length > 20) throw new PosInputError("PAYMENT_REQUIRED");
 
@@ -102,15 +101,14 @@ function parseCommand(payload: unknown): CompletePhysicalSaleCommand {
 }
 
 function parseSaleLine(value: JsonValue): CompletePhysicalSaleCommand["lines"][number] {
-  const line = record(value);
-  const targetType = stringValue(line.targetType);
-  const rawTargetId = targetId(line.targetId);
-  const selectedPriceTier = stringValue(line.selectedPriceTier);
+  const targetType = stringValue(readPosField(value, "targetType"));
+  const rawTargetId = targetId(readPosField(value, "targetId"));
+  const selectedPriceTier = stringValue(readPosField(value, "selectedPriceTier"));
   if (targetType !== "PRODUCT" && targetType !== "BUNDLE") throw new PosInputError("INVALID_STATE");
   const parsedPriceTier = PRICE_TIERS.find((entry) => entry === selectedPriceTier);
   if (!parsedPriceTier) throw new PosInputError("INVALID_STATE");
-  const expectedBaseUnitPrice = moneySnapshot(line.expectedBaseUnitPrice);
-  const rawDiscount = line.manualDiscountPerUnit;
+  const expectedBaseUnitPrice = moneySnapshot(readPosField(value, "expectedBaseUnitPrice"));
+  const rawDiscount = readPosField(value, "manualDiscountPerUnit");
   const manualDiscountPerUnit = rawDiscount === null || rawDiscount === undefined
     ? null
     : moneySnapshot(rawDiscount);
@@ -118,7 +116,7 @@ function parseSaleLine(value: JsonValue): CompletePhysicalSaleCommand["lines"][n
   return {
     targetType,
     targetId: targetType === "PRODUCT" ? asProductId(rawTargetId) : asBundleId(rawTargetId),
-    quantity: quantity(line.quantity),
+    quantity: quantity(readPosField(value, "quantity")),
     selectedPriceTier: parsedPriceTier,
     expectedBaseUnitPrice,
     manualDiscountPerUnit,
@@ -126,18 +124,17 @@ function parseSaleLine(value: JsonValue): CompletePhysicalSaleCommand["lines"][n
 }
 
 function parseSalePayment(value: JsonValue): CompletePhysicalSaleCommand["payments"][number] {
-  const payment = record(value);
-  const method = stringValue(payment.method);
+  const method = stringValue(readPosField(value, "method"));
   const parsedMethod = PAYMENT_METHODS.find((entry) => entry === method);
   if (!parsedMethod) throw new PosInputError("INVALID_PAYMENT_METHOD");
-  const externalReferenceValue = payment.externalReference;
+  const externalReferenceValue = readPosField(value, "externalReference");
   const externalReference = externalReferenceValue === null || externalReferenceValue === undefined
     ? null
     : stringValue(externalReferenceValue);
   if (externalReference !== null && externalReference.length > 200) throw new PosInputError("INVALID_STATE");
   return {
     method: parsedMethod,
-    amount: moneySnapshot(payment.amount),
+    amount: moneySnapshot(readPosField(value, "amount")),
     externalReference: externalReference || null,
   };
 }
@@ -198,7 +195,7 @@ export async function completePhysicalSaleAction(
     const verifiedSelection = validatedSelection(selection);
     const rawPayload = formData.get("payload");
     if (typeof rawPayload !== "string" || rawPayload.length === 0) throw new PosInputError("INVALID_STATE");
-    let payload: unknown;
+    let payload: JsonValue;
     try {
       payload = JSON.parse(rawPayload);
     } catch {

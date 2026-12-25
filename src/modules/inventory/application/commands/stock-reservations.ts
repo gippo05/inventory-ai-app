@@ -285,7 +285,7 @@ export class ReserveStock {
           requestFingerprint,
           actorId: context.actorId,
         });
-          if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
+          if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint, RESERVE_STOCK_OPERATION_NAMESPACE);
 
           const existing = await inventory.findReservationBySource({
           businessId: normalized.businessId,
@@ -522,7 +522,7 @@ export class ReleaseStock {
           requestFingerprint,
           actorId: context.actorId,
         });
-          if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
+          if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint, RELEASE_STOCK_OPERATION_NAMESPACE);
 
           const reservation = await inventory.lockReservation(command.businessId, command.reservationId);
         if (!reservation) throw new StockReservationError("NOT_FOUND");
@@ -587,7 +587,7 @@ export class ConsumeStock {
           requestFingerprint,
           actorId: context.actorId,
         });
-          if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint);
+          if (claim.kind === "COMMITTED") return decodeOutcome(claim.record, requestFingerprint, CONSUME_STOCK_OPERATION_NAMESPACE);
 
           const reservation = await inventory.lockReservation(command.businessId, command.reservationId);
         if (!reservation) throw new StockReservationError("NOT_FOUND");
@@ -869,9 +869,40 @@ async function appendReservationEvent(
   });
 }
 
-function decodeOutcome(record: IdempotencyRecord, requestFingerprint: string): StockReservationResult {
+type PersistedReservationValue = IdempotencyRecord["outcome"];
+const RESERVATION_STATUSES = new Set(["ACTIVE", "RELEASED", "CONSUMED"]);
+const STOCK_RESERVATION_TEXT_KEYS = [
+  "businessId", "locationId", "productId", "reservationId",
+  "sourceNamespace", "sourceReference", "idempotencyKey", "actorId",
+] as const;
+const RESERVATION_QUANTITY_KEYS = ["quantity", "onHandQuantity", "reservedQuantity", "availableQuantity"] as const;
+const BUNDLE_RESERVATION_TEXT_KEYS = [
+  "businessId", "locationId", "bundleId", "sourceNamespace", "sourceReference", "idempotencyKey", "actorId",
+] as const;
+const COMPONENT_RESERVATION_TEXT_KEYS = ["reservationId", "productId", "sourceLineReference"] as const;
+
+function hasOwnFieldSpec(record: PersistedReservationValue, keys: readonly string[], pattern?: RegExp): boolean {
+  if (typeof record !== "object" || record === null || Array.isArray(record)) return false;
+  return keys.every((key) => {
+    const desc = Object.getOwnPropertyDescriptor(record, key);
+    if (!desc || !("value" in desc) || typeof desc.value !== "string") return false;
+    return pattern ? pattern.test(desc.value) : true;
+  });
+}
+
+function isNullableOwnString(record: PersistedReservationValue, key: string): boolean {
+  if (typeof record !== "object" || record === null || Array.isArray(record)) return false;
+  const desc = Object.getOwnPropertyDescriptor(record, key);
+  return desc !== undefined && "value" in desc && (desc.value === null || typeof desc.value === "string");
+}
+
+function decodeOutcome(
+  record: IdempotencyRecord,
+  requestFingerprint: string,
+  expectedOperation: ReservationOperationNamespace,
+): StockReservationResult {
   if (record.requestFingerprint !== requestFingerprint) throw new StockReservationError("IDEMPOTENCY_CONFLICT");
-  if (!isStockReservationOutcome(record.outcome)) throw new StockReservationError("INVALID_STATE");
+  if (!isStockReservationOutcome(record.outcome, expectedOperation)) throw new StockReservationError("INVALID_STATE");
   return mapOutcome(record.outcome);
 }
 
@@ -881,52 +912,43 @@ function decodeBundleOutcome(record: IdempotencyRecord, requestFingerprint: stri
   return mapBundleOutcome(record.outcome);
 }
 
-function isStockReservationOutcome(value: unknown): value is StockReservationOutcome {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<StockReservationOutcome>;
-  return candidate.kind === "STOCK_RESERVATION"
-    && typeof candidate.businessId === "string"
-    && typeof candidate.locationId === "string"
-    && typeof candidate.productId === "string"
-    && typeof candidate.reservationId === "string"
-    && typeof candidate.quantity === "string"
-    && typeof candidate.sourceNamespace === "string"
-    && typeof candidate.sourceReference === "string"
-    && (candidate.sourceLineReference === null || typeof candidate.sourceLineReference === "string")
-    && (candidate.status === "ACTIVE" || candidate.status === "RELEASED" || candidate.status === "CONSUMED")
-    && (candidate.stockMovementId === null || typeof candidate.stockMovementId === "string")
-    && typeof candidate.operationNamespace === "string"
-    && typeof candidate.idempotencyKey === "string"
-    && typeof candidate.actorId === "string"
-    && typeof candidate.onHandQuantity === "string"
-    && typeof candidate.reservedQuantity === "string"
-    && typeof candidate.availableQuantity === "string";
+function matchesReservationEnvelope(
+  value: PersistedReservationValue,
+  kind: "STOCK_RESERVATION" | "BUNDLE_RESERVATION",
+  operation: ReservationOperationNamespace | typeof RESERVE_BUNDLE_OPERATION_NAMESPACE,
+): value is object {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.getOwnPropertyDescriptor(value, "kind")?.value === kind
+    && Object.getOwnPropertyDescriptor(value, "operationNamespace")?.value === operation
+    && isNullableOwnString(value, "sourceLineReference");
+}
+
+function isStockReservationOutcome(
+  value: unknown,
+  expectedOperation: ReservationOperationNamespace,
+): value is StockReservationOutcome {
+  if (!matchesReservationEnvelope(value, "STOCK_RESERVATION", expectedOperation)) return false;
+  const status = Object.getOwnPropertyDescriptor(value, "status")?.value;
+  return typeof status === "string" && RESERVATION_STATUSES.has(status)
+    && hasOwnFieldSpec(value, STOCK_RESERVATION_TEXT_KEYS)
+    && hasOwnFieldSpec(value, RESERVATION_QUANTITY_KEYS, /^\d+$/u)
+    && isNullableOwnString(value, "stockMovementId");
+}
+
+function isBundleComponentReservation(component: PersistedReservationValue): boolean {
+  if (typeof component !== "object" || component === null || Array.isArray(component)) return false;
+  return Object.getOwnPropertyDescriptor(component, "status")?.value === "ACTIVE"
+    && hasOwnFieldSpec(component, COMPONENT_RESERVATION_TEXT_KEYS)
+    && hasOwnFieldSpec(component, RESERVATION_QUANTITY_KEYS, /^\d+$/u);
 }
 
 function isBundleReservationOutcome(value: unknown): value is BundleReservationOutcome {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<BundleReservationOutcome>;
-  return candidate.kind === "BUNDLE_RESERVATION"
-    && typeof candidate.businessId === "string"
-    && typeof candidate.locationId === "string"
-    && typeof candidate.bundleId === "string"
-    && typeof candidate.quantity === "string"
-    && typeof candidate.sourceNamespace === "string"
-    && typeof candidate.sourceReference === "string"
-    && (candidate.sourceLineReference === null || typeof candidate.sourceLineReference === "string")
-    && Array.isArray(candidate.componentReservations)
-    && candidate.componentReservations.every((component) => component
-      && typeof component.reservationId === "string"
-      && typeof component.productId === "string"
-      && typeof component.quantity === "string"
-      && typeof component.sourceLineReference === "string"
-      && component.status === "ACTIVE"
-      && typeof component.onHandQuantity === "string"
-      && typeof component.reservedQuantity === "string"
-      && typeof component.availableQuantity === "string")
-    && candidate.operationNamespace === RESERVE_BUNDLE_OPERATION_NAMESPACE
-    && typeof candidate.idempotencyKey === "string"
-    && typeof candidate.actorId === "string";
+  if (!matchesReservationEnvelope(value, "BUNDLE_RESERVATION", RESERVE_BUNDLE_OPERATION_NAMESPACE)) return false;
+  const components = Object.getOwnPropertyDescriptor(value, "componentReservations")?.value;
+  return Array.isArray(components)
+    && hasOwnFieldSpec(value, BUNDLE_RESERVATION_TEXT_KEYS)
+    && hasOwnFieldSpec(value, ["quantity"], /^\d+$/u)
+    && components.every((component) => isBundleComponentReservation(component));
 }
 
 function mapOutcome(outcome: StockReservationOutcome): StockReservationResult {

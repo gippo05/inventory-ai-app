@@ -36,6 +36,14 @@ function StatusChip({ category, value }: { readonly category: string; readonly v
   return <span className={`status-badge status-${statusClass(value)}`} aria-label={`${category}: ${title(value)}`}>{title(value)}</span>;
 }
 
+type ReturnWorkflowPayload =
+  | { readonly orderId: string; readonly reason: string; readonly items: readonly { readonly orderItemId: string; readonly quantity: string | undefined }[] }
+  | { readonly returnId: string; readonly returnItemId: string }
+  | { readonly returnId: string; readonly returnItemId: string; readonly sellableQuantity: string; readonly unsellableQuantity: string; readonly inspectionNote: string; readonly confirmed: boolean }
+  | { readonly orderId: string; readonly returnId: string | null; readonly returnItemId: string | null; readonly amount: string; readonly reason: string }
+  | { readonly refundRequestId: string; readonly moneyReturnedConfirmed: boolean }
+  | { readonly refundRequestId: string };
+
 function WorkflowForm({
   action,
   payload,
@@ -46,7 +54,7 @@ function WorkflowForm({
   onSuccess,
 }: {
   readonly action: ReturnAction;
-  readonly payload: Record<string, unknown>;
+  readonly payload: ReturnWorkflowPayload;
   readonly children?: ReactNode;
   readonly label: string;
   readonly disabled?: boolean;
