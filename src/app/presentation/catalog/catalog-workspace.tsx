@@ -62,7 +62,7 @@ const columns = columnHelper.columns([
 ]);
 
 function ProductThumbnail({ item, large = false }: { readonly item: CatalogItemListViewModel; readonly large?: boolean }) {
-  const primary = [...item.media].toSorted((a, b) => a.position - b.position).find((media) => media.isPrimary) ?? item.media[0];
+  const primary = [...item.media].sort((a, b) => a.position - b.position).find((media) => media.isPrimary) ?? item.media[0];
   return (
     <span className={`product-thumbnail tone-${primary?.tone.toLocaleLowerCase() ?? "slate"}${large ? " is-large" : ""}`} role="img" aria-label={primary?.alt ?? `${item.name} has no image`}>
       <Icon name={item.kind === "BUNDLE" ? "bundle" : "products"} />
@@ -169,7 +169,7 @@ function DetailDrawer({
                     <div className="section-heading-row"><h3>Images</h3><span>{item.media.length} of 8</span></div>
                     {item.media.length > 0 ? (
                       <ol className="image-order-list" aria-label="Product image order">
-                        {[...item.media].toSorted((a, b) => a.position - b.position).map((media) => (
+                        {[...item.media].sort((a, b) => a.position - b.position).map((media) => (
                           <li key={media.id}>
                             <span className={`image-order-swatch tone-${media.tone.toLocaleLowerCase()}`}><Icon name="products" /></span>
                             <span><strong>Image {media.position + 1}</strong><small>{media.alt}</small></span>

@@ -151,7 +151,7 @@ export function expandHistoricalBundleComponents(
       throw new ReturnWorkflowError("INVALID_QUANTITY");
     }
     return { productId: component.productId, quantity: requiredQuantity * sellableQuantity };
-  }).toSorted((left, right) => left.productId.localeCompare(right.productId));
+  }).sort((left, right) => left.productId.localeCompare(right.productId));
 }
 
 export function assertReturnQuantity(quantity: bigint, sold: bigint, alreadyReturned: bigint): void {

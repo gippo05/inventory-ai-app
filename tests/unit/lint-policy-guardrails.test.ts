@@ -16,6 +16,11 @@ const sanctionedFiles = [
   "src/modules/ai-insights/index.ts",
   "src/modules/intelligence/index.ts",
 ];
+const p1NativeSortFiles = [
+  "src/app/presentation/catalog/catalog-workspace.tsx",
+  "src/modules/sales/domain/entities.ts",
+  "src/modules/sales/domain/returns.ts",
+];
 
 let workspace: string | undefined;
 
@@ -83,5 +88,28 @@ describe("lint policy guardrails", () => {
     const run = lint(["-c", ".oxlintrc.json", "--format", "unix", "src/modules/sales/index.ts"], dir);
     expect(run.status).not.toBe(0);
     expect(run.output).toContain("unicorn(require-module-specifiers)");
+  });
+});
+
+describe("P1 ES2022 native sort policy exception", () => {
+  it("allows native sort in the three P1 ES2022 compatibility files without unicorn(no-array-sort)", () => {
+    const run = lint(["-c", ".oxlintrc.json", "--format", "unix", ...p1NativeSortFiles], process.cwd());
+    expect(run.status).toBe(0);
+    expect(run.output).not.toContain("unicorn(no-array-sort)");
+  });
+
+  it("reports unicorn(no-array-sort) for non-exempt files using native sort", () => {
+    const dir = createWorkspace();
+    workspace = dir;
+    mkdirSync(join(dir, "src/modules/sales/application"), { recursive: true });
+    writeFileSync(
+      join(dir, "src/modules/sales/application/non-exempt-sort.ts"),
+      "export function sortValues(values: readonly string[]): string[] {\n  return [...values].sort((left, right) => left.localeCompare(right));\n}\n",
+    );
+    const run = lint(
+      ["-c", ".oxlintrc.json", "--format", "unix", "src/modules/sales/application/non-exempt-sort.ts"],
+      dir,
+    );
+    expect(run.output).toContain("unicorn(no-array-sort)");
   });
 });

@@ -191,6 +191,16 @@
       "rules": {
         "unicorn/require-module-specifiers": "off"
       }
+    },
+    {
+      "files": [
+        "src/app/presentation/catalog/catalog-workspace.tsx",
+        "src/modules/sales/domain/entities.ts",
+        "src/modules/sales/domain/returns.ts"
+      ],
+      "rules": {
+        "unicorn/no-array-sort": "off"
+      }
     }
   ]
 }

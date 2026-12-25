@@ -107,7 +107,7 @@ export function normalizeBundleComponentsSnapshot(
     return { productId: component.productId, requiredQuantity: component.requiredQuantity };
   });
 
-  return normalized.toSorted((left, right) => left.productId.localeCompare(right.productId));
+  return normalized.sort((left, right) => left.productId.localeCompare(right.productId));
 }
 
 /** Exact bigint multiplication for quantities persisted in PostgreSQL bigint columns. */
